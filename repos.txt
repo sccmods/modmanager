@@ -13,6 +13,7 @@ FastLoad sccmods/fastload
 INI sccmods/ini
 Input sccmods/input
 LAN sccmods/lan
+LevelFix sccmods/levelfix
 Loose sccmods/loose
 LoudTakedowns sccmods/loudtakedowns
 Magazines sccmods/magazines
