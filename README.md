@@ -142,12 +142,17 @@ Removing a tool puts back whatever it replaced.
 
 ## For modders
 
+Each mod has its own repo (`sccmods/<name>`, listed in `repos.txt`); the notes are in `sccmods/notes`.
+Clone this repo, then run `clone.bat` to put them in `mods\` and `notes\`.
+
 ```
+clone.bat            clone or pull every mod and the notes
 build.bat            build every mod (or: build.bat Sights Taser) -> out\scripts\, out\release\<Stem>.zip
 install.bat          copy out\scripts\ into the game (refuses while it runs)
 catalog.json         what the + panel offers
 common\              msvc.bat (finds Visual Studio), scc.h (shared helpers)
-mods\<Name>\         src\, <Stem>.ini, optional mod.cfg, tests\
+repos.txt            mod folder -> repo
+mods\<Name>\         src\, <Stem>.ini, optional mod.cfg, tests\ (own repo)
 manager\             SCC Mod Manager (Rust + GPUI) and check-ini
 notes\               reverse-engineering notes: start at notes\README.md
 ```

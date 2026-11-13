@@ -1,3 +1,7 @@
+# Own repos (clone.bat)
+/mods/
+/notes/
+
 # Build output
 /out/
 /manager/target/

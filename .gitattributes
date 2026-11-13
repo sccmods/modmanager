@@ -1,8 +1,2 @@
 *.h linguist-language=C++
-notes/** linguist-documentation
-mods/DesyncFix/src/crt_sites.h linguist-generated
-mods/DesyncFix/src/x87_sites.h linguist-generated
-mods/DesyncFix/tests/ref_trig.h linguist-generated
-mods/NonLethal/src/segregate_table.h linguist-generated
-mods/SmartAI/src/targets.h linguist-generated
 manager/Cargo.lock linguist-generated

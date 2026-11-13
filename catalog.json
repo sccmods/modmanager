@@ -1,6 +1,6 @@
 {
   "_doc": "Download catalog for SCC Mod Manager. The manager ships with this file built in and fetches the newest copy from the repo, so entries added here show up without a manager update. Only repos listed here are offered. Paths are relative to the game's src\\system folder. files: 'from' ending in '/' maps that folder (prefix); otherwise a glob (* = anything) whose matches go to 'to' ('to' ending in '/' keeps the file name). {loader} = the file name of the installed Ultimate ASI Loader (version.dll if none). Existing .ini files are merged on install: the user's values are kept, new keys added. 'keep' files are never touched once they exist (user-edited override files) and are left in place on removal. 'obsolete' (per mod stem) lists files an install of that mod retires; they are moved to .sccmodmanager obsolete folder. Files that were already there and don't belong to a tracked package are backed up and restored on removal.",
-  "repo": "gptmoder/sccmodmanager",
+  "repo": "sccmods/modmanager",
   "menu": { "asset": "SCCModManager.exe" },
   "mods": {
     "manifest": "mods.json",
