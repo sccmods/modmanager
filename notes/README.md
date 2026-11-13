@@ -48,6 +48,7 @@ ConvictionMaxQuality uses LeadD3DRender fields +0x117, +0x214, +0x218, +0x21C an
 | [radio-barks.md](radio-barks.md) | UEAIBarkManager radio relay, the ghost-radio bug, StopSound / IsPlaying, AI event delivery |
 | [deniable-ops-npcs.md](deniable-ops-npcs.md) | Why solo Deniable Ops is English, bark bank loading, NPC / bark class enums, coop spawners, lego presets, Last Stand waves |
 | [conversations.md](conversations.md) | LevelInfo.m_Conversations, conversation points, picker / shuffle, appRand and the co-op RNG, unused conversations per map |
+| [splitscreen.md](splitscreen.md) | Split-screen session, second UInput, pad tables and gate, absolute viewport layout, split FOV |
 | [whistle.md](whistle.md) | Sticky camera whistle (0x54C012), its sound and AI event, pawn PlaySound |
 | [hunter-infiltration.md](hunter-infiltration.md) | Deniable Ops areas, gate locks, Hunter / PureStealth match managers, the match-start voice and banner, voice barks |
 | [more-guards.md](more-guards.md) | Coop spawner count fields, the spawn-count formula, spawn point and group limits |
@@ -94,6 +95,7 @@ Mod sources are in `mods/<Mod>/`; each builds `Conviction<Mod>.asi` unless its `
 | Sights | One accuracy value, reticle, FOV | [sights-accuracy-fov.md](sights-accuracy-fov.md) | Entry hook plus a redirected call on the same function |
 | SmartAI | Tuned senses, squad radio, native squad tactics | [smart-ai.md](smart-ai.md) | Generated INI targets; deterministic AI events from a tick hook |
 | Smooth | Extra frames with a smoothed camera between co-op sim steps | [frame-interpolation.md](frame-interpolation.md) | Redirecting E8 calls in the lockstep wait loop; render-only changes restored around a call |
+| Splitscreen | Local two-player split screen in one game (offline) | [splitscreen.md](splitscreen.md) | Mid-hook on a menu builder adding a list entry; IAT remap of XInput users |
 | Sonar | Sonar highlight lists, night-vision levels, water / pulse | [sonar.md](sonar.md) | Naked stub handing a register to a device-method wrapper |
 | Stairs | The character mesh follows the collision cylinder on stairs | [stairs-height.md](stairs-height.md) | One E8 call to a thiscall replacement returning a float in st0 |
 | Surround | Main-menu Audio Settings keeps 5.1 | [audio-settings.md](audio-settings.md) | |
