@@ -143,6 +143,24 @@ Bloom pass in LeadD3DRender (around `+0x27200`, `PostOptions*` at `this+0xB8`, e
 
 Both marked calls are `8B 07 8B 08 6A <reg> 50 FF 91 B4 01 00 00`. ConvictionBloom swaps the trailing 6-byte call for `call stub; nop`.
 
+## Bloom [Post]
+
+- **RVA 0x177B7 = cdecl SetPixelShaderByIndex(pass, index, 0)** (`FF 74 24 0C FF 74 24 0C E8`): 0x33028(index, flags) looks the shader up in the registry filled by the 0x33097 calls (0x33500..0x37D30), then 0x1777E calls the device SetPixelShader (cached at pass+0x50). 0x1779D is the vertex-shader twin. The helper only binds a PS: skipping it leaves the previous PS bound for the draw.
+- **+0x24E5F** in 0x24CDD: `6A 00 6A 47 56 E8 <0x177B7> 8B 06 8B 08 83 C4 18 6A 00 68`. PS 0x47 (blob RVA 0x17D630: sMedBlur + sSceneDepth, texkill mask from cTerms c5). `DisableDOF` skips the bind in a stub.
+- **+0x24ABB** in 0x247C1: `6A 00 6A 3C 56 E8 <0x177B7> 8B 06 8B 08 83 C4 34`. PS 0x3C (blob 0x133F38) is the bloom bright-pass + DOF CoC extract (sSceneTex, sTransparentCoC; x = max(scene.w · cBloomSettings.x, CoC.y), y = luminance smoothstep between cBloomExtractTerms.x/y, z = near mask). The PS bound before it is 0x53 (+0x2494E, blob 0x18C8D8, a plain `texld sTex` copy). When the bind is skipped, the raw scene feeds the bloom / DOF chain and the picture glows.
+- **Exe 0x8333E0** = cdecl(float target, float fade, obj) → 0x833357(slot 3, …): the B&W filter blend. It applies only when obj && obj+0x164. Callers: 0x56B233 passes **1.0** with the fade-in time +0x1108 (filter on = hidden), 0x56B326 passes 0 (+0x110C), 0x518AFB passes 0 (reset), 0x833437 re-applies the current value. So 1.0 = hidden. Not confirmed in game.
+- The four calls (each target checked = 0x8333E0) go to one stub. It records the target, then forwards it, or 0 with `DisableBWFilter` (so a live switch fades the filter out on the next call instead of leaving it stuck). All four are hooked or none.
+- Every [Post] hook is installed unless Fusion Fix is present; each option reads live. Writes go through `WriteCodeAtomic` (shared `Local\ConvictionCodePatch` lock). Bloom's own c2 / c11 sites are untouched.
+- In-game test: DisableDOF removes background blur in levels and cutscenes without black or garbage frames; DisableBWFilter keeps colour when hidden (also after toggling while hidden) and guard detection is unchanged; GlowCue 1 and 2 (does the glow follow the B&W state); bloom strength still works with all three on.
+
+## MaxQuality: LODDistance, ShadowDistance, NearEffects
+
+- `LODDistance` f (1..4, live): pins Options +0x118 / +0x11C to (LODSize1/2, or the game's value) / f². Only matters with `ForceMaxLOD = 0`. No code patch: site +0x827B is inside the 0x8266 signature MaxQuality already checks.
+- `ShadowDistance` f (1..4, live): pins +0x1D0 = q / f² (minimum screen coverage of a shadowed light) and +0x1D4 = q · f (shadow distance, also the sun cascade range). q = what the video-options apply (exe 0x78D5F0) wrote: Shadow Quality 2 sets both to [0x10DD3C4], otherwise +0x1D0 = [0xF3BB40] and +0x1D4 = [0x1005464]. All paths reach 0x78D82B (`F3 0F 11 87 CC 01 00 00 C6 87 68 01 00 00 01`). It's a poller only, so nothing touches the CullDistance copy at 0x78D83A. A new q from the game is re-captured because it differs from the value written.
+- `NearEffects` (live): exe **0x85E79D** `8A 80 00 01 00 00` (mov al,[GetEngine()+100h], environment detail) ↔ `32 C0 90 90 90 90`, anchor `E8 ?? ?? ?? ?? 8A 80 00 01 00 00 88 45 FF E8` at 0x85E798. The byte goes to [ebp-1], which is read only at 0x85E907 (`cmp [ebp-1],1`) and 0x85E91B (`cmp [ebp-1],0`): an effect class inside its distance is culled when detail > 1 / > 0. Forced 0 means never culled by detail. The distance test is per camera, so this code already differs between co-op PCs: local.
+- Open: which menu value is detail 0 (not checked).
+- In-game test: ShadowDistance 2 and 4 at each Shadow Quality (far shadows, small lights keep shadows, FPS cost); change Shadow Quality while playing (new q picked up, no stacking); LODDistance 2 with ForceMaxLOD 0; NearEffects on at Medium / High shows casings and impact debris, and goes off again live; all of it with sonar on (MaxQuality never-cull).
+
 ## Patching LeadD3DRender from several plugins
 
 LeadD3DRender is loaded by Lead3DEngine after the ASIs, so plugins that patch it (ConvictionBloom, ConvictionDarkAmbient, ConvictionSonar, ConvictionShadowGlow) wait for it on their own threads. Several of them then call `VirtualProtect` / write / restore on the same code pages at the same moment, and one restoring the page protection while another is mid-write crashes at startup (access violation). Every such plugin therefore takes the named mutex **`Local\ConvictionCodePatch`** (`CreateMutexA` + `WaitForSingleObject`, 5 s timeout) around each patch (ConvictionTaser uses it for its exe vtable writes too). A new plugin that patches shared code should do the same.
