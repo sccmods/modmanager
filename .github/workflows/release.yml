@@ -1,0 +1,61 @@
+name: release
+
+# Push a tag like v1.2.0 to build every mod and the manager and publish them as a GitHub release.
+# The manager's download picker and updater read these releases: one <Stem>.zip per mod, mods.json
+# (titles, tips, hashes) and SCCModManager.exe.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to publish (e.g. v1.2.0)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            manager/target
+          key: cargo-${{ hashFiles('manager/Cargo.lock') }}
+
+      - name: Manager
+        shell: cmd
+        run: |
+          cargo build --release --manifest-path manager\Cargo.toml || exit /b 1
+          if not exist tools mkdir tools
+          copy /y manager\target\release\check-ini.exe tools\ || exit /b 1
+
+      - name: Mods
+        shell: cmd
+        run: call build.bat
+
+      - name: Package
+        shell: cmd
+        run: |
+          tools\check-ini.exe --manifest out\release\mods.json out\scripts || exit /b 1
+          copy /y manager\target\release\SCCModManager.exe out\release\ || exit /b 1
+          dir out\release
+
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/release/* --clobber
+          else
+            gh release create "$TAG" out/release/* --title "$TAG" --generate-notes
+          fi
