@@ -25,6 +25,12 @@
 //   "mulss xmm0,[g]" at +0x32AAD (main pass) and "mulss xmm1,[g]" at +0x30EA0.
 //   Setting it to 0 removes only the size test; frustum/occlusion stay on.
 //
+//   LODDistance f: LOD screen sizes (+0x118 / +0x11C) / f^2, so high LODs hold to f x the distance.
+//   ShadowDistance f: +0x1D0 (min screen coverage of a shadowed light) / f^2 and +0x1D4 (shadow
+//   distance multiplier) * f, on the values the video-options apply (exe 0x78D5F0) wrote.
+//   NearEffects: exe 0x85E79D "mov al,[eax+100h]" (environment detail) -> "xor al,al" + 4 NOPs, so
+//   the near-distance particle check behaves as at detail 0 on every setting. Live, code patch.
+//
 // [Limits] - keys of the INIs packed in UMDS\Conviction.umd (effect pools, corpse limits, ...),
 //   changed in memory as the game reads them at start-up. Same mechanism as ConvictionINI (see
 //   notes\ini-overrides.md): a chained hook on FConfigFile::Read (0x43E7B0); after the original
@@ -69,6 +75,8 @@ constexpr DWORD kOffLodSize2 = 0x11C;
 constexpr DWORD kOffMipDrop = 0x214;
 constexpr DWORD kOffMipDropMinSize = 0x218;
 constexpr DWORD kOffCullDistance = 0x21C;
+constexpr DWORD kOffShadowMinSize = 0x1D0;
+constexpr DWORD kOffShadowDist = 0x1D4;
 
 struct Signature {
     DWORD rva;
@@ -106,6 +114,9 @@ struct RenderConfig {
     float lodSize2 = -1.0f;
     float screenCullScale = 0.0f;  // < 0 = leave alone (game default 1.0)
     bool fullResTextures = true;
+    float lodDistance = 1.0f;     // 1 = off
+    float shadowDistance = 1.0f;  // 1 = off
+    bool nearEffects = false;
     DWORD intervalMs = 250;
 };
 RenderConfig g_rc;
@@ -163,6 +174,12 @@ bool Pin(T* p, T value, Pinned<T>& s) {
     return true;
 }
 
+// base (or, when base < 0, the game's own value) * mul.
+bool PinScaled(float* p, float base, float mul, Pinned<float>& s) {
+    if (!s.on || *p != s.written) s.saved = *p;
+    return Pin(p, (base >= 0.0f ? base : s.saved) * mul, s);
+}
+
 // Override switched off by an INI reload: give the game its value back, unless it has set a new one.
 template <typename T>
 bool Unpin(T* p, Pinned<T>& s) {
@@ -180,6 +197,7 @@ struct Pins {
     Pinned<unsigned char> lodEnabled;
     Pinned<float> lodSize1, lodSize2;
     Pinned<int> cullDistance, mipDrop, mipDropMinSize;
+    Pinned<float> shadowMinSize, shadowDist;
 };
 Pins g_pins;                    // for the current Options block (RenderWorker only)
 Pinned<float> g_pinScreenCull;  // RenderWorker only
@@ -200,10 +218,22 @@ bool Enforce(unsigned char* opts, bool first, bool reloaded) {
         bool changed = false, restored = false;
         if (g_rc.forceMaxLod) changed |= Pin<unsigned char>(At<unsigned char>(opts, kOffLodEnabled), 0, s.lodEnabled);
         else restored |= Unpin(At<unsigned char>(opts, kOffLodEnabled), s.lodEnabled);
-        if (g_rc.lodSize1 >= 0.0f) changed |= Pin(At<float>(opts, kOffLodSize1), g_rc.lodSize1, s.lodSize1);
+        // Screen size falls with distance^2.
+        float lodMul = 1.0f / (g_rc.lodDistance * g_rc.lodDistance);
+        if (g_rc.lodSize1 >= 0.0f || lodMul != 1.0f)
+            changed |= PinScaled(At<float>(opts, kOffLodSize1), g_rc.lodSize1, lodMul, s.lodSize1);
         else restored |= Unpin(At<float>(opts, kOffLodSize1), s.lodSize1);
-        if (g_rc.lodSize2 >= 0.0f) changed |= Pin(At<float>(opts, kOffLodSize2), g_rc.lodSize2, s.lodSize2);
+        if (g_rc.lodSize2 >= 0.0f || lodMul != 1.0f)
+            changed |= PinScaled(At<float>(opts, kOffLodSize2), g_rc.lodSize2, lodMul, s.lodSize2);
         else restored |= Unpin(At<float>(opts, kOffLodSize2), s.lodSize2);
+        float sd = g_rc.shadowDistance;
+        if (sd != 1.0f) {
+            changed |= PinScaled(At<float>(opts, kOffShadowMinSize), -1.0f, 1.0f / (sd * sd), s.shadowMinSize);
+            changed |= PinScaled(At<float>(opts, kOffShadowDist), -1.0f, sd, s.shadowDist);
+        } else {
+            restored |= Unpin(At<float>(opts, kOffShadowMinSize), s.shadowMinSize);
+            restored |= Unpin(At<float>(opts, kOffShadowDist), s.shadowDist);
+        }
         if (g_rc.cullDistance >= 0) changed |= Pin(At<int>(opts, kOffCullDistance), g_rc.cullDistance, s.cullDistance);
         else restored |= Unpin(At<int>(opts, kOffCullDistance), s.cullDistance);
         if (g_rc.fullResTextures && g_textureSigOk) {
@@ -219,6 +249,33 @@ bool Enforce(unsigned char* opts, bool first, bool reloaded) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+}
+
+// NearEffects (exe): call GetEngine ; mov al,[eax+100h] ; mov [ebp-1],al ; call GetEngine
+constexpr DWORD kVaNearEffects = 0x0085E79D;
+const BYTE kNearOrig[6] = {0x8A, 0x80, 0x00, 0x01, 0x00, 0x00};
+const BYTE kNearPatch[6] = {0x32, 0xC0, 0x90, 0x90, 0x90, 0x90};
+int g_nearState = -1;  // -1 = site unchecked, 0 = vanilla, 1 = patched, 2 = unsupported
+
+void ApplyNearEffects(bool on) {
+    if (g_nearState == 2 || g_nearState == (int)on) return;
+    if (g_nearState < 0) {
+        bool ok = GetModuleHandleA(nullptr) == reinterpret_cast<HMODULE>(0x400000) &&
+                  CheckBytes(kVaNearEffects - 5, "E8 ?? ?? ?? ?? 8A 80 00 01 00 00 88 45 FF E8");
+        if (!ok) {
+            g_nearState = 2;
+            Log("Unexpected bytes at %08lX (near effects); NearEffects disabled", kVaNearEffects);
+            return;
+        }
+        g_nearState = 0;
+        if (!on) return;
+    }
+    if (!scc::WriteCodeAtomic(kVaNearEffects, on ? kNearPatch : kNearOrig, 6)) {
+        Log("VirtualProtect failed at %08lX (near effects)", kVaNearEffects);
+        return;
+    }
+    g_nearState = on;
+    Log("NearEffects %s", on ? "on" : "off");
 }
 
 DWORD WINAPI RenderWorker(LPVOID) {
@@ -248,9 +305,10 @@ DWORD WINAPI RenderWorker(LPVOID) {
     }
 
     Log("[Renderer] ForceMaxLOD=%d CullDistance=%d LODSize1=%.4f LODSize2=%.4f ScreenCullScale=%.4f "
-        "FullResTextures=%d interval=%lums",
+        "FullResTextures=%d LODDistance=%.2f ShadowDistance=%.2f NearEffects=%d interval=%lums",
         g_rc.forceMaxLod, g_rc.cullDistance, g_rc.lodSize1, g_rc.lodSize2, g_rc.screenCullScale,
-        g_rc.fullResTextures && g_textureSigOk, g_rc.intervalMs);
+        g_rc.fullResTextures && g_textureSigOk, g_rc.lodDistance, g_rc.shadowDistance, g_rc.nearEffects,
+        g_rc.intervalMs);
     if (g_rc.screenCullScale >= 0.0f) {
         Log("ScreenCullScale @ %p: %.4f -> %.4f", g_screenCullScale, *g_screenCullScale, g_rc.screenCullScale);
     }
@@ -264,6 +322,7 @@ DWORD WINAPI RenderWorker(LPVOID) {
         // .data global, always writable; pinned in case anything restores it.
         if (g_rc.screenCullScale >= 0.0f) Pin(g_screenCullScale, g_rc.screenCullScale, g_pinScreenCull);
         else Unpin(g_screenCullScale, g_pinScreenCull);
+        ApplyNearEffects(g_rc.nearEffects);
         unsigned char* opts = SafeGetOptions(getOptions);
         if (opts) {
             bool first = opts != last;
@@ -475,6 +534,10 @@ void LoadRenderConfig() {
     g_rc.lodSize2 = ReadFloat("Renderer", "LODSize2", -1.0f);
     g_rc.screenCullScale = ReadFloat("Renderer", "ScreenCullScale", 0.0f);
     g_rc.fullResTextures = GetPrivateProfileIntA("Renderer", "FullResTextures", 1, g_ini) != 0;
+    auto range = [](float v) { return v < 1.0f ? 1.0f : (v > 4.0f ? 4.0f : v); };
+    g_rc.lodDistance = range(ReadFloat("Renderer", "LODDistance", 1.0f));
+    g_rc.shadowDistance = range(ReadFloat("Renderer", "ShadowDistance", 1.0f));
+    g_rc.nearEffects = GetPrivateProfileIntA("Renderer", "NearEffects", 0, g_ini) != 0;
     UINT interval = GetPrivateProfileIntA("Renderer", "EnforceIntervalMs", 250, g_ini);
     g_rc.intervalMs = interval < 16 ? 16 : interval;
 }
@@ -496,9 +559,9 @@ extern "C" __declspec(dllexport) int __cdecl ConvictionReload() {
     LoadRenderConfig();
     InterlockedIncrement(&g_reloads);
     Log("Settings reloaded (Conviction.Sync): ForceMaxLOD=%d CullDistance=%d LODSize1=%.4f LODSize2=%.4f "
-        "ScreenCullScale=%.4f FullResTextures=%d interval=%lums",
+        "ScreenCullScale=%.4f FullResTextures=%d LODDistance=%.2f ShadowDistance=%.2f NearEffects=%d interval=%lums",
         g_rc.forceMaxLod, g_rc.cullDistance, g_rc.lodSize1, g_rc.lodSize2, g_rc.screenCullScale,
-        g_rc.fullResTextures, g_rc.intervalMs);
+        g_rc.fullResTextures, g_rc.lodDistance, g_rc.shadowDistance, g_rc.nearEffects, g_rc.intervalMs);
     return 1;
 }
 
