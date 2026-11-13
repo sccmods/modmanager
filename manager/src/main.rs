@@ -1,4 +1,4 @@
-//! SCC Mod Menu: edit the Splinter Cell: Conviction ASI mods' INIs, switch mods on / off,
+//! SCC Mod Manager: edit the Splinter Cell: Conviction ASI mods' INIs, switch mods on / off,
 //! download and update mods and tools from GitHub, and launch, stop or restart the game. Styled
 //! after the game's pause menu.
 #![cfg_attr(not(test), windows_subsystem = "windows")]
@@ -25,7 +25,7 @@ use schema::{Ctl, Rule, Vis};
 
 const DEFAULT_SYSTEM_DIR: &str = r"C:\Games\Splinter Cell Conviction\src\system";
 
-/// Game folder: first command-line argument, else `SCCModMenu.ini` ([Game] SystemDir) next to the
+/// Game folder: first command-line argument, else `SCCModManager.ini` ([Game] SystemDir) next to the
 /// exe (or the older `ConvictionModManager.ini`), else the default install path.
 fn find_system_dir() -> PathBuf {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -42,7 +42,12 @@ fn find_system_dir() -> PathBuf {
         return PathBuf::from(&args[i]);
     }
     if let Ok(exe) = std::env::current_exe() {
-        for name in ["SCCModMenu.ini", "ConvictionModManager.ini"] {
+        // One-time move from the old SCC Mod Menu name.
+        let (old, new) = (exe.with_file_name("SCCModMenu.ini"), exe.with_file_name("SCCModManager.ini"));
+        if old.exists() && !new.exists() {
+            let _ = std::fs::rename(&old, &new);
+        }
+        for name in ["SCCModManager.ini", "ConvictionModManager.ini"] {
             if let Ok(f) = IniFile::load(&exe.with_file_name(name)) {
                 if let Some(dir) = f.get("Game", "SystemDir").filter(|d| !d.is_empty()) {
                     return PathBuf::from(dir);
@@ -120,6 +125,10 @@ fn dump(system_dir: &std::path::Path, out: &std::path::Path) {
 
 fn main() {
     let system_dir = find_system_dir();
+    let (old, new) = (system_dir.join(".sccmodmenu"), system_dir.join(install::STATE_DIR));
+    if old.is_dir() && !new.exists() {
+        let _ = std::fs::rename(&old, &new);
+    }
     let args: Vec<String> = std::env::args().collect();
     if let Some(p) = args.iter().position(|a| a == "--dump") {
         if let Some(out) = args.get(p + 1) {

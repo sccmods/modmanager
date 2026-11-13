@@ -1,14 +1,14 @@
-# SCC Mod Menu
+# SCC Mod Manager
 
-ASI mods for **Splinter Cell: Conviction** (PC, `Conviction_game.exe` 1.04), and **SCC Mod Menu**: a
+ASI mods for **Splinter Cell: Conviction** (PC, `Conviction_game.exe` 1.04), and **SCC Mod Manager**: a
 pause-menu-styled manager that edits the mods' settings, turns mods on and off, launches the game,
 and downloads and updates mods and tools from GitHub.
 
 ## Install
 
-1. Download `SCCModMenu.exe` from the [latest release](../../releases/latest) and run it. If the game isn't in
+1. Download `SCCModManager.exe` from the [latest release](../../releases/latest) and run it. If the game isn't in
    `C:\Games\Splinter Cell Conviction`, start it with the game's `src\system` folder as its argument,
-   or put `[Game]` `SystemDir=<...>\src\system` in `SCCModMenu.ini` beside the exe.
+   or put `[Game]` `SystemDir=<...>\src\system` in `SCCModManager.ini` beside the exe.
 2. Press **+** under the mod list and install **ASI LOADER** first, then any mods and tools you want.
    Every download comes from the GitHub releases of the repos in [`catalog.json`](catalog.json), and
    you choose which version.
@@ -21,7 +21,7 @@ and downloads and updates mods and tools from GitHub.
    that only work solo are locked. Settings the game only reads at start-up say **NEXT START**.
 
 While this repo is private, the picker needs a GitHub token with read access to it. Copy one, then
-press **PASTE TOKEN** in the picker. It's saved to `SCCModMenu.ini` and only ever sent to `api.github.com`.
+press **PASTE TOKEN** in the picker. It's saved to `SCCModManager.ini` and only ever sent to `api.github.com`.
 
 ### Third-party packages in the picker
 
@@ -86,7 +86,7 @@ install.bat          copy out\scripts\ into the game (refuses while it runs)
 catalog.json         what the manager's download picker offers
 common\              msvc.bat (finds Visual Studio), scc.h (helpers shared by the mods)
 mods\<Name>\         src\, <Stem>.ini, optional mod.cfg (build options), re\ (reverse-engineering scripts), tests\
-manager\             SCC Mod Menu (Rust + GPUI) and check-ini
+manager\             SCC Mod Manager (Rust + GPUI) and check-ini
 notes\               reverse-engineering notes: start at notes\README.md
 .github\workflows\   tag v* -> build and publish a release
 ```
@@ -96,8 +96,8 @@ notes\               reverse-engineering notes: start at notes\README.md
 - Mods: Visual Studio 2022 or newer with the x86 C++ toolset, then `build.bat`. The ASIs are built
   for size (`/O1`, LTCG, static vcruntime with the Windows UCRT) and only import system DLLs.
 - Manager: Rust stable, `cargo build --release --manifest-path manager\Cargo.toml`. That gives
-  `SCCModMenu.exe` and `check-ini.exe`; copy `check-ini.exe` to `tools\`, where `build.bat` expects it.
-  `SCCModMenu.exe --dump <file> [--desc]` writes every settings screen out as text.
+  `SCCModManager.exe` and `check-ini.exe`; copy `check-ini.exe` to `tools\`, where `build.bat` expects it.
+  `SCCModManager.exe --dump <file> [--desc]` writes every settings screen out as text.
 - Every mod INI carries `;@` annotation lines that the manager reads. The format is at the top of
   `manager\src\schema.rs`. `build.bat` refuses an INI that lacks them.
 - Release: push a tag `vX.Y.Z`. The workflow builds everything and publishes the release the manager reads.

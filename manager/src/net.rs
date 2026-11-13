@@ -9,7 +9,7 @@ use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Networking::WinHttp::*;
 
-const AGENT: &str = concat!("sccmodmenu/", env!("CARGO_PKG_VERSION"));
+const AGENT: &str = concat!("sccmodmanager/", env!("CARGO_PKG_VERSION"));
 const MAX_REDIRECTS: usize = 6;
 
 pub struct Response {

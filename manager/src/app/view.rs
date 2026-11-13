@@ -240,7 +240,7 @@ impl ModManager {
                     .items_center()
                     .gap(px(18.))
                     .child(Self::logo())
-                    .child(div().text_size(px(58.)).line_height(px(62.)).child("MOD MENU")),
+                    .child(div().text_size(px(58.)).line_height(px(62.)).child("MOD MANAGER")),
             )
             .child(
                 div()

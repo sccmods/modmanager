@@ -647,7 +647,7 @@ pub fn run(system_dir: PathBuf) {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions { title: Some("SCC Mod Menu".into()), ..Default::default() }),
+                titlebar: Some(TitlebarOptions { title: Some("SCC Mod Manager".into()), ..Default::default() }),
                 window_min_size: Some(size(px(960.), px(600.))),
                 ..Default::default()
             },

@@ -1,7 +1,7 @@
 //! Save backups and the controller-type fix.
 //!
 //! Before every PLAY (and every install, update or removal) the save folder and the game's
-//! `ConvictionUserPC.ini` are copied to `<system>\.sccmodmenu\saves\<YYYY-MM-DD_HHMMSS>\`, but only
+//! `ConvictionUserPC.ini` are copied to `<system>\.sccmodmanager\saves\<YYYY-MM-DD_HHMMSS>\`, but only
 //! when something changed since the newest backup. Each backup holds the save folder's files under
 //! `saves\`, the user INI next to them and `backup.txt` (a hash of all of it and where it came
 //! from). The newest `KEEP` are kept.
@@ -47,7 +47,7 @@ impl Backup {
 
 impl Paths {
     /// `SCC_SAVE_DIR` / `SCC_USER_INI`, else `SaveDir=` / `UserIni=` in [Game] of `settings`
-    /// (SCCModMenu.ini; SaveDir is what PICK FOLDER sets), else where the game keeps them.
+    /// (SCCModManager.ini; SaveDir is what PICK FOLDER sets), else where the game keeps them.
     pub fn find(settings: Option<&Path>) -> Paths {
         let cfg = settings.and_then(|p| IniFile::load(p).ok());
         let pick = |env: &str, key: &str| {

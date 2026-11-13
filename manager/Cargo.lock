@@ -3865,7 +3865,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "sccmodmenu"
+name = "sccmodmanager"
 version = "1.0.0"
 dependencies = [
  "blake3",

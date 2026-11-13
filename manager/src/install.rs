@@ -1,7 +1,7 @@
 //! Installing, updating and removing downloaded packages in the game's `src\system` folder.
 //!
-//! What was installed is recorded in `<system>\.sccmodmenu\state.json`: version, the files written,
-//! files that were there before (backed up to `.sccmodmenu\backup\` and put back on removal) and
+//! What was installed is recorded in `<system>\.sccmodmanager\state.json`: version, the files written,
+//! files that were there before (backed up to `.sccmodmanager\backup\` and put back on removal) and
 //! INI values changed (`set`), so removal undoes exactly what installing did.
 //!
 //! Rules that keep a setup working:
@@ -22,7 +22,7 @@ use crate::catalog::{Item, Kind};
 use crate::github::{glob, Asset, Release};
 use crate::ini::{self, IniFile};
 
-pub(crate) const STATE_DIR: &str = ".sccmodmenu";
+pub(crate) const STATE_DIR: &str = ".sccmodmanager";
 const LOADER_DEFAULT: &str = "version.dll";
 const LOADER_MARKER: &str = "Ultimate-ASI-Loader";
 const LOADER_NAMES: &[&str] = &["version.dll", "dinput8.dll", "winmm.dll", "dsound.dll", "d3d9.dll", "xinput1_3.dll"];
@@ -248,7 +248,7 @@ pub fn install(system: &Path, item: &Item, release: &Release, asset: &Asset, byt
     Ok(Outcome { summary })
 }
 
-/// Moves files matching `globs` (relative to the system folder) to `.sccmodmenu\obsolete\`.
+/// Moves files matching `globs` (relative to the system folder) to `.sccmodmanager\obsolete\`.
 fn retire(system: &Path, globs: &[String]) -> Result<usize, String> {
     let mut n = 0;
     for g in globs {
@@ -417,7 +417,7 @@ mod tests {
         let out = install(&sys, &tpl, &r, &a, b"; template\n[A]\n").unwrap();
         assert!(out.summary.contains("2 OLD FILES RETIRED"), "{}", out.summary);
         assert!(!sys.join("scripts/UMDMods/ConvictionINI_AiConfig.asi").exists());
-        assert!(sys.join(".sccmodmenu/obsolete/scripts/ConvictionINI_Echelon.asi.disabled").exists());
+        assert!(sys.join(".sccmodmanager/obsolete/scripts/ConvictionINI_Echelon.asi.disabled").exists());
         assert_eq!(fs::read_to_string(sys.join("scripts/UMDMods/ConvictionINI_AiConfig.ini")).unwrap(), "[A]\nMine=1\n");
         remove(&sys, &tpl).unwrap();
         assert!(sys.join("scripts/UMDMods/ConvictionINI_AiConfig.ini").exists(), "override files survive removal");

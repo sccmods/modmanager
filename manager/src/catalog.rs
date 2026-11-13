@@ -139,7 +139,7 @@ impl Catalog {
         let mut out = vec![Item {
             id: "menu".into(),
             kind: Kind::Menu,
-            title: "MOD MENU".into(),
+            title: "MOD MANAGER".into(),
             tip: "This program. Updating it restarts it.",
             repo: self.repo.clone(),
             tag: None,

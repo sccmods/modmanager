@@ -1,13 +1,13 @@
 @echo off
 rem Copies the built mods (out\scripts\*) into the game's scripts folder.
 rem   install.bat [<game>\src\system]
-rem Without an argument the folder comes from SCCModMenu.ini ([Game] SystemDir) next to this file
-rem or next to manager\target\release\SCCModMenu.exe. Your INI settings are kept: an INI that
-rem already exists in the game folder is not overwritten (the mod menu merges new keys in).
+rem Without an argument the folder comes from SCCModManager.ini ([Game] SystemDir) next to this file
+rem or next to manager\target\release\SCCModManager.exe. Your INI settings are kept: an INI that
+rem already exists in the game folder is not overwritten (the mod manager merges new keys in).
 setlocal EnableDelayedExpansion
 set "ROOT=%~dp0"
 set "SYS=%~1"
-if not defined SYS for %%F in ("%ROOT%SCCModMenu.ini" "%ROOT%manager\target\release\SCCModMenu.ini") do (
+if not defined SYS for %%F in ("%ROOT%SCCModManager.ini" "%ROOT%manager\target\release\SCCModManager.ini") do (
     if not defined SYS if exist "%%~F" for /f "usebackq tokens=1,* delims==" %%A in ("%%~F") do (
         if /i "%%A"=="SystemDir" set "SYS=%%B"
     )

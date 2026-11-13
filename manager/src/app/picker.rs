@@ -72,9 +72,9 @@ fn key(item: &Item) -> String {
     format!("{}@{}", item.repo.to_ascii_lowercase(), item.tag.as_deref().unwrap_or(""))
 }
 
-/// `SCCModMenu.ini` next to the exe (also used for [Game] SystemDir).
+/// `SCCModManager.ini` next to the exe (also used for [Game] SystemDir).
 pub(crate) fn settings_path() -> Option<PathBuf> {
-    std::env::current_exe().ok().map(|e| e.with_file_name("SCCModMenu.ini"))
+    std::env::current_exe().ok().map(|e| e.with_file_name("SCCModManager.ini"))
 }
 
 fn saved_token() -> Option<String> {
@@ -86,7 +86,7 @@ fn save_token(token: &str) -> Result<(), String> {
     save_setting("GitHub", "Token", token, "; Personal access token (read access to releases). Needed while the repo is private.")
 }
 
-/// Sets `key` in `section` of SCCModMenu.ini. A key that isn't there yet is added with `comment`
+/// Sets `key` in `section` of SCCModManager.ini. A key that isn't there yet is added with `comment`
 /// above it, in a new section at the end (a later one with the same name still counts).
 pub(super) fn save_setting(section: &str, key: &str, value: &str, comment: &str) -> Result<(), String> {
     let p = settings_path().ok_or("NO EXE FOLDER")?;
@@ -671,7 +671,7 @@ impl ModManager {
         ));
         let mut last_group = None;
         for i in 0..d.items.len() {
-            let g = if d.items[i].kind == Kind::Package { "THIRD PARTY" } else { "SCC MOD MENU" };
+            let g = if d.items[i].kind == Kind::Package { "THIRD PARTY" } else { "SCC MOD MANAGER" };
             if last_group != Some(g) {
                 list = list.child(Self::group_title(g));
                 last_group = Some(g);
@@ -717,7 +717,7 @@ impl ModManager {
         if !d.saves_open && (own_failed || d.client.token.is_some()) {
             let mut t = div().mt(px(24.)).flex().flex_col().gap(px(6.)).child(Self::section_header("GITHUB TOKEN".into()));
             t = t.child(div().text_size(px(15.)).text_color(c(MUTED)).child(if d.client.token.is_some() {
-                "A token is saved in SCCModMenu.ini next to this program."
+                "A token is saved in SCCModManager.ini next to this program."
             } else {
                 "This repo is private: copy a GitHub token with read access to its releases, then paste it here."
             }));

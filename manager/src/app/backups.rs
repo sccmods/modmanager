@@ -86,7 +86,7 @@ impl ModManager {
         .detach();
     }
 
-    /// Folder dialog; the choice is kept in SCCModMenu.ini ([Game] SaveDir).
+    /// Folder dialog; the choice is kept in SCCModManager.ini ([Game] SaveDir).
     fn pick_save_folder(&mut self, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
         cx.spawn(async move |this, cx| {

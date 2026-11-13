@@ -1,6 +1,6 @@
 //! GitHub releases: listing them and downloading their assets through the REST API.
 //!
-//! Public repos need no login. A token (from `SCCModMenu.ini` [GitHub] Token, or the `GH_TOKEN` /
+//! Public repos need no login. A token (from `SCCModManager.ini` [GitHub] Token, or the `GH_TOKEN` /
 //! `GITHUB_TOKEN` environment variables) raises the rate limit and unlocks private repos. It is
 //! only ever sent to api.github.com: `net::get` drops it on the redirect to the storage host.
 
