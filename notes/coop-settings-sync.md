@@ -64,6 +64,7 @@ Startup-only keys marked `restart`:
 - MaxQuality [Limits] (pools, corpse limits, CitizenSimDistance)
 - Sights ReticleX/ReticleY/HideReticle, BaseFOV/AimZoom/ScopeFOV/SplitscreenFOVMultiplier
 - Windowed StartMode, RPC ClientId
+- LAN Enabled / ConfigServer / BindIP / CrashFixes / AgoraLog (read at start-up)
 
 ## Tests
 

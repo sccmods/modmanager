@@ -153,6 +153,108 @@ inline bool GameIsForeground() {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Third-party fixes that hook the same things (found by their files and imports, never their code)
+// ---------------------------------------------------------------------------------------------
+
+// Folder of the running exe, no trailing backslash.
+inline void ExeDir(char* out, DWORD n) {
+    GetModuleFileNameA(nullptr, out, n);
+    if (char* s = strrchr(out, '\\')) *s = 0;
+}
+
+inline bool IsFile(const char* path) {
+    DWORD a = GetFileAttributesA(path);
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+// Fusion Fix installed (scripts\ or next to the exe) or loaded.
+inline bool FusionFixPresent() {
+    if (GetModuleHandleA("SplinterCellConviction.FusionFix.asi")) return true;
+    char d[MAX_PATH], p[MAX_PATH];
+    ExeDir(d, MAX_PATH);
+    snprintf(p, sizeof(p), "%s\\scripts\\SplinterCellConviction.FusionFix.asi", d);
+    if (IsFile(p)) return true;
+    snprintf(p, sizeof(p), "%s\\SplinterCellConviction.FusionFix.asi", d);
+    return IsFile(p);
+}
+
+// RVA -> offset in a PE file of `size` bytes, through its section table (0 = not in the file).
+inline DWORD PeFileOffset(const IMAGE_NT_HEADERS32* nt, DWORD rva, DWORD size) {
+    const IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
+    for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i) {
+        DWORD va = sec[i].VirtualAddress;
+        if (rva >= va && rva < va + sec[i].SizeOfRawData) {
+            DWORD o = rva - va + sec[i].PointerToRawData;
+            return o < size ? o : 0;
+        }
+    }
+    return 0;
+}
+
+// systemdetection.dll next to the exe: 0 = the game's own (timestamp 0x4BABAC36) or missing,
+// 1 = replaced by something else, 2 = replaced by a network fix (it imports winsock, or holds the
+// "FusionFix" marker the mod manager detects scc-lan-fix by). why gets a short reason.
+inline int SystemDetectionReplaced(char* why, size_t n) {
+    char p[MAX_PATH];
+    ExeDir(p, MAX_PATH);
+    strncat_s(p, "\\systemdetection.dll", _TRUNCATE);
+    snprintf(why, n, "original");
+    HANDLE f = CreateFileA(p, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) {
+        snprintf(why, n, "missing");
+        return 0;
+    }
+    DWORD size = GetFileSize(f, nullptr);
+    HANDLE m = size && size < 64u * 1024 * 1024 ? CreateFileMappingA(f, nullptr, PAGE_READONLY, 0, 0, nullptr) : nullptr;
+    const BYTE* b = m ? static_cast<const BYTE*>(MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0)) : nullptr;
+    int r = 0;
+    if (b) {
+        __try {
+            auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(b);
+            auto nt = reinterpret_cast<const IMAGE_NT_HEADERS32*>(b + dos->e_lfanew);
+            if (size < sizeof(*dos) || dos->e_magic != IMAGE_DOS_SIGNATURE || (DWORD)dos->e_lfanew > size - sizeof(*nt) ||
+                nt->Signature != IMAGE_NT_SIGNATURE) {
+                snprintf(why, n, "not a PE file");
+                r = 1;
+            } else if (nt->FileHeader.TimeDateStamp == 0x4BABAC36) {
+                r = 0;
+            } else {
+                r = 1;
+                snprintf(why, n, "timestamp %08lX, %lu bytes", nt->FileHeader.TimeDateStamp, size);
+                const IMAGE_DATA_DIRECTORY& id = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+                DWORD o = id.VirtualAddress ? PeFileOffset(nt, id.VirtualAddress, size) : 0;
+                for (int k = 0; o && k < 64 && o + sizeof(IMAGE_IMPORT_DESCRIPTOR) <= size; ++k, o += sizeof(IMAGE_IMPORT_DESCRIPTOR)) {
+                    auto d = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(b + o);
+                    if (!d->Name) break;
+                    DWORD no = PeFileOffset(nt, d->Name, size);
+                    if (!no) continue;
+                    char dll[32] = {};
+                    for (int i = 0; i < 31 && no + i < size && b[no + i]; ++i) dll[i] = (char)b[no + i];
+                    if (!_stricmp(dll, "ws2_32.dll") || !_stricmp(dll, "wsock32.dll")) {
+                        snprintf(why, n, "timestamp %08lX, imports %s", nt->FileHeader.TimeDateStamp, dll);
+                        r = 2;
+                        break;
+                    }
+                }
+                static const char kMarker[] = "FusionFix";
+                for (DWORD i = 0; r == 1 && i + sizeof(kMarker) - 1 <= size; ++i)
+                    if (b[i] == 'F' && !memcmp(b + i, kMarker, sizeof(kMarker) - 1)) {
+                        snprintf(why, n, "timestamp %08lX, FusionFix marker", nt->FileHeader.TimeDateStamp);
+                        r = 2;
+                    }
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            snprintf(why, n, "unreadable");
+            r = 1;
+        }
+        UnmapViewOfFile(b);
+    }
+    if (m) CloseHandle(m);
+    CloseHandle(f);
+    return r;
+}
+
+// ---------------------------------------------------------------------------------------------
 // Code patching
 // ---------------------------------------------------------------------------------------------
 

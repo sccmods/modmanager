@@ -24,6 +24,7 @@ ConvictionMaxQuality uses LeadD3DRender fields +0x117, +0x214, +0x218, +0x21C an
 | [emissive-glow.md](emissive-glow.md) | Glowing material types, the per-node emissive multiplier GeomNode +0x154, GeomNode / actor / level layout, the player's light state (+0xA3C bit 0x200) |
 | [sonar.md](sonar.md) | Sonar state byte, the sonar overlay pass and its draw lists, PostOptions Sonar group, post composite constants, the water bug |
 | [video-options-and-config.md](video-options-and-config.md) | `ConvictionUserPC.ini`, the `vidopt-*` console commands, CullDistance, window mode |
+| [lan.md](lan.md) | ConvictionLAN: config server, broadcast, host-address rewrite, crash fixes, stepping aside, two-PC test checklist |
 | [umd-ini-modding.md](umd-ini-modding.md) | UMD container format, repacking rules, `update\` loose overrides |
 | [reference/umd-modding-workflow.md](reference/umd-modding-workflow.md) | Step-by-step unpack / edit / repack workflow with UMDModTemplate |
 | [ini-overrides.md](ini-overrides.md) | GConfig / FConfigCacheIni internals (file map, Find, FConfigFile::Read, vtable slots, parse rules), ConvictionINI |
@@ -78,6 +79,7 @@ Mod sources are in `mods/<Mod>/`; each builds `Conviction<Mod>.asi` unless its `
 | FastLoad | Faster LZX page decoder, byte-identical output | [archive-loading.md](archive-loading.md) | |
 | INI (`ConvictionINI`) | Overrides keys of any packed INI, no repacking | [ini-overrides.md](ini-overrides.md) | One entry hook shared by several plugins |
 | LoudTakedowns | Unsilenced pistol takedowns can shoot once reinforcements are called | [loud-takedowns.md](loud-takedowns.md) | Naked stub passing a callee-saved register to a fastcall hook |
+| LAN | LAN co-op without Ubisoft: config server, every-adapter search, host address fix, crash fixes | [lan.md](lan.md) | Call-site hooks that call through the IAT; per-thread state bracketed by a wrapped call |
 | Magazines | Whole-magazine reloads (Discard / Keep) | [magazines.md](magazines.md) | |
 | MaxQuality | Forces LOD 0, no culls, full-res textures; effect pools and corpse limits | [lead3d-renderer.md](lead3d-renderer.md), [textures.md](textures.md), [current-ini-edits.md](current-ini-edits.md) | Pinning `l3d::Options`; patching a renderer global |
 | MoreGuards | Higher Deniable Ops spawner counts | [more-guards.md](more-guards.md) | Wrapping one vtable slot in several classes |
@@ -96,7 +98,7 @@ Mod sources are in `mods/<Mod>/`; each builds `Conviction<Mod>.asi` unless its `
 | Stairs | The character mesh follows the collision cylinder on stairs | [stairs-height.md](stairs-height.md) | One E8 call to a thiscall replacement returning a float in st0 |
 | Surround | Main-menu Audio Settings keeps 5.1 | [audio-settings.md](audio-settings.md) | |
 | Sync (`Conviction.Sync`) | Host's mod settings are used by the guest in co-op | [coop-settings-sync.md](coop-settings-sync.md) | |
-| System (`mods/System/`) | Process priority, power throttling off, timer resolution, crash dumps | none (Windows settings only) | |
+| System (`mods/System/`) | Process priority, power throttling off, timer resolution, crash dumps, CPU cores, precise Sleep | [lan.md](lan.md) (`[CPU]`) | IAT hooks by import name |
 | Taser | Taser mode: semi-auto darts that knock out lights | [tazer.md](tazer.md) | |
 | Whistle | Whistle key that lures the nearest guard | [whistle.md](whistle.md) | |
 | Windowed | Alt+Enter / F11 window toggle (DXVK-friendly) | [video-options-and-config.md](video-options-and-config.md#window-mode-convictionwindowed) | |
