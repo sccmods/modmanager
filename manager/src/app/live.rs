@@ -14,6 +14,9 @@ use std::time::SystemTime;
 
 use gpui::{canvas, div, prelude::*, px, relative, AnyElement, Bounds, Context, MouseButton, MouseDownEvent, Pixels, ScrollWheelEvent, SharedString};
 
+use crate::ini::Entry;
+use crate::mods::Mod;
+
 use super::view::*;
 use super::ModManager;
 use crate::ini::IniFile;
@@ -135,28 +138,16 @@ fn exports(b: &[u8]) -> Vec<&[u8]> {
 pub(super) struct LiveFile {
     pub m: usize,
     pub ini: IniFile,
-    /// Its own on/off switch (`master`), shown in the mod's header.
-    pub master: Option<(usize, Rule)>,
     pub rows: Vec<(usize, Rule)>,
 }
 
 /// The page's rows of one INI: shown, main (not Advanced) settings that aren't `restart`. Files
 /// without `;@` lines (third-party) have none: their mods don't reload.
-fn live_rows(stem: &str, ini: &IniFile) -> (Option<(usize, Rule)>, Vec<(usize, Rule)>) {
-    let (mut master, mut rows) = (None, Vec::new());
+fn live_rows(stem: &str, ini: &IniFile) -> Vec<(usize, Rule)> {
     if !schema::annotated(ini) {
-        return (master, rows);
+        return Vec::new();
     }
-    for (i, e) in ini.entries.iter().enumerate() {
-        let r = schema::rule(stem, ini, e);
-        match r.vis {
-            _ if r.restart => {}
-            Vis::HiddenIfOn if r.ctl == Ctl::Switch => master = master.or(Some((i, r))),
-            Vis::Basic => rows.push((i, r)),
-            _ => {}
-        }
-    }
-    (master, rows)
+    schema::rows(stem, ini).into_iter().filter(|(_, r)| r.vis == Vis::Basic && !r.restart).collect()
 }
 
 #[derive(Default)]
@@ -212,27 +203,27 @@ impl ModManager {
     // ---- the page's data
 
     pub(super) fn open_live(&mut self) {
-        self.commit_edit();
+        if !self.live.open || self.dl.open || self.saves_open {
+            self.new_page();
+        }
         self.dl.open = false;
+        self.saves_open = false;
         self.live.open = true;
-        self.open_choice = None;
-        self.capture = None;
-        self.menu = None;
-        self.page_scroll.reset();
         self.refresh_live();
     }
 
+    /// The page lists switched-on mods that re-read their INI while the game runs.
     pub(super) fn refresh_live(&mut self) {
         let mut files = Vec::new();
         for (mi, m) in self.mods.iter().enumerate() {
-            let Some(path) = m.ini.as_ref().filter(|_| m.enabled) else { continue };
+            let Some(path) = m.ini.as_ref().filter(|_| m.on()) else { continue };
             if !self.live.reloads(&m.asi_path()) {
                 continue;
             }
             let Ok(ini) = IniFile::load(path) else { continue };
-            let (master, rows) = live_rows(&m.name, &ini);
-            if master.is_some() || !rows.is_empty() {
-                files.push(LiveFile { m: mi, ini, master, rows });
+            let rows = live_rows(&m.name, &ini);
+            if !rows.is_empty() {
+                files.push(LiveFile { m: mi, ini, rows });
             }
         }
         self.live.files = files;
@@ -250,9 +241,7 @@ impl ModManager {
     /// Rebuilds one page mod's rows after its file changed (entry indexes can move).
     pub(super) fn refresh_live_rows(&mut self, f: usize) {
         let Some(lf) = self.live.files.get_mut(f) else { return };
-        let (master, rows) = live_rows(&self.mods[lf.m].name, &lf.ini);
-        lf.master = master;
-        lf.rows = rows;
+        lf.rows = live_rows(&self.mods[lf.m].name, &lf.ini);
     }
 
     /// New status from Conviction.Sync. Returns true if anything shown changed.
@@ -304,10 +293,13 @@ impl ModManager {
         if !self.running {
             return None;
         }
-        let st = self.live.status.as_ref()?;
         let m = &self.mods[self.mod_of(id)?];
         let ini = self.file(id)?;
-        let e = ini.entries.get(split(id).1)?;
+        self.lock_reason_for(m, ini, ini.entries.get(split(id).1)?)
+    }
+
+    pub(super) fn lock_reason_for(&self, m: &Mod, ini: &IniFile, e: &Entry) -> Option<&'static str> {
+        let st = self.live.status.as_ref().filter(|_| self.running)?;
         if st.role != Role::Solo && schema::solo(ini, e) {
             return Some("Only works outside co-op, so it's switched off in this co-op session.");
         }
@@ -336,7 +328,9 @@ impl ModManager {
             return false;
         }
         match split(id) {
-            (Some(_), _) => true, // the page only lists live settings
+            // The page only lists live settings, but a mod switched on since the game started
+            // isn't in it yet.
+            (Some(f), _) => self.live.files.get(f).is_some_and(|lf| self.in_game(&self.mods[lf.m])),
             (None, e) => {
                 self.sel_live
                     && self.ini.as_ref().and_then(|f| f.entries.get(e)).is_some_and(|en| {
@@ -379,43 +373,30 @@ impl ModManager {
     /// The MOD MENU entry at the top of the mod list.
     pub(super) fn live_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let on = self.live.open;
-        let live_now = self.running && self.live.status.as_ref().is_some_and(|s| s.live);
         let el = div()
             .id("live-open")
             .relative()
             .h(px(TAB_H))
-            .px(px(8.))
+            .px(px(10.))
             .flex()
             .flex_shrink_0()
             .items_center()
-            .justify_between()
             .text_size(px(21.))
             .cursor_pointer()
-            .bg(c(ROW))
-            .when(!on, |d| d.hover(|s| s.bg(c(ROW_HOVER))))
+            .child(self.hover_bg("live-open", ROW, ROW_HOVER))
             .when_some(self.tab_img.as_ref().filter(|_| on), |d, (_, image)| {
                 d.child(gpui::img(image.clone()).absolute().top_0().left_0().w(px(TAB_W)).h(px(TAB_H)).object_fit(gpui::ObjectFit::Fill))
             })
             .on_mouse_down(MouseButton::Left, Self::press(cx, |this, _, _| this.open_live()))
-            .child("MOD MENU")
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .text_size(px(14.))
-                    .text_color(c(if live_now { GREEN } else { DIM }))
-                    .when(live_now, |d| d.child("LIVE"))
-                    .child(div().size(px(8.)).rounded_full().bg(c(if live_now { GREEN } else { DIM }))),
-            );
-        Self::tipped("live-open", "Every setting you can change while playing, from all your mods, on one page.", el, cx)
+            .child(div().relative().child("MOD MENU"));
+        Self::hov("live-open", "Every setting you can change while playing, from all your mods, on one page.", el, cx)
     }
 
-    /// The line under the page title: does saving reach the game now, and what's locked.
+    /// Lines at the top of the page, only when they change what you can do: saving doesn't
+    /// reach the running game, or co-op locks.
     fn live_banner(&self) -> Vec<(String, u32)> {
         let mut out = Vec::new();
         if !self.running {
-            out.push(("GAME NOT RUNNING: CHANGES APPLY WHEN IT STARTS".to_string(), MUTED));
             return out;
         }
         match &self.live.status {
@@ -426,8 +407,6 @@ impl ModManager {
                     out.push(("CO-OP MATCH: SHARED SETTINGS ARE LOCKED UNTIL IT ENDS".to_string(), RED_HOVER));
                 } else if s.role == Role::Guest && !s.host_settings.is_empty() {
                     out.push(("CO-OP GUEST: THE HOST DECIDES THE SHARED SETTINGS".to_string(), RED_HOVER));
-                } else {
-                    out.push(("LIVE: CHANGES APPLY AT ONCE".to_string(), GREEN));
                 }
                 if !s.restart.is_empty() {
                     let names: Vec<String> = s
@@ -517,14 +496,36 @@ impl ModManager {
             .into_any_element()
     }
 
-    fn live_mod(&self, f: usize, cx: &mut Context<Self>) -> gpui::Div {
+    /// One mod's card: its name (opens the mod) with a fold chevron, then its live settings.
+    fn live_mod(&self, f: usize, first: bool, cx: &mut Context<Self>) -> gpui::Div {
         let lf = &self.live.files[f];
         let m = &self.mods[lf.m];
         let folded = self.live.folded.contains(&m.name);
         let base = (f + 1) * FILE;
         let stem = m.name.clone();
         let mi = lf.m;
-        let off = lf.master.as_ref().is_some_and(|(e, _)| lf.ini.entries[*e].value.trim() != "1");
+        let fold_key: SharedString = format!("fold:{}", m.name).into();
+        let fold = div()
+            .id(("live-fold", f))
+            .w(px(30.))
+            .h(px(30.))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .text_color(c(MUTED))
+            .hover(|s| s.text_color(c(TEXT)))
+            .on_mouse_down(
+                MouseButton::Left,
+                Self::press(cx, move |this, _, _| {
+                    if !this.live.folded.remove(&stem) {
+                        this.live.folded.insert(stem.clone());
+                    }
+                    this.kick(fold_key.clone());
+                }),
+            )
+            .child(self.chevron(&format!("fold:{}", m.name), !folded, -90., 0., 16., MUTED));
         let title = div()
             .id(("live-title", f))
             .flex()
@@ -532,55 +533,29 @@ impl ModManager {
             .gap(px(10.))
             .min_w_0()
             .cursor_pointer()
-            .text_color(c(if off { MUTED } else { TEXT }))
             .hover(|s| s.text_color(c(LINE)))
-            .on_mouse_down(
-                MouseButton::Left,
-                Self::press(cx, move |this, _, _| {
-                    if !this.live.folded.remove(&stem) {
-                        this.live.folded.insert(stem.clone());
-                    }
-                }),
-            )
-            .child(div().w(px(14.)).flex_shrink_0().text_color(c(MUTED)).child(if folded { "+" } else { "-" }))
-            .child(div().truncate().child(m.title.clone()))
-            .when(m.server, |d| d.child(Self::server_icon(px(18.), MUTED)));
-        let all = div()
-            .id(("live-all", f))
-            .px(px(10.))
-            .h(px(28.))
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .text_size(px(14.))
-            .text_color(c(MUTED))
-            .cursor_pointer()
-            .hover(|s| s.text_color(c(TEXT)).bg(c(ROW_HOVER)))
             .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, _| this.select(mi)))
-            .child("ALL SETTINGS");
-        let mut right = div().flex().items_center().gap(px(8.)).flex_shrink_0();
-        right = right.child(Self::tipped(SharedString::from(format!("live-all-{f}")), "This mod's page, with every setting.", all, cx));
-        if let Some((e, rule)) = lf.master {
-            right = right.child(self.value_control(base + e, &rule, &lf.ini.entries[e].value, cx));
-        }
-        let mut card = div().flex().flex_col().flex_shrink_0().child(
+            .child(div().truncate().child(m.title.clone()));
+        let title = Self::tipped(SharedString::from(format!("live-title-{f}")), m.tip, title, cx);
+        let card = div().flex().flex_col().flex_shrink_0().child(
             div()
                 .flex()
                 .items_center()
-                .justify_between()
-                .gap(px(12.))
-                .mt(px(16.))
+                .gap(px(4.))
+                .when(!first, |d| d.mt(px(14.)))
                 .mb(px(6.))
-                .pb(px(4.))
+                .pb(px(2.))
                 .border_b_1()
-                .border_color(c(if off { FIELD_BORDER } else { LINE }))
+                .border_color(c(LINE))
                 .text_size(px(22.))
-                .child(Self::tipped(SharedString::from(format!("live-title-{f}")), m.tip, title, cx))
-                .child(right),
+                .child(fold)
+                .child(title)
+                .when(m.server, |d| d.child(div().ml(px(8.)).child(Self::coop_tag(("live-coop", f), cx)))),
         );
         if folded {
             return card;
         }
+        let mut rows = div().flex().flex_col();
         for &(e, rule) in &lf.rows {
             let id = base + e;
             let en = &lf.ini.entries[e];
@@ -594,15 +569,19 @@ impl ModManager {
                 .py(px(6.))
                 .mb(px(3.))
                 .bg(c(ROW))
-                .when(off, |d| d.opacity(0.55))
                 .child(div().w(relative(0.42)).flex_shrink_0().text_size(px(19.)).child(schema::label(&rule, en)))
                 .child(div().flex_1().min_w(px(0.)).flex().child(self.value_control(id, &rule, &en.value, cx)));
-            card = card.child(Self::tipped(SharedString::from(format!("row-{id}")), rule.tip, row, cx));
+            rows = rows.child(Self::tipped(SharedString::from(format!("row-{id}")), rule.tip, row, cx));
             if let (Ctl::Choice(opts), true) = (rule.ctl, self.open_choice == Some(id)) {
-                card = card.child(self.option_list(id, opts, &en.value, cx));
+                rows = rows.child(self.option_list(id, opts, &en.value, cx));
             }
         }
-        card
+        card.child(self.fade_in(&format!("fold:{}", m.name), rows))
+    }
+
+    /// PLAY WITH A FRIEND, above the mods.
+    fn live_top(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        Some(self.coop_card(cx))
     }
 
     pub(super) fn render_live(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -622,32 +601,28 @@ impl ModManager {
             .overflow_y_scroll()
             .track_scroll(&self.page_scroll.handle)
             .pl(px(18.));
-        panel = panel.child(self.coop_card(cx));
-        panel = panel.child(div().h(px(36.)).flex().items_center().text_size(px(38.)).child("LIVE SETTINGS"));
-        for (text, color) in self.live_banner() {
+        let top = self.live_top(cx);
+        let banner = self.live_banner();
+        let flush = top.is_none() && banner.is_empty();
+        panel = panel.children(top);
+        for (text, color) in &banner {
             panel = panel.child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .mt(px(6.))
+                    .mb(px(6.))
                     .text_size(px(16.))
-                    .text_color(c(color))
-                    .child(div().size(px(8.)).flex_shrink_0().rounded_full().bg(c(color)))
-                    .child(text),
+                    .text_color(c(*color))
+                    .child(div().size(px(8.)).flex_shrink_0().rounded_full().bg(c(*color)))
+                    .child(text.clone()),
             );
         }
         if self.live.files.is_empty() {
-            panel = panel.child(
-                div()
-                    .mt(px(24.))
-                    .text_size(px(18.))
-                    .text_color(c(MUTED))
-                    .child("NONE OF YOUR SWITCHED-ON MODS HAS SETTINGS THAT CHANGE WHILE YOU PLAY."),
-            );
+            panel = panel.child(div().text_size(px(18.)).text_color(c(MUTED)).child("NO SWITCHED-ON MOD HAS SETTINGS THAT CHANGE WHILE YOU PLAY"));
         }
         for f in 0..self.live.files.len() {
-            panel = panel.child(self.live_mod(f, cx));
+            panel = panel.child(self.live_mod(f, f == 0 && flush, cx));
         }
         outer.child(panel.child(div().h(px(24.)).flex_shrink_0()))
     }
