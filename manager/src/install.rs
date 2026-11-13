@@ -110,11 +110,33 @@ pub fn detect(system: &Path, item: &Item) -> Option<String> {
     item.detect.files.iter().find_map(|f| {
         let p = rel(system, f);
         let ok = match &item.detect.marker {
-            Some(m) => fs::read(&p).is_ok_and(|b| contains(&b, m)),
+            Some(m) => has_marker(&p, m),
             None => p.is_file(),
         };
         ok.then(|| f.clone())
     })
+}
+
+/// Whether `p` holds `marker`. Runs every frame (update badge), so a file is only read again when
+/// its modified time or size changes.
+fn has_marker(p: &Path, marker: &str) -> bool {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    type Stamp = (Option<std::time::SystemTime>, u64);
+    static SEEN: Mutex<Option<HashMap<(PathBuf, String), (Stamp, bool)>>> = Mutex::new(None);
+    let Ok(md) = fs::metadata(p) else { return false };
+    let stamp = (md.modified().ok(), md.len());
+    let key = (p.to_path_buf(), marker.to_string());
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let map = seen.get_or_insert_with(HashMap::new);
+    if let Some((s, hit)) = map.get(&key) {
+        if *s == stamp {
+            return *hit;
+        }
+    }
+    let hit = fs::read(p).is_ok_and(|b| contains(&b, marker));
+    map.insert(key, (stamp, hit));
+    hit
 }
 
 /// Where each archive file goes, by the item's rules (first matching rule wins).
