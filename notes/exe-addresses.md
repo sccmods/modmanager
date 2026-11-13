@@ -64,4 +64,4 @@ These console commands work when bound (an input-INI edit; see [current-ini-edit
 
 ## Cheat-table offsets
 
-See [cheats.md](cheats.md#cheat-engine-table-offsets) for health (`[[pawn+0x668]+0x50]`), ammo (`+0x82C`), recoil (`+0xCA0`), AI detection branches and the challenge struct.
+See [cheats.md](cheats.md#cheat-engine-tables) for health (`[[pawn+0x668]+0x50]`), ammo (`+0x82C`), recoil (`+0xCA0`), AI detection branches and the challenge struct.

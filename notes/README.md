@@ -39,7 +39,7 @@ ConvictionMaxQuality uses LeadD3DRender fields +0x117, +0x214, +0x218, +0x21C an
 | [loud-takedowns.md](loud-takedowns.md) | The takedown BulletCount anim variable (0xA4), IsSilenced 0x53ED04, why unsilenced guns never get shooting takedowns |
 | [non-lethal.md](non-lethal.md) | Knockout takedowns: IsNonLethalTarget (+0x730) and its callers, MoveMgrNamed.bin groups, melee input, OnKilled / bDieUnconscious |
 | [mark-execute.md](mark-execute.md) | `UEPLMarkManager`: marks, execution tokens, vtable slots, retribution mode, the story sequences that need M&E |
-| [cheats.md](cheats.md) | Native godmode / invisible flags and their readers, gun-up override, weapon-raise inputs, Cheat Engine table offsets |
+| [cheats.md](cheats.md) | Native godmode / invisible flags, ammo / execute / gadget / P.E.C. cheats, gun-up override, weapon-raise inputs, Cheat Engine tables, unlock addresses |
 | [corpse-ragdoll-collision.md](corpse-ragdoll-collision.md) | Bullet traces as Havok ray casts, the `hkEGroupFilter` layer table, weapon hit / impact gates, corpse ragdoll removal |
 | [ragdoll-death.md](ragdoll-death.md) | Ragdoll modes 0-5, how a death clip hands over to the ragdoll, the damage reaction nerve, the hit impulse record |
 | [stairs-height.md](stairs-height.md) | CSCAnimModel fields, update 0x83BE5C, the height spring 0x454FFD, why the mesh trails on stairs |
@@ -68,7 +68,7 @@ Mod sources are in `mods/<Mod>/`; each builds `Conviction<Mod>.asi` unless its `
 | BenchUpgrades | Field pickups have no attachments; a weapon stash adds them | [bench-upgrades.md](bench-upgrades.md) | |
 | Bloom | Bloom intensity / threshold / blur weights per level, live-reloaded | [lead3d-renderer.md](lead3d-renderer.md#bloom-l3dpostoptions--bloom-pass) | |
 | Chatter | Shuffled and extra guard conversations | [conversations.md](conversations.md) | Reading LevelInfo arrays, FName → string, deterministic hooks for co-op |
-| Cheats | God mode (F10), invisibility (F12) | [cheats.md](cheats.md) | Chained engine-tick hook; RTTI state-change logger |
+| Cheats | God mode (F10), invisibility (F12), unlimited ammo, no reload, execute ready, unlimited gadgets, undetectable, free upgrades, portable EMP key (F4), add P.E.C. points | [cheats.md](cheats.md) | Chained engine-tick hook; native flags + 3 atomic code patches; RTTI state-change logger |
 | Checkpoints | Checkpoint anywhere, respawn back / forward through the level's checkpoints | [checkpoints.md](checkpoints.md) | Wrapping E8 call sites; a custom SyncSim sync event |
 | CorpseHits | Settled corpses are shootable | [corpse-ragdoll-collision.md](corpse-ragdoll-collision.md) | AOB scan that redirects an instruction's memory operand |
 | DarkAmbient | Darker baked ambient / reflections, lights untouched | [ambient-lighting.md](ambient-lighting.md) | Patching every pixel shader at creation |
