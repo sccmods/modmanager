@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    anchored, deferred, div, img, point, prelude::*, pulsating_between, px, radians, relative, rgb, rgba, size, svg, Animation,
+    anchored, deferred, div, img, point, prelude::*, pulsating_between, px, radians, relative, rgb, rgba, svg, Animation,
     AnimationExt, AnyElement, App, AssetSource, Context, ElementId, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ObjectFit, RenderImage, ScrollHandle, ScrollWheelEvent, SharedString, Transformation, Window,
 };
@@ -28,6 +28,11 @@ pub(super) const FIELD_BORDER: u32 = 0x333336;
 pub(super) const RED: u32 = 0xb00000;
 pub(super) const RED_HOVER: u32 = 0xd40000;
 pub(super) const GREEN: u32 = 0x6fbf4a;
+// The game's checkboxes, radios and sliders.
+pub(super) const BOX: u32 = 0xcccccc;
+pub(super) const BOX_IN: u32 = 0x999999;
+pub(super) const BOX_ON: u32 = 0x990000;
+pub(super) const BAR_ON: u32 = 0x840a0a;
 pub(super) const ERROR: u32 = 0xff5555;
 
 /// Hover time before a tooltip shows.
@@ -67,7 +72,6 @@ pub(super) const ICON_PLAY: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" v
 pub(super) const ICON_STOP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="5.5" y="5.5" width="13" height="13" fill="#fff"/></svg>"##;
 pub(super) const ICON_RESTART: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4z" fill="#fff"/></svg>"##;
 pub(super) const ICON_CHEVRON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 8.5l7 7 7-7" stroke="#fff" stroke-width="2.6" fill="none"/></svg>"##;
-pub(super) const ICON_CHECK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4.5 12.5l5 5L19.5 7" stroke="#fff" stroke-width="3.6" fill="none"/></svg>"##;
 pub(super) const ICON_CROSS: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="#fff" stroke-width="2.6"/></svg>"##;
 
 const ICONS: &[(&str, &str)] = &[
@@ -75,7 +79,6 @@ const ICONS: &[(&str, &str)] = &[
     ("stop.svg", ICON_STOP),
     ("restart.svg", ICON_RESTART),
     ("chevron.svg", ICON_CHEVRON),
-    ("check.svg", ICON_CHECK),
     ("cross.svg", ICON_CROSS),
 ];
 
@@ -92,21 +95,44 @@ impl AssetSource for Assets {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The selected tab's fade
+// Row fades (the game's rows: a colour fading out to the right, grey or red when selected)
 // ---------------------------------------------------------------------------------------------
 
 /// Size of a mod tab, in logical pixels (the list is 330 wide with 6 of right padding).
 pub(super) const TAB_W: f32 = 324.;
 pub(super) const TAB_H: f32 = 36.;
 const LIST_W: f32 = 330.;
+/// Settings rows.
+const WIDE_W: f32 = 960.;
+const WIDE_H: f32 = 44.;
 
-/// Solid red on the left going to fully transparent on the right. The window is drawn into an
+pub(super) struct Fades {
+    pub scale: f32,
+    pub red: Arc<RenderImage>,
+    pub grey: Arc<RenderImage>,
+    pub hover: Arc<RenderImage>,
+    pub wide: Arc<RenderImage>,
+}
+
+impl Fades {
+    pub(super) fn new(scale: f32) -> Self {
+        Fades {
+            scale,
+            red: fade(RED, TAB_W, TAB_H, scale),
+            grey: fade(ROW, TAB_W, TAB_H, scale),
+            hover: fade(ROW_HOVER, TAB_W, TAB_H, scale),
+            wide: fade(ROW, WIDE_W, WIDE_H, scale),
+        }
+    }
+}
+
+/// `rgb` solid on the left going to fully transparent on the right. The window is drawn into an
 /// 8-bit buffer, where a plain gradient this long shows bands, so the alpha is worked out in
 /// floating point and dithered (triangular noise, ~10-bit smoothness).
-pub(super) fn tab_fade(scale: f32) -> Arc<RenderImage> {
-    let w = (TAB_W * scale).round().max(1.) as u32;
-    let h = (TAB_H * scale).round().max(1.) as u32;
-    let (r, g, b) = ((RED >> 16) as u8, (RED >> 8) as u8, RED as u8);
+fn fade(rgb: u32, w: f32, h: f32, scale: f32) -> Arc<RenderImage> {
+    let w = (w * scale).round().max(1.) as u32;
+    let h = (h * scale).round().max(1.) as u32;
+    let (r, g, b) = ((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
     let hash = |mut x: u32| {
         x ^= x >> 16;
         x = x.wrapping_mul(0x7feb_352d);
@@ -126,7 +152,7 @@ pub(super) fn tab_fade(scale: f32) -> Arc<RenderImage> {
             px.extend_from_slice(&[b, g, r, a as u8]); // gpui images are BGRA, straight alpha
         }
     }
-    let buf = image::RgbaImage::from_raw(w, h, px).expect("tab image size");
+    let buf = image::RgbaImage::from_raw(w, h, px).expect("fade image size");
     Arc::new(RenderImage::new([image::Frame::new(buf)]))
 }
 
@@ -222,15 +248,55 @@ impl ModManager {
         }))
     }
 
-    /// The background layer of a `hov` row (put it first in the row, which must be `relative`).
-    pub(super) fn hover_bg(&self, key: &str, base: u32, over: u32) -> AnyElement {
-        let on = self.hovered.as_ref().is_some_and(|h| h.as_ref() == key);
-        let (from, to) = if on { (base, over) } else { (over, base) };
-        let layer = div().absolute().top_0().left_0().size_full();
-        match self.fx(&format!("h:{key}")) {
-            Some(n) => layer.with_animation(("hov", n), anim(), move |d, t| d.bg(mix(from, to, t))).into_any_element(),
-            None => layer.bg(c(to)).into_any_element(),
+    /// The background of a `hov` row: grey fade, lighter on hover, red when selected (put it
+    /// first in the row, which must be `relative`).
+    pub(super) fn row_bg(&self, key: &str, selected: bool) -> AnyElement {
+        let Some(f) = &self.fades else { return div().into_any_element() };
+        if selected {
+            return Self::fade_layer(&f.red).into_any_element();
         }
+        let on = self.hovered.as_ref().is_some_and(|h| h.as_ref() == key);
+        let over = Self::fade_layer(&f.hover);
+        let over = match self.fx(&format!("h:{key}")) {
+            Some(n) => over.with_animation(("hov", n), anim(), move |d, t| d.opacity(if on { t } else { 1. - t })).into_any_element(),
+            None => over.opacity(if on { 1. } else { 0. }).into_any_element(),
+        };
+        div().absolute().top_0().left_0().size_full().child(Self::fade_layer(&f.grey)).child(over).into_any_element()
+    }
+
+    /// The grey fade behind a settings row (first child of a `relative` row).
+    pub(super) fn wide_bg(&self) -> AnyElement {
+        match &self.fades {
+            Some(f) => Self::fade_layer(&f.wide).into_any_element(),
+            None => div().into_any_element(),
+        }
+    }
+
+    fn fade_layer(image: &Arc<RenderImage>) -> gpui::Img {
+        img(image.clone()).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Fill)
+    }
+
+    /// The game's checkbox (square) or radio (`round`): light grey, its middle grey when off and
+    /// red when on; it lights up while the pointer is over `group`.
+    pub(super) fn mark(&self, group: &SharedString, key: &str, on: bool, round: bool) -> AnyElement {
+        let inner = div().size(px(8.)).when(round, |d| d.rounded_full());
+        let inner = match self.fx(key) {
+            Some(n) => inner
+                .with_animation(("mark", n), anim(), move |d, t| d.bg(if on { mix(BOX_IN, BOX_ON, t) } else { mix(BOX_ON, BOX_IN, t) }))
+                .into_any_element(),
+            None => inner.bg(c(if on { BOX_ON } else { BOX_IN })).into_any_element(),
+        };
+        div()
+            .size(px(16.))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .when(round, |d| d.rounded_full())
+            .bg(c(BOX))
+            .group_hover(group.clone(), |s| s.bg(c(TEXT)))
+            .child(inner)
+            .into_any_element()
     }
 
     /// A chevron that turns between `closed` and `opened` degrees (0 = pointing down).
@@ -361,38 +427,11 @@ impl ModManager {
         let m = &self.mods[i];
         let on = m.on();
         let lock = self.mod_lock(i);
-        let fx = self.fx(&format!("chk{}", m.name));
-        let mut bx = div()
-            .size(px(18.))
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .justify_center()
-            .border_2()
-            .border_color(c(if on { RED } else { MUTED }))
-            .bg(c(if on { RED } else { FIELD }));
-        if on {
-            let tick = svg().path("check.svg").size(px(14.)).text_color(c(TEXT));
-            bx = bx.child(match fx {
-                // A small pop: overshoots a little, then settles.
-                Some(n) => tick
-                    .with_animation(("tick", n), Animation::new(Duration::from_millis(200)), |s, t| {
-                        let k = 1.70158;
-                        let u = t - 1.;
-                        let e = 1. + (k + 1.) * u * u * u + k * u * u;
-                        let sc = lerp(0.3, 1., e);
-                        s.with_transformation(Transformation::scale(size(sc, sc)))
-                    })
-                    .into_any_element(),
-                None => tick.into_any_element(),
-            });
-        }
-        let bx = match fx {
-            Some(n) if on => bx.with_animation(("box", n), anim(), |d, t| d.bg(mix(FIELD, RED, t)).border_color(mix(MUTED, RED, t))).into_any_element(),
-            _ => bx.into_any_element(),
-        };
+        let group = SharedString::from(format!("chk-g{i}"));
+        let bx = self.mark(&group, &format!("chk{}", m.name), on, false);
         let hit = div()
             .id(("chk", i))
+            .group(group)
             .relative()
             .h_full()
             .pl(px(10.))
@@ -435,10 +474,7 @@ impl ModManager {
             .flex_shrink_0()
             .items_center()
             .text_size(px(20.))
-            .child(self.hover_bg(&key, ROW, if selected { ROW } else { ROW_HOVER }))
-            .when_some(self.tab_img.as_ref().filter(|_| selected), |d, (_, image)| {
-                d.child(img(image.clone()).absolute().top_0().left_0().w(px(TAB_W)).h(px(TAB_H)).object_fit(ObjectFit::Fill))
-            })
+            .child(self.row_bg(&key, selected))
             .child(self.checkbox(i, cx))
             .child(name);
         Self::hov(key, "", el, cx)
@@ -598,18 +634,23 @@ impl ModManager {
         div().flex_1().min_w(px(0.)).flex().items_center().gap(px(10.)).child(field).child(Self::unit_col(""))
     }
 
+    /// One option of a choice: the game's radio button and its label.
     fn option_chip(&self, idx: usize, value: &'static str, label: &'static str, on: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let id = SharedString::from(format!("opt-{idx}-{value}"));
         div()
-            .id(SharedString::from(format!("opt-{idx}-{value}")))
-            .px(px(14.))
+            .id(id.clone())
+            .group(id.clone())
+            .pr(px(18.))
             .h(px(32.))
             .flex()
             .flex_shrink_0()
             .items_center()
+            .gap(px(10.))
             .text_size(px(17.))
             .cursor_pointer()
-            .map(|d| if on { d.bg(c(RED)) } else { d.bg(c(ROW_HOVER)).text_color(c(MUTED)).hover(|s| s.text_color(c(TEXT))) })
+            .when(!on, |d| d.text_color(c(MUTED)).hover(|s| s.text_color(c(TEXT))))
             .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, _| this.pick_choice(idx, value)))
+            .child(self.mark(&id, &format!("radio{idx}"), on, true))
             .child(label)
     }
 
@@ -617,7 +658,7 @@ impl ModManager {
     fn choice_field(&self, idx: usize, rule: &Rule, opts: &'static [(&'static str, &'static str)], value: &str, cx: &mut Context<Self>) -> AnyElement {
         let v = value.trim();
         if opts.len() <= 3 {
-            let mut row = div().flex_1().flex().flex_wrap().gap(px(4.));
+            let mut row = div().flex_1().flex().flex_wrap();
             for &(o, l) in opts {
                 row = row.child(self.option_chip(idx, o, l, o.eq_ignore_ascii_case(v), cx));
             }
@@ -655,54 +696,29 @@ impl ModManager {
     pub(super) fn option_list(&self, idx: usize, opts: &'static [(&'static str, &'static str)], value: &str, cx: &mut Context<Self>) -> impl IntoElement {
         let v = value.trim();
         // Same columns as the row above, so the options line up under the field.
-        let mut grid = div().flex().gap(px(14.)).flex_shrink_0().px(px(10.)).pb(px(8.)).mb(px(3.)).bg(c(ROW));
+        let mut grid = div().relative().flex().gap(px(14.)).flex_shrink_0().px(px(10.)).pb(px(8.)).mb(px(3.)).child(self.wide_bg());
         grid = grid.child(div().w(relative(0.42)).flex_shrink_0());
-        let mut chips = div().flex_1().min_w(px(0.)).flex().flex_wrap().gap(px(4.));
+        let mut chips = div().flex_1().min_w(px(0.)).flex().flex_col();
         for &(o, l) in opts {
             chips = chips.child(self.option_chip(idx, o, l, o.eq_ignore_ascii_case(v), cx));
         }
         self.fade_in(&format!("choice{idx}"), grid.child(chips).child(div().w(px(66.)).flex_shrink_0()))
     }
 
-    /// A sliding on / off switch.
-    fn toggle_switch(&self, idx: usize, on: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        const W: f32 = 46.;
-        const KNOB: f32 = 18.;
-        let (x_off, x_on) = (3., W - KNOB - 5.);
-        let fx = self.fx(&format!("tog{idx}"));
-        let knob = div().absolute().top(px(2.)).size(px(KNOB)).rounded_full().bg(c(if on { TEXT } else { MUTED }));
-        let knob = match fx {
-            Some(n) => knob
-                .with_animation(("knob", n), anim(), move |k, t| {
-                    let t = if on { t } else { 1. - t };
-                    k.left(px(lerp(x_off, x_on, t))).bg(mix(MUTED, TEXT, t))
-                })
-                .into_any_element(),
-            None => knob.left(px(if on { x_on } else { x_off })).into_any_element(),
-        };
-        let track = div()
+    /// An on / off setting: the game's checkbox.
+    fn switch_box(&self, idx: usize, on: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let group = SharedString::from(format!("tog-g{idx}"));
+        div()
             .id(("tog", idx))
-            .relative()
-            .w(px(W))
-            .h(px(24.))
+            .group(group.clone())
+            .h(px(32.))
+            .pr(px(24.))
+            .flex()
             .flex_shrink_0()
-            .rounded_full()
-            .border_1()
-            .border_color(c(if on { RED } else { FIELD_BORDER }))
-            .bg(c(if on { RED } else { ROW_HOVER }))
+            .items_center()
             .cursor_pointer()
-            .hover(|s| s.border_color(c(MUTED)))
             .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, _| this.toggle_value(idx)))
-            .child(knob);
-        match fx {
-            Some(n) => track
-                .with_animation(("track", n), anim(), move |d, t| {
-                    let t = if on { t } else { 1. - t };
-                    d.bg(mix(ROW_HOVER, RED, t)).border_color(mix(FIELD_BORDER, RED, t))
-                })
-                .into_any_element(),
-            None => track.into_any_element(),
-        }
+            .child(self.mark(&group, &format!("tog{idx}"), on, false))
     }
 
     fn section_header(title: String, first: bool) -> impl IntoElement {
@@ -724,7 +740,7 @@ impl ModManager {
             return self.locked_value(id, rule, &v, why, cx);
         }
         match rule.ctl {
-            Ctl::Switch => self.toggle_switch(id, value.trim() == "1", cx).into_any_element(),
+            Ctl::Switch => self.switch_box(id, value.trim() == "1", cx).into_any_element(),
             Ctl::Key => self.key_field(id, value, cx).into_any_element(),
             Ctl::Choice(opts) => self.choice_field(id, rule, opts, value, cx),
             _ if rule.range.is_some() => self.slider_field(id, rule, value, cx),
@@ -747,6 +763,7 @@ impl ModManager {
                 let label = div().w(relative(0.42)).flex_shrink_0().min_w_0().truncate().text_size(px(19.)).child(schema::label(&rule, e));
                 let row = div()
                     .id(("row", idx))
+                    .relative()
                     .flex()
                     .flex_shrink_0()
                     .items_center()
@@ -754,7 +771,7 @@ impl ModManager {
                     .px(px(10.))
                     .py(px(6.))
                     .mb(px(3.))
-                    .bg(c(ROW))
+                    .child(self.wide_bg())
                     .child(label)
                     .child(div().flex_1().min_w(px(0.)).flex().child(value));
                 panel = panel.child(Self::tipped(SharedString::from(format!("row-{idx}")), rule.tip, row, cx));
@@ -982,8 +999,8 @@ fn sections<'a>(ini: &'a crate::ini::IniFile, rows: &[(usize, Rule)]) -> Vec<&'a
 impl Render for ModManager {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
-        if self.tab_img.as_ref().is_none_or(|(s, _)| *s != scale) {
-            self.tab_img = Some((scale, tab_fade(scale)));
+        if self.fades.as_ref().is_none_or(|f| f.scale != scale) {
+            self.fades = Some(super::view::Fades::new(scale));
         }
         // Scrolling eases at the display's refresh rate.
         let moving = self.list_scroll.tick() | self.page_scroll.tick() | self.dl.list_scroll.tick() | self.dl.page_scroll.tick();

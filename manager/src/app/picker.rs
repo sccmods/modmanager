@@ -521,7 +521,7 @@ impl ModManager {
             .gap(px(8.))
             .text_size(px(18.))
             .cursor_pointer()
-            .map(|d| if selected { d.bg(c(RED)) } else { d.child(self.hover_bg(&key, ROW, ROW_HOVER)) })
+            .child(self.row_bg(&key, selected))
             .when(have.is_none() && !selected, |d| d.text_color(c(MUTED)))
             .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, _| this.pick_item(i)))
             .child(div().relative().min_w_0().truncate().child(item.title.clone()))

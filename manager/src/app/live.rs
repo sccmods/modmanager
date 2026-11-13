@@ -383,10 +383,7 @@ impl ModManager {
             .items_center()
             .text_size(px(21.))
             .cursor_pointer()
-            .child(self.hover_bg("live-open", ROW, ROW_HOVER))
-            .when_some(self.tab_img.as_ref().filter(|_| on), |d, (_, image)| {
-                d.child(gpui::img(image.clone()).absolute().top_0().left_0().w(px(TAB_W)).h(px(TAB_H)).object_fit(gpui::ObjectFit::Fill))
-            })
+            .child(self.row_bg("live-open", on))
             .on_mouse_down(MouseButton::Left, Self::press(cx, |this, _, _| this.open_live()))
             .child(div().relative().child("MOD MENU"));
         Self::hov("live-open", "Every setting you can change while playing, from all your mods, on one page.", el, cx)
@@ -436,17 +433,26 @@ impl ModManager {
             .h(px(32.))
             .relative()
             .cursor_pointer()
-            .child(canvas(move |b, _, _| { tracks.borrow_mut().insert(id, b); }, |_, _, _, _| {}).absolute().size_full())
-            .child(div().absolute().left_0().right_0().top(px(15.)).h(px(2.)).bg(c(FIELD_BORDER)))
-            .child(div().absolute().left_0().top(px(15.)).h(px(2.)).w(relative(t)).bg(c(RED)))
+            .group(SharedString::from(format!("slider-g{id}")))
+            // The game's slider: a light grey frame, a grey bar that fills red from the left.
             .child(
                 div()
                     .absolute()
-                    .left(relative(t))
+                    .left_0()
+                    .right_0()
                     .top(px(7.))
-                    .w(px(0.))
                     .h(px(18.))
-                    .child(div().absolute().left(px(-5.)).top_0().w(px(10.)).h(px(18.)).bg(c(if dragging.is_some() { RED_HOVER } else { TEXT }))),
+                    .p(px(4.))
+                    .bg(c(if dragging.is_some() { TEXT } else { BOX }))
+                    .group_hover(SharedString::from(format!("slider-g{id}")), |s| s.bg(c(TEXT)))
+                    .child(
+                        div()
+                            .relative()
+                            .size_full()
+                            .bg(c(BOX_IN))
+                            .child(div().h_full().w(relative(t)).bg(c(BAR_ON)))
+                            .child(canvas(move |b, _, _| { tracks.borrow_mut().insert(id, b); }, |_, _, _, _| {}).absolute().size_full()),
+                    ),
             )
             .on_mouse_down(
                 MouseButton::Left,
@@ -561,6 +567,7 @@ impl ModManager {
             let en = &lf.ini.entries[e];
             let row = div()
                 .id(("row", id))
+                .relative()
                 .flex()
                 .flex_shrink_0()
                 .items_center()
@@ -568,7 +575,7 @@ impl ModManager {
                 .px(px(10.))
                 .py(px(6.))
                 .mb(px(3.))
-                .bg(c(ROW))
+                .child(self.wide_bg())
                 .child(div().w(relative(0.42)).flex_shrink_0().text_size(px(19.)).child(schema::label(&rule, en)))
                 .child(div().flex_1().min_w(px(0.)).flex().child(self.value_control(id, &rule, &en.value, cx)));
             rows = rows.child(Self::tipped(SharedString::from(format!("row-{id}")), rule.tip, row, cx));

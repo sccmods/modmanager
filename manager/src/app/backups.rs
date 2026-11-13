@@ -178,13 +178,14 @@ impl ModManager {
             let name = b.name.clone();
             let restore = Self::action_button(("saves-restore", i), "RESTORE".into(), can, false, cx, move |this, _, cx| this.restore_saves(name.clone(), cx));
             let row = div()
+                .relative()
                 .flex()
                 .flex_shrink_0()
                 .items_center()
                 .gap(px(14.))
                 .pl(px(10.))
                 .mb(px(3.))
-                .bg(c(ROW))
+                .child(self.wide_bg())
                 .child(div().flex_1().min_w_0().text_size(px(19.)).child(b.date()))
                 .child(div().w(px(90.)).flex_shrink_0().text_size(px(16.)).text_color(c(MUTED)).child(format!("{} FILE{}", b.files, if b.files == 1 { "" } else { "S" })))
                 .child(Self::tipped(SharedString::from(format!("saves-restore-{i}")), RESTORE_TIP, restore, cx));

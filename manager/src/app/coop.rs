@@ -420,7 +420,7 @@ impl ModManager {
     /// What to do next, by state.
     fn coop_body(&self, cx: &mut Context<Self>) -> gpui::Div {
         let co = &self.coop;
-        let mut body = div().flex().flex_col().gap(px(10.)).px(px(10.)).py(px(10.)).bg(c(ROW)).text_size(px(17.));
+        let mut body = div().relative().flex().flex_col().gap(px(10.)).px(px(10.)).py(px(10.)).text_size(px(17.)).child(self.wide_bg());
         if let Some(j) = &co.job {
             let text = match (j.what, j.stage.load(Ordering::Relaxed)) {
                 ("", STAGE_DOWNLOAD) => {

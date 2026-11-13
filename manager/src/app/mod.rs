@@ -5,12 +5,11 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
     point, prelude::*, px, size, App, Application, Bounds, ClipboardItem, Context, FocusHandle, KeyDownEvent, PathPromptOptions,
-    Pixels, Point, RenderImage, SharedString, Task, TitlebarOptions, Window, WindowBounds, WindowOptions,
+    Pixels, Point, SharedString, Task, TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
 
 use crate::ini::{self, IniFile};
@@ -101,7 +100,7 @@ struct ModManager {
     _poll: Task<()>,
     _activation: Option<gpui::Subscription>,
     /// Selected-tab fade, built for the window's current scale factor.
-    tab_img: Option<(f32, Arc<RenderImage>)>,
+    fades: Option<view::Fades>,
     /// Short BLAKE3 of the enabled mods and their INIs, shown bottom left.
     fp: fingerprint::Fingerprint,
     fp_text: String,
@@ -201,7 +200,7 @@ impl ModManager {
             focus: cx.focus_handle(),
             _poll: poll,
             _activation: Some(activation),
-            tab_img: None,
+            fades: None,
             fp: Default::default(),
             fp_text: String::new(),
             dl: picker::Downloads::new(&system_dir),
@@ -471,6 +470,7 @@ impl ModManager {
         if self.open_choice.take() == Some(idx) {
             self.kick(format!("choice{idx}"));
         }
+        self.kick(format!("radio{idx}"));
         self.write_value(idx, value.to_string());
     }
 
