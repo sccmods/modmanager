@@ -58,3 +58,9 @@ In game the hooks work (599 created, 341 patched), but scaling the ambient alone
 - Pass: ps file 0x25CCA8 (`sTex` s0, `sTonemapOld` s1, `sCumulative` s2; VS 0x809B8 builds the histogram with `cLumHist` c214). It binary-searches the cumulative histogram for the percentile `c3.y`, gets L = pos · c3.z (min with sTex.z), clamps it to **[c4.x, c4.y]**, lerps with last frame's L by c4.z, and outputs **exposure = 1 / (1 + c3.x · (L − 1))**, clamped to [0.1, c2.w]. L < 1 brightens.
 - Constants (LeadD3DRender, PostOptions* at this+0xB8): c3 at **+0x275CD** = (g(Tonemap Factor +0xBC), g(Luminance Percentage +0x74), range, 0). c4 at **+0x27654** = (max(Level Min +0x68, k), max(Level Max +0x6C, k), blend from Speed +0x78, 0), with k = float at VA 0x10049E24. Call bytes `8B 07 8B 08 6A 04 50 FF 91 B4 01 00 00`.
 - ConvictionDarkAmbient `AutoBrighten` (default 0) raises c4.x toward 1, `x += (1 − x)(1 − AutoBrighten)`, so dark scenes can't be brightened back up. Bright scenes (L > 1) still adapt down. The stub logs the level's own min / max (first 40 changes).
+
+## NoCharacterLight
+
+- LeadD3DRender **+0x1C402** `0F 84 E8 00 00 00` (je +0x1C4F0) after `8B 40 08 80 78 44 00 8D 70 48 F3 0F 11 45 68 89 75 44` (+0x1C3F0: `cmp byte [eax+44h],0`, the `l3d-char-lighting` byte; eax = `[[ebx]+8]`) in function 0x1C2C4. The block it skips (+0x1C408..+0x1C4F0) builds a per-character light (0x1BA7F, 0x1C060).
+- ConvictionDarkAmbient `[Ambient] NoCharacterLight` (default 0, live) writes `E9 E9 00 00 00 90` (jmp +0x1C4F0), i.e. the result of `l3d-char-lighting 0`, whatever the byte holds. Restores the original 6 bytes when switched off. `WriteCodeAtomic`, shared patch lock.
+- In-game test: NoCharacterLight on/off live in a dark area and in a lit one (characters lose their extra light, no flicker); with World / Characters 1.0 and at defaults; cutscenes and the main-menu character.
