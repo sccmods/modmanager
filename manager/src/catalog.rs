@@ -86,6 +86,9 @@ pub struct ModInfo {
     /// BLAKE3 of the released .asi, to tell whether the installed copy is the same build.
     #[serde(default)]
     pub hash: String,
+    /// The repo holding its source (tooltip only: downloads come from `Catalog::repo`'s release).
+    #[serde(default)]
+    pub repo: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -105,7 +108,10 @@ pub struct Item {
     pub kind: Kind,
     pub title: String,
     pub tip: &'static str,
+    /// Where its releases are read from.
     pub repo: String,
+    /// Where it comes from, for the tooltip.
+    pub home: String,
     pub tag: Option<String>,
     pub asset: String,
     pub skip_asset: Option<String>,
@@ -142,6 +148,7 @@ impl Catalog {
             title: "MOD MANAGER".into(),
             tip: "This program. Updating it restarts it.",
             repo: self.repo.clone(),
+            home: self.repo.clone(),
             tag: None,
             asset: self.menu.asset.clone(),
             skip_asset: None,
@@ -160,6 +167,7 @@ impl Catalog {
                 title: m.title.clone(),
                 tip: leak(&m.tip),
                 repo: self.repo.clone(),
+                home: if m.repo.is_empty() { self.repo.clone() } else { m.repo.clone() },
                 tag: None,
                 asset: self.mods.asset.replace("{stem}", &m.stem),
                 skip_asset: None,
@@ -177,6 +185,7 @@ impl Catalog {
                 title: p.title.clone(),
                 tip: leak(&p.tip),
                 repo: p.repo.clone(),
+                home: p.repo.clone(),
                 tag: p.tag.clone(),
                 asset: p.asset.clone(),
                 skip_asset: p.skip_asset.clone(),
@@ -215,9 +224,10 @@ mod tests {
     #[test]
     fn builtin_parses() {
         let c = Catalog::builtin();
-        let items = c.items(&[ModInfo { stem: "ConvictionSights".into(), title: "SIGHTS".into(), tip: String::new(), server: true, hash: String::new() }]);
+        let items = c.items(&[ModInfo { stem: "ConvictionSights".into(), title: "SIGHTS".into(), tip: String::new(), server: true, hash: String::new(), repo: "sccmods/sights".into() }]);
         assert_eq!(items[0].kind, Kind::Menu);
         assert_eq!(items[1].asset, "ConvictionSights.zip");
+        assert_eq!((items[1].repo.as_str(), items[1].home.as_str()), (c.repo.as_str(), "sccmods/sights"));
         assert!(items.iter().any(|i| i.id == "fusionfix"));
     }
 

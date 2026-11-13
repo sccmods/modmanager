@@ -2,9 +2,9 @@
 //! manager needs (format described at the top of `src/schema.rs`). The root build.bat runs it on
 //! every mod, so a mod can't be built without them.
 //!
-//! `check-ini --manifest <mods.json> <folder>`: writes a release's mod list (stem, title, tip,
-//! server flag and BLAKE3 of the .asi) for every annotated `<stem>.ini` with a `<stem>.asi` beside
-//! it. The manager's download picker reads it.
+//! `check-ini --manifest <mods.json> <folder> [repos.txt]`: writes a release's mod list (stem, title,
+//! tip, server flag, BLAKE3 of the .asi and, from repos.txt, its source repo) for every annotated
+//! `<stem>.ini` with a `<stem>.asi` beside it. The manager's download picker reads it.
 #![allow(dead_code)]
 
 #[path = "../ini.rs"]
@@ -20,10 +20,18 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--manifest") {
         let (Some(out), Some(dir)) = (args.get(1), args.get(2)) else {
-            eprintln!("usage: check-ini --manifest <mods.json> <folder>");
+            eprintln!("usage: check-ini --manifest <mods.json> <folder> [repos.txt]");
             std::process::exit(2);
         };
-        std::process::exit(manifest(std::path::Path::new(out), std::path::Path::new(dir)));
+        let repos = match args.get(3).map(|p| repo_map(std::path::Path::new(p))) {
+            None => Default::default(),
+            Some(Ok(m)) => m,
+            Some(Err(e)) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        };
+        std::process::exit(manifest(std::path::Path::new(out), std::path::Path::new(dir), &repos));
     }
     if args.is_empty() {
         eprintln!("usage: check-ini <file.ini | folder>...");
@@ -64,7 +72,28 @@ fn main() {
     }
 }
 
-fn manifest(out: &std::path::Path, dir: &std::path::Path) -> i32 {
+/// Stem -> repo from repos.txt (`<Folder> <owner/repo>` per line, # comments). The stem is
+/// `name=` in `mods\<Folder>\mod.cfg` beside repos.txt, else `Conviction<Folder>`.
+fn repo_map(list: &std::path::Path) -> Result<std::collections::HashMap<String, String>, String> {
+    let text = std::fs::read_to_string(list).map_err(|e| format!("{}: {e}", list.display()))?;
+    let root = list.parent().unwrap_or(std::path::Path::new("."));
+    let mut map = std::collections::HashMap::new();
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let mut it = line.split_whitespace();
+        let (Some(folder), Some(repo), None) = (it.next(), it.next(), it.next()) else {
+            return Err(format!("{}: bad line: {line}", list.display()));
+        };
+        let cfg = std::fs::read_to_string(root.join("mods").join(folder).join("mod.cfg")).unwrap_or_default();
+        let stem = cfg
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("name=").map(|v| v.trim().to_string()))
+            .unwrap_or_else(|| format!("Conviction{folder}"));
+        map.insert(stem, repo.to_string());
+    }
+    Ok(map)
+}
+
+fn manifest(out: &std::path::Path, dir: &std::path::Path, repos: &std::collections::HashMap<String, String>) -> i32 {
     let mut list = Vec::new();
     for ini_path in schema::mod_inis(dir) {
         let Some(stem) = ini_path.file_stem().and_then(|s| s.to_str()).map(str::to_string) else { continue };
@@ -79,6 +108,7 @@ fn manifest(out: &std::path::Path, dir: &std::path::Path) -> i32 {
             "tip": schema::mod_tip(&stem, Some(&ini)),
             "server": schema::mod_server(&ini),
             "hash": blake3::hash(&asi).to_hex().to_string(),
+            "repo": repos.get(&stem).cloned().unwrap_or_default(),
         }));
     }
     list.sort_by(|a, b| a["stem"].as_str().cmp(&b["stem"].as_str()));

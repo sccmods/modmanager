@@ -403,7 +403,7 @@ mod tests {
     fn mod_update_keeps_settings_and_off_state() {
         let sys = tmp("mod");
         let c = Catalog::builtin();
-        let info = ModInfo { stem: "ConvictionX".into(), title: "X".into(), tip: String::new(), server: false, hash: String::new() };
+        let info = ModInfo { stem: "ConvictionX".into(), title: "X".into(), tip: String::new(), server: false, hash: String::new(), repo: String::new() };
         let item = c.items(&[info]).into_iter().find(|i| i.id == "mod:ConvictionX").unwrap();
         fs::write(sys.join("scripts/ConvictionX.asi.disabled"), b"old").unwrap();
         fs::write(sys.join("scripts/ConvictionX.ini"), "[X]\nSpeed=9\n").unwrap();
@@ -431,7 +431,7 @@ mod tests {
         fs::write(sys.join("scripts/ConvictionINI_Echelon.asi.disabled"), b"old").unwrap();
         fs::write(sys.join("scripts/UMDMods/ConvictionINI_AiConfig.ini"), "[A]\nMine=1\n").unwrap();
         let c = Catalog::builtin();
-        let info = ModInfo { stem: "ConvictionINI".into(), title: "INI".into(), tip: String::new(), server: true, hash: String::new() };
+        let info = ModInfo { stem: "ConvictionINI".into(), title: "INI".into(), tip: String::new(), server: true, hash: String::new(), repo: String::new() };
         let item = c.items(&[info]).into_iter().find(|i| i.id == "mod:ConvictionINI").unwrap();
         // A template for the override file, as a bare asset mapped into UMDMods.
         let tpl = Item { files: vec![crate::catalog::FileRule { from: "*".into(), to: "scripts/UMDMods/".into() }], ..item.clone() };

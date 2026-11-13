@@ -528,7 +528,7 @@ impl ModManager {
             .child(div().relative().child(right))
             .when(upd.is_some() && !selected, |d| d.border_l_2().border_color(c(RED)));
         // Where it comes from goes in the tooltip, after what it is.
-        let tip = crate::schema::intern(&format!("{} (github.com/{})", item.tip, item.repo));
+        let tip = crate::schema::intern(&format!("{} (github.com/{})", item.tip, item.home));
         Self::hov(key, tip, el, cx)
     }
 
