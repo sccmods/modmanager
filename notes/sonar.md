@@ -136,6 +136,15 @@ Source: `mods/Sonar/`.
   - `DisablePulse` (default 1) redirects exe calls 0x546021 and 0x545E4D to a stub that skips 0x545B40. That removes the wave, the scan sound and the hit pings, and the wave no longer sonar-marks enemies. It's installed in DllMain, checked against the 0x545B40 prologue `55 8B EC 83 EC 18 53 8B D9`.
   - Both keys live-reload.
 
+- `[Sonar] EnhancedVision` (default 0, live). Compared first: HideSonarMaterial skips DrawVisibleTransparent and DisablePulse the exe pulse, so nothing here duplicates them. Four single-caller calls become stubs (each prefix and callee verified, all four or none):
+  - +0x2781A (`83 C4 1C 8B CE E8` → +0x2581C, thiscall, plain ret): movement distortion, skipped.
+  - +0x2CB8 (`8D 8E BC 6D 00 00 E8` → +0x2C382 = `8B 01 8B 80 98 61 00 00 8A 80 B4 01 00 00 C3`): the sonar byte stored at view+0x642C (read at +0x18CE, +0x214C2, +0x21514, +0x2670E, +0x268CE). Recorded, 0 returned.
+  - +0x3643 (`8D 8F BC 6D 00 00 E8` → +0x2E3E7): the overlay pass runs only while the recorded byte is set. The call is skipped unless the byte is set; the pass still checks +0x6410.
+  - +0x2E4E1 (`push "DrawVisibleOpaque"` (RVA 0x4A0FC) `57 8D 43 0C 50 8B CB E8` → +0x2DD62, ret 0xC): the opaque sonar repaint, skipped. It's the twin of HideSonarMaterial's transparent list.
+  - view+0x6410 is the vision-mode byte the material setups read (+0x1A4A3 … +0x2F527, 56 readers); it is not touched.
+- `[Highlight] HideLastKnownPosition` (default 0, live): entry hook on exe **0x57102A** (`53 56 8B F1 F6 86 98 0A 00 00 10 57 74 18`, 11-byte trampoline), thiscall(pawn, int visible), ret 4; always passes visible = 0. Callers 0x5710E4, 0x58C1DF, 0x58FEBE, 0x58FF1D. On a change the function sends `LKP_VISIBLE` / `LKP_HIDDEN` (0x100B19C / 0x100B190) via 0x7E3358 to the controller at pawn+0xA24, and flips pawn+0xA8C bit 0x40. Those events may reach game script, so it is not proven local: the key is `solo` and the hook passes the call through while networked (0x0142DFC4), so Sonar stays a per-player mod. It is read outside the DisableEnemyHighlight gate. A ghost already on screen stays until the game next calls the function.
+- In-game test: EnhancedVision on/off live with sonar on (no warping when moving, no sonar paint on walls, highlights still follow [Highlight], night-vision tint still works; check the water fix with both on); sonar off has no side effects; with MaxQuality never-cull. HideLastKnownPosition: get spotted and break line of sight (no ghost); in co-op the ghost shows even with the key on (log), and the CO-OP CODE ignores the key.
+
 The INI is live-reloaded. Log: `scripts\.log\ConvictionSonar.log`. It logs each sonar on / off change, and for the first 3 uses of sonar per session it logs the level's own c8 / c22 / c25 / c26 / c27 values.
 
 Verified in game: the hooks install, and the sonar state byte toggles with the goggles.

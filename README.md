@@ -99,7 +99,7 @@ It is saved next to the exe and only sent to `api.github.com`.
 | BLOOM | Glow around bright lights. | |
 | DARK AMBIENT | Darker shadows; lamps stay as bright. | |
 | SHADOW GLOW | Your goggle lights glow when you're hidden. | |
-| SONAR VISION | Sonar goggles show the world, not just enemies. | ✔ |
+| SONAR VISION | Sonar goggles show the world, not just enemies. | |
 | WIDESCREEN | HUD, cutscenes and videos fit any screen shape. | |
 
 **Fixes**
