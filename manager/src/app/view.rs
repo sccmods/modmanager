@@ -279,7 +279,7 @@ impl ModManager {
     /// The game's checkbox (square) or radio (`round`): light grey, its middle grey when off and
     /// red when on; it lights up while the pointer is over `group`.
     pub(super) fn mark(&self, group: &SharedString, key: &str, on: bool, round: bool) -> AnyElement {
-        let inner = div().size(px(8.)).when(round, |d| d.rounded_full());
+        let inner = div().size(px(12.)).when(round, |d| d.rounded_full());
         let inner = match self.fx(key) {
             Some(n) => inner
                 .with_animation(("mark", n), anim(), move |d, t| d.bg(if on { mix(BOX_IN, BOX_ON, t) } else { mix(BOX_ON, BOX_IN, t) }))
@@ -287,7 +287,7 @@ impl ModManager {
             None => inner.bg(c(if on { BOX_ON } else { BOX_IN })).into_any_element(),
         };
         div()
-            .size(px(16.))
+            .size(px(24.))
             .flex()
             .flex_shrink_0()
             .items_center()
