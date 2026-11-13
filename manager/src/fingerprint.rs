@@ -3,7 +3,8 @@
 //!
 //! It covers only server mods: enabled `X.asi` files whose `X.ini` carries the `;@mod ... server`
 //! flag (they change the co-op simulation, so both players must match). For each one it hashes the
-//! file name, the ASI bytes and the INI's synced settings (section, key, value). Left out, so
+//! file name, the ASI bytes and the INI's synced settings (section, key, value), plus the gameplay
+//! files in `scripts\Loose` while ConvictionLoose is on. Left out, so
 //! changing them doesn't change the code: client-side mods (looks, sound, window, Discord),
 //! switched-off mods, key bindings and settings marked `local` (HUD, sounds, logging, FOV...), and
 //! the INI's comments, spacing and line order. Each file's hash is cached by modified time and
@@ -55,9 +56,57 @@ impl Fingerprint {
             all.update(ini_hash.as_bytes());
             seen.insert(asi.clone(), ());
         }
+        if let Some(h) = self.loose_hash(scripts, &asis, &mut seen) {
+            all.update(h.as_bytes());
+        }
         // Forget files that are gone or switched off.
         self.cache.retain(|p, _| seen.contains_key(p));
         all.finalize().to_hex()[..SHOWN].to_string()
+    }
+
+    /// Gameplay files in `scripts\Loose` while ConvictionLoose is on (rule: notes\loose-files.md).
+    /// None when there are none, so a setup without loose files keeps its code.
+    fn loose_hash(&mut self, scripts: &Path, asis: &[(String, PathBuf)], seen: &mut HashMap<PathBuf, ()>) -> Option<blake3::Hash> {
+        asis.iter().find(|(n, _)| n == "convictionloose.asi")?;
+        let on = IniFile::load(&scripts.join("ConvictionLoose.ini"))
+            .ok()
+            .and_then(|i| i.get("Loose", "Enabled").map(|v| v.trim() != "0"))
+            .unwrap_or(true);
+        let root = scripts.join("Loose");
+        let meta = fs::symlink_metadata(&root).ok()?;
+        if !on || !meta.is_dir() || is_link(&meta) {
+            return None;
+        }
+        let mut files = Vec::new();
+        loose_walk(&root, "", 0, &mut files);
+        files.retain(|(k, _)| loose_synced(k));
+        if files.is_empty() {
+            return None;
+        }
+        files.sort();
+        let mut h = blake3::Hasher::new();
+        h.update(b"loose\0");
+        for (key, path) in &files {
+            h.update(key.as_bytes()).update(&[0]).update(self.raw_hash(path).as_bytes());
+            seen.insert(path.clone(), ());
+        }
+        Some(h.finalize())
+    }
+
+    /// BLAKE3 of a file's bytes, cached by modified time and size.
+    fn raw_hash(&mut self, path: &Path) -> blake3::Hash {
+        let stamp = fs::metadata(path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+        if let (Some((t, n)), Some((ct, cn, h, _))) = (stamp, self.cache.get(path)) {
+            if t == *ct && n == *cn {
+                return *h;
+            }
+        }
+        let Ok(bytes) = fs::read(path) else { return blake3::hash(b"\0unreadable") };
+        let h = blake3::hash(&bytes);
+        if let Some((t, n)) = stamp {
+            self.cache.insert(path.to_path_buf(), (t, n, h, false));
+        }
+        h
     }
 
     /// For an ASI: BLAKE3 of its bytes. For an INI: BLAKE3 of its synced settings, and whether its
@@ -83,6 +132,62 @@ impl Fingerprint {
             self.cache.insert(path.to_path_buf(), (t, n, h, srv));
         }
         (h, srv)
+    }
+}
+
+const LOOSE_MAX_DEPTH: usize = 16;
+const LOOSE_MAX_KEY: usize = 400;
+/// Extensions ConvictionLoose treats as local (art, menus, fonts, video).
+const LOOSE_LOCAL: &[&str] = &["gfx", "locinfo", "swf", "dds", "tga", "bmp", "png", "jpg", "jpeg", "bik", "ttf", "otf"];
+
+fn is_link(m: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    m.file_attributes() & 0x400 != 0 // FILE_ATTRIBUTE_REPARSE_POINT
+}
+
+/// Files below `dir` as (lower-case key with `\`, path), like the mod's own folder scan.
+fn loose_walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<(String, PathBuf)>) {
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let (Ok(m), Some(name)) = (fs::symlink_metadata(e.path()), e.file_name().to_str().map(str::to_owned)) else { continue };
+        if is_link(&m) {
+            continue;
+        }
+        let sub = if rel.is_empty() { name } else { format!("{rel}\\{name}") };
+        if sub.len() >= LOOSE_MAX_KEY {
+            continue;
+        }
+        if m.is_dir() {
+            if depth < LOOSE_MAX_DEPTH {
+                loose_walk(&e.path(), &sub, depth + 1, out);
+            }
+        } else {
+            let key = sub.to_ascii_lowercase();
+            if loose_valid(&key) {
+                out.push((key, e.path()));
+            }
+        }
+    }
+}
+
+/// The mod's packed-name rule: no empty, "." or ".." part, no part ending in '.' or ' ', no
+/// control or reserved characters.
+fn loose_valid(key: &str) -> bool {
+    !key.is_empty()
+        && key.split('\\').all(|p| {
+            !p.is_empty()
+                && p != "."
+                && p != ".."
+                && !p.ends_with('.')
+                && !p.ends_with(' ')
+                && !p.bytes().any(|b| b < 0x20 || b":*?\"<>|/".contains(&b))
+        })
+}
+
+fn loose_synced(key: &str) -> bool {
+    let name = key.rsplit('\\').next().unwrap_or(key);
+    match name.rsplit_once('.') {
+        Some((_, ext)) => !LOOSE_LOCAL.contains(&ext),
+        None => true,
     }
 }
 
@@ -165,6 +270,39 @@ mod tests {
         fs::write(dir.join("ConvictionA.ini"), server(3)).unwrap();
         assert_eq!(fp.compute(&dir), off, "a switched-off mod's INI doesn't count");
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn loose_gameplay_files_count() {
+        let dir = std::env::temp_dir().join(format!("cmm-fp-loose-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("Loose").join("System")).unwrap();
+        let mut fp = Fingerprint::default();
+        let base = fp.compute(&dir);
+        fs::write(dir.join("Loose").join("System").join("AiConfig.ini"), b"a=1").unwrap();
+        assert_eq!(fp.compute(&dir), base, "no ConvictionLoose: not counted");
+
+        fs::write(dir.join("ConvictionLoose.asi"), b"loose").unwrap();
+        fs::write(dir.join("ConvictionLoose.ini"), ";@mod title=\"L\" tip=\"t\"\n[Loose]\nEnabled=1\n").unwrap();
+        let on = fp.compute(&dir);
+        assert_ne!(on, base, "gameplay file counts");
+
+        fs::write(dir.join("Loose").join("menu.gfx"), b"art").unwrap();
+        assert_eq!(fp.compute(&dir), on, "local extension");
+
+        fs::write(dir.join("Loose").join("System").join("AiConfig.ini"), b"a=2").unwrap();
+        let edited = fp.compute(&dir);
+        assert_ne!(edited, on, "content change");
+
+        fs::write(dir.join("ConvictionLoose.ini"), ";@mod title=\"L\" tip=\"t\"\n[Loose]\nEnabled=0\n").unwrap();
+        assert_eq!(fp.compute(&dir), base, "mod switched off in its INI");
+
+        fs::remove_file(dir.join("Loose").join("System").join("AiConfig.ini")).unwrap();
+        fs::write(dir.join("ConvictionLoose.ini"), ";@mod title=\"L\" tip=\"t\"\n[Loose]\nEnabled=1\n").unwrap();
+        assert_eq!(fp.compute(&dir), base, "only local files: vanilla code");
+
+        assert!(!super::loose_valid("a\\..\\b") && !super::loose_valid("x:y") && !super::loose_valid("a.\\b"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

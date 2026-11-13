@@ -37,7 +37,7 @@
 - `Enabled` (master). `ReopenFix` (adv). `Log` (hidden).
 - ConvictionReload re-reads the INI and lists the folder again, but not while networked (`[0x142DFC4]`, anchor 0x7975B5). New files only take effect when the game next opens that file. INIs packed in Conviction.umd are read at startup, so a changed loose INI needs a restart (or use ConvictionINI for live keys).
 
-## Co-op fingerprint (manager side, not implemented)
+## Co-op fingerprint (manager: `fingerprint.rs`)
 The ASI is `local`, but gameplay files must match between players. The manager should add this to the co-op fingerprint when `ConvictionLoose.asi` is enabled and `[Loose] Enabled` ≠ 0:
 1. Walk `scripts\Loose` recursively. Skip reparse points (and stop if `Loose` itself is one), depth > 16, and names that would not be valid keys (rules above).
 2. Key = path relative to `Loose`, lower-cased ASCII, `\` separators.
