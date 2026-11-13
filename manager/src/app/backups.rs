@@ -1,9 +1,9 @@
-//! The SAVES row at the bottom of the download picker's list: where the saves are, the backups
-//! made before PLAY / install / update / removal (see `crate::saves`), and RESTORE.
+//! The SAVES page (its button sits next to "+" under the mod list): where the saves are, the
+//! backups made before PLAY / install / update / removal (see `crate::saves`), and RESTORE.
 
 use std::path::PathBuf;
 
-use gpui::{div, prelude::*, px, AnyElement, Context, MouseButton, PathPromptOptions, SharedString};
+use gpui::{div, prelude::*, px, Context, MouseButton, PathPromptOptions, SharedString};
 
 use super::view::*;
 use super::{picker, ModManager};
@@ -111,72 +111,65 @@ impl ModManager {
 
     // ---- rendering
 
-    /// The last row of the picker's list.
+    pub(super) fn open_saves(&mut self) {
+        self.new_page();
+        self.dl.open = false;
+        self.saves_open = true;
+        self.backups = saves::list(&self.system_dir);
+    }
+
+    /// The SAVES button next to "+" under the mod list.
     pub(super) fn saves_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let selected = self.dl.saves_open;
-        let n = self.backups.len();
+        let open = self.saves_open;
         let el = div()
-            .id("dl-saves")
-            .h(px(32.))
-            .px(px(8.))
+            .id("saves-open")
+            .px(px(14.))
+            .h(px(TAB_H))
             .flex()
             .flex_shrink_0()
             .items_center()
-            .justify_between()
-            .gap(px(8.))
-            .text_size(px(18.))
+            .text_size(px(17.))
             .cursor_pointer()
-            .map(|d| if selected { d.bg(c(RED)) } else { d.bg(c(ROW)).hover(|s| s.bg(c(ROW_HOVER))) })
-            .on_mouse_down(
-                MouseButton::Left,
-                Self::press(cx, |this, _, _| {
-                    this.dl.saves_open = true;
-                    this.dl.page_scroll.reset();
-                    this.backups = saves::list(&this.system_dir);
-                }),
-            )
-            .child(div().truncate().child("SAVES"))
-            .child(div().flex_shrink_0().text_size(px(13.)).text_color(c(MUTED)).child(if n == 0 { "NONE".to_string() } else { n.to_string() }));
-        Self::tipped("dl-saves", "Backups of your saves and game settings, made before every PLAY, install, update and removal.", el, cx)
+            .border_1()
+            .border_color(c(if open { RED } else { FIELD_BORDER }))
+            .text_color(c(if open { TEXT } else { MUTED }))
+            .hover(|s| s.border_color(c(LINE)).text_color(c(TEXT)))
+            .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, _| if open { this.close_overlay() } else { this.open_saves() }))
+            .child("SAVES");
+        Self::tipped(
+            "saves-open",
+            "Backups of your saves and game settings, made before every PLAY, install, update and removal when they have changed. The newest 20 are kept.",
+            el,
+            cx,
+        )
     }
 
-    fn path_line(label: &'static str, path: Option<&PathBuf>, missing: &'static str) -> impl IntoElement {
+    fn path_line(label: &'static str, path: Option<&PathBuf>, missing: &'static str) -> gpui::Div {
         div()
             .flex()
             .items_center()
             .gap(px(10.))
+            .min_h(px(36.))
             .text_size(px(15.))
             .child(div().w(px(130.)).flex_shrink_0().text_color(c(MUTED)).child(label))
             .child(match path {
-                Some(p) => div().min_w_0().truncate().font_family("Consolas").child(p.display().to_string()),
-                None => div().text_color(c(DIM)).child(missing),
+                Some(p) => div().flex_1().min_w_0().truncate().font_family("Consolas").child(p.display().to_string()),
+                None => div().flex_1().text_color(c(DIM)).child(missing),
             })
     }
 
-    /// Drawn in the picker's detail column when SAVES is selected.
-    pub(super) fn render_saves(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// Where the saves are, and the backups with RESTORE.
+    pub(super) fn render_saves(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (outer, mut panel) = self.page("saves", cx);
         let p = self.save_paths.as_ref();
         let looking = if p.is_none() { "LOOKING..." } else { "NOT FOUND: PICK THE FOLDER" };
         let user_ini = p.and_then(|p| p.user_ini.as_ref()).filter(|f| f.is_file());
-        let pick = Self::action_button("saves-pick", "PICK FOLDER".into(), true, false, cx, |this, _, cx| this.pick_save_folder(cx));
-        let mut panel = div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(div().text_size(px(34.)).child("SAVES"))
-            .child(div().text_size(px(17.)).pb(px(6.)).child(
-                "Your saves and game settings are copied here before every PLAY, install, update and removal, when they have changed. The newest 20 are kept.",
-            ))
-            .child(Self::path_line("SAVE FOLDER", p.and_then(|p| p.saves.as_ref()), looking))
+        let pick = Self::action_button("saves-pick", "CHANGE".into(), true, false, cx, |this, _, cx| this.pick_save_folder(cx));
+        let pick = Self::tipped("saves-pick", "Choose the folder that holds your saves (1.save, 2.save ...) if the one found is wrong or none was found.", pick, cx);
+        panel = panel
+            .child(Self::path_line("SAVE FOLDER", p.and_then(|p| p.saves.as_ref()), looking).child(pick))
             .child(Self::path_line("GAME SETTINGS", user_ini, if p.is_none() { "LOOKING..." } else { "NOT FOUND" }))
-            .child(div().flex().mt(px(8.)).child(Self::tipped(
-                "saves-pick",
-                "Choose the folder that holds your saves (1.save, 2.save ...) if the one found is wrong or none was found.",
-                pick,
-                cx,
-            )));
-
-        panel = panel.child(Self::section_header("BACKUPS".into()));
+            .child(div().h(px(14.)).flex_shrink_0());
         if self.backups.is_empty() {
             panel = panel.child(div().text_color(c(MUTED)).child("NO BACKUPS YET: ONE IS MADE THE NEXT TIME YOU PRESS PLAY"));
         }
@@ -198,8 +191,8 @@ impl ModManager {
             panel = panel.child(row);
         }
         if self.running {
-            panel = panel.child(div().text_size(px(15.)).text_color(c(MUTED)).child("CLOSE THE GAME TO RESTORE."));
+            panel = panel.child(div().mt(px(6.)).text_size(px(15.)).text_color(c(MUTED)).child("CLOSE THE GAME TO RESTORE"));
         }
-        panel.into_any_element()
+        outer.child(panel.child(div().h(px(24.)).flex_shrink_0()))
     }
 }
