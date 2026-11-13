@@ -1,15 +1,16 @@
 //! The window's state and what the controls do: selecting mods, editing and saving settings, key
 //! capture, switching mods on / off, and launching or stopping the game. Rendering is in `view`,
 //! the download picker in `picker`, the MOD MENU page (live settings of every mod) in `live`, the
-//! save backups (shown in the picker) in `backups`, PLAY WITH A FRIEND (top of MOD MENU) in `coop`.
+//! SAVES page in `backups`, PLAY WITH A FRIEND (top of MOD MENU) in `coop`.
 
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    point, prelude::*, px, size, App, Application, Bounds, ClipboardItem, Context, FocusHandle, KeyDownEvent, Pixels,
-    Point, RenderImage, SharedString, Task, TitlebarOptions, Window, WindowBounds, WindowOptions,
+    point, prelude::*, px, size, App, Application, Bounds, ClipboardItem, Context, FocusHandle, KeyDownEvent, PathPromptOptions,
+    Pixels, Point, RenderImage, SharedString, Task, TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
 
 use crate::ini::{self, IniFile};
@@ -24,7 +25,11 @@ mod live;
 mod picker;
 pub(crate) mod view;
 
-use view::{Smooth, TIP_DELAY};
+use view::{Smooth, FX, TIP_DELAY};
+
+/// How long a footer message stays (errors a little longer).
+const NOTE_LIFE: Duration = Duration::from_secs(5);
+const ERROR_LIFE: Duration = Duration::from_secs(9);
 
 // ---------------------------------------------------------------------------------------------
 // State
@@ -59,7 +64,23 @@ struct ModManager {
     menu: Option<EditMenu>,
     status: String,
     status_err: bool,
+    status_at: Instant,
+    /// The footer message is fading out.
+    status_fading: bool,
     running: bool,
+    /// Mods whose ASI was on when the game started (only these can change while it runs).
+    loaded: HashSet<String>,
+    /// The game isn't in the configured folder: the page asks where it is.
+    need_game: bool,
+    /// The SAVES page is open.
+    saves_open: bool,
+    /// Bumped on every page switch (restarts the page fade).
+    page_gen: u64,
+    /// Things that just changed, for their animations: key -> (animation id, when).
+    fx: HashMap<SharedString, (u64, Instant)>,
+    fx_n: u64,
+    /// List row under the mouse (its background fades).
+    hovered: Option<SharedString>,
     busy: bool,
     /// Rows shown for the selected mod: entry index and how it is presented.
     rows: Vec<(usize, Rule)>,
@@ -101,12 +122,11 @@ struct ModManager {
 }
 
 impl ModManager {
-    fn new(system_dir: PathBuf, font: SharedString, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(system_dir: PathBuf, found: bool, font: SharedString, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let scripts = system_dir.join("scripts");
-        let dir = system_dir.clone();
         let poll = cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_millis(1000)).await;
-            let d = dir.clone();
+            let Ok(d) = this.update(cx, |this, _| this.system_dir.clone()) else { break };
             let (running, status) = cx
                 .background_executor()
                 .spawn(async move {
@@ -121,8 +141,11 @@ impl ModManager {
                 this.coop_tick(cx);
                 let st_changed = this.set_sync_status(status);
                 let page_changed = this.live.open && this.live_reload_if_changed();
-                if this.running != running || fp_changed || st_changed || page_changed {
-                    this.running = running;
+                let note_changed = this.age_status();
+                if this.running != running || fp_changed || st_changed || page_changed || note_changed {
+                    if !this.busy {
+                        this.set_running(running);
+                    }
                     cx.notify();
                 }
             });
@@ -152,7 +175,16 @@ impl ModManager {
             menu: None,
             status: String::new(),
             status_err: false,
-            running: game::is_running(&system_dir),
+            status_at: Instant::now(),
+            status_fading: false,
+            running: false,
+            loaded: HashSet::new(),
+            need_game: !found,
+            saves_open: false,
+            page_gen: 0,
+            fx: HashMap::new(),
+            fx_n: 0,
+            hovered: None,
             busy: false,
             rows: Vec::new(),
             show_advanced: false,
@@ -182,18 +214,112 @@ impl ModManager {
             system_dir,
             scripts,
         };
-        me.mods = mods::scan(&me.scripts);
-        me.refresh_fingerprint();
-        // Checks GitHub in the background so the "+" row can show how many updates there are.
-        me.refresh_downloads(cx);
-        me.find_saves(cx);
-        if me.mods.is_empty() {
-            me.set_status("NO MODS INSTALLED YET: PRESS + TO DOWNLOAD SOME");
-        } else {
-            me.select(0);
-            me.open_live();
+        if found {
+            me.start(cx);
         }
         me
+    }
+
+    /// Reads the game folder: mods, fingerprint, saves, and GitHub in the background (so the "+"
+    /// button can show how many updates there are).
+    fn start(&mut self, cx: &mut Context<Self>) {
+        self.need_game = false;
+        self.scripts = self.system_dir.join("scripts");
+        self.dl = picker::Downloads::new(&self.system_dir);
+        self.mods = mods::scan(&self.scripts);
+        self.set_running(game::is_running(&self.system_dir));
+        self.refresh_fingerprint();
+        self.refresh_downloads(cx);
+        self.find_saves(cx);
+        if !self.mods.is_empty() {
+            self.select(0);
+            self.open_live();
+        }
+    }
+
+    /// First run without the game found: a folder dialog; the game root, `src` or `src\system`
+    /// is accepted and kept in SCCModManager.ini ([Game] SystemDir).
+    fn pick_game(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(picked))) = rx.await else { return };
+            let Some(dir) = picked.into_iter().next() else { return };
+            this.update(cx, |this, cx| {
+                match game::find_system(&dir) {
+                    None => this.set_error(format!("NO {} IN THAT FOLDER", game::GAME_EXE.to_uppercase())),
+                    Some(sys) => {
+                        let comment = "; The game's src\\system folder (where Conviction_game.exe is).";
+                        if let Err(e) = picker::save_setting("Game", "SystemDir", &sys.display().to_string(), comment) {
+                            this.set_error(format!("CAN'T SAVE THE FOLDER: {e}"));
+                        }
+                        this.system_dir = sys;
+                        this.start(cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Game started or stopped: remembers which mods it loaded and swaps the header buttons.
+    fn set_running(&mut self, running: bool) {
+        if running && !self.running {
+            self.loaded = self.mods.iter().filter(|m| m.enabled).map(|m| m.name.clone()).collect();
+        }
+        if running != self.running {
+            self.kick("game");
+        }
+        self.running = running;
+    }
+
+    /// Was this mod's ASI loaded by the running game?
+    fn in_game(&self, m: &Mod) -> bool {
+        self.running && self.loaded.contains(&m.name)
+    }
+
+    /// Marks `key` as just changed: its animation runs on the next frames.
+    pub(super) fn kick(&mut self, key: impl Into<SharedString>) {
+        self.fx_n += 1;
+        self.fx.insert(key.into(), (self.fx_n, Instant::now()));
+    }
+
+    /// Animation id for `key` while its change is recent.
+    pub(super) fn fx(&self, key: &str) -> Option<u64> {
+        self.fx.get(key).filter(|(_, t)| t.elapsed() < FX * 3).map(|(n, _)| *n)
+    }
+
+    /// A list row's hover changed (its background fades).
+    pub(super) fn hover_row(&mut self, key: SharedString, on: bool) {
+        let cur = self.hovered.clone();
+        if on && cur.as_ref() != Some(&key) {
+            if let Some(old) = cur {
+                self.kick(format!("h:{old}"));
+            }
+            self.kick(format!("h:{key}"));
+            self.hovered = Some(key);
+        } else if !on && cur.as_ref() == Some(&key) {
+            self.kick(format!("h:{key}"));
+            self.hovered = None;
+        }
+    }
+
+    /// Closes downloads / SAVES: back to the page under them.
+    pub(super) fn close_overlay(&mut self) {
+        self.new_page();
+        self.dl.open = false;
+        self.saves_open = false;
+    }
+
+    /// Leaving a page: finish typing, close menus, scroll to the top, fade the new page in.
+    pub(super) fn new_page(&mut self) {
+        self.page_gen += 1;
+        self.commit_edit();
+        self.open_choice = None;
+        self.capture = None;
+        self.menu = None;
+        self.page_scroll.reset();
     }
 
     /// Recomputes the setup fingerprint. Returns true if it changed.
@@ -203,13 +329,37 @@ impl ModManager {
     }
 
     fn set_status(&mut self, s: impl Into<String>) {
-        self.status = s.into();
-        self.status_err = false;
+        self.note(s.into(), false);
     }
 
     fn set_error(&mut self, s: impl Into<String>) {
-        self.status = s.into();
-        self.status_err = true;
+        self.note(s.into(), true);
+    }
+
+    fn note(&mut self, s: String, err: bool) {
+        if !s.is_empty() {
+            self.kick("status");
+        }
+        self.status = s;
+        self.status_err = err;
+        self.status_at = Instant::now();
+        self.status_fading = false;
+    }
+
+    /// Fades the footer message out once it has been up long enough. True if anything changed.
+    fn age_status(&mut self) -> bool {
+        let life = if self.status_err { ERROR_LIFE } else { NOTE_LIFE };
+        if self.status.is_empty() || self.status_at.elapsed() < life {
+            return false;
+        }
+        if self.status_fading {
+            self.status.clear();
+            self.status_err = false;
+        } else {
+            self.status_fading = true;
+            self.kick("status-out");
+        }
+        true
     }
 
     fn stem(&self) -> String {
@@ -222,7 +372,7 @@ impl ModManager {
         self.rows.clear();
         self.sel_live = false;
         let Some(m) = self.selected.and_then(|i| self.mods.get(i)) else { return };
-        self.sel_live = m.enabled && self.live.reloads(&m.asi_path());
+        self.sel_live = self.loaded.contains(&m.name) && self.live.reloads(&m.asi_path());
         let Some(path) = m.ini.clone() else { return };
         match IniFile::load(&path) {
             Ok(f) => {
@@ -234,16 +384,16 @@ impl ModManager {
     }
 
     fn select(&mut self, i: usize) {
-        self.commit_edit();
+        if self.selected == Some(i) && !self.dl.open && !self.live.open && !self.saves_open {
+            return;
+        }
+        self.new_page();
         self.dl.open = false;
         self.live.open = false;
+        self.saves_open = false;
         self.live.drag = None;
         self.selected = Some(i);
         self.show_advanced = false;
-        self.open_choice = None;
-        self.capture = None;
-        self.menu = None;
-        self.page_scroll.reset();
         self.load_selected();
     }
 
@@ -280,10 +430,8 @@ impl ModManager {
             Some(f) => self.refresh_live_rows(f),
         }
         match result {
-            Ok(true) if self.running && !self.applies_live(id) => self.set_status("SAVED: APPLIES THE NEXT TIME THE GAME STARTS"),
-            Ok(true) if self.running => self.set_status("SAVED: APPLIED IN THE GAME"),
-            Ok(true) => self.set_status("SAVED"),
-            Ok(false) => {}
+            Ok(true) if self.running && !self.applies_live(id) => self.set_status("APPLIES NEXT START"),
+            Ok(_) => {}
             Err(e) => self.set_error(e),
         }
         self.refresh_fingerprint();
@@ -313,11 +461,16 @@ impl ModManager {
         let Some(v) = self.value_of(idx) else { return };
         let v = if v.trim() == "0" { "1" } else { "0" };
         self.write_value(idx, v.to_string());
+        if self.value_of(idx).is_some_and(|now| now.trim() == v) {
+            self.kick(format!("tog{idx}"));
+        }
     }
 
     fn pick_choice(&mut self, idx: usize, value: &str) {
         self.commit_edit();
-        self.open_choice = None;
+        if self.open_choice.take() == Some(idx) {
+            self.kick(format!("choice{idx}"));
+        }
         self.write_value(idx, value.to_string());
     }
 
@@ -398,17 +551,58 @@ impl ModManager {
         None
     }
 
-    fn toggle_mod(&mut self) {
-        let Some(i) = self.selected else { return };
-        if self.running {
-            self.set_error("STOP THE GAME FIRST");
+    /// The mod's `master` switch, freshly read: (file, entry, rule).
+    fn master_of(&self, i: usize) -> Option<(IniFile, usize, Rule)> {
+        let m = &self.mods[i];
+        let f = IniFile::load(m.ini.as_ref()?).ok()?;
+        let (e, r) = schema::master(&m.name, &f)?;
+        Some((f, e, r))
+    }
+
+    /// Why mod `i` can't be switched right now (its master is a locked co-op setting).
+    pub(super) fn mod_lock(&self, i: usize) -> Option<&'static str> {
+        if !self.running || self.mods[i].master.is_none() {
+            return None;
+        }
+        let (f, e, _) = self.master_of(i)?;
+        self.lock_reason_for(&self.mods[i], &f, &f.entries[e])
+    }
+
+    /// The checkbox: switches the ASI on / off and sets the mod's `master` key if it has one. While
+    /// the game runs, the master reaches it at once (through Conviction.Sync) if the game loaded
+    /// the mod and the mod re-reads its INI; the ASI change applies next start.
+    fn toggle_mod(&mut self, i: usize) {
+        self.commit_edit();
+        if let Some(why) = self.mod_lock(i) {
+            self.set_error(why.trim_end_matches('.').to_uppercase());
             return;
         }
-        let m = &mut self.mods[i];
-        let on = !m.enabled;
-        match m.set_enabled(on) {
-            Ok(()) => self.set_status(""),
-            Err(_) => self.set_error("COULDN'T SWITCH THIS MOD"),
+        let on = !self.mods[i].on();
+        let mut live = false;
+        if let Some((mut f, e, r)) = self.master_of(i) {
+            if let Err(e) = save_value(&mut f, e, if on { "1" } else { "0" }) {
+                self.set_error(e);
+                return;
+            }
+            self.mods[i].master = Some(on);
+            let m = &self.mods[i];
+            let asi = m.asi_path();
+            live = self.in_game(m) && !r.restart && self.live.status.as_ref().is_some_and(|s| s.live);
+            live = live && self.live.reloads(&asi);
+        }
+        let has_master = self.mods[i].master.is_some();
+        // A failed rename is fine when the master already switched it off.
+        if self.mods[i].enabled != on && self.mods[i].set_enabled(on).is_err() && (on || !has_master) {
+            self.set_error("COULDN'T SWITCH THIS MOD");
+        } else if self.running && !live {
+            self.set_status("APPLIES NEXT START");
+        }
+        self.kick(format!("chk{}", self.mods[i].name));
+        if self.selected == Some(i) {
+            self.load_selected();
+        }
+        if self.live.open {
+            self.refresh_live();
         }
         self.refresh_fingerprint();
     }
@@ -446,8 +640,8 @@ impl ModManager {
                 self.open_choice = None;
                 self.menu = None;
                 cx.notify();
-            } else if ks.key == "escape" && self.dl.open {
-                self.dl.open = false;
+            } else if ks.key == "escape" && (self.dl.open || self.saves_open) {
+                self.close_overlay();
                 cx.notify();
             }
             return;
@@ -535,7 +729,7 @@ impl ModManager {
                 this.backups = list;
                 match launched {
                     Ok(()) => {
-                        this.running = true;
+                        this.set_running(true);
                         this.show_note(note);
                     }
                     Err(e) if note.0.is_empty() => this.set_error(e),
@@ -602,7 +796,10 @@ impl ModManager {
                 .await;
             this.update(cx, |this, cx| {
                 this.busy = false;
-                this.running = game::is_running(&dir) || (relaunch && result.is_ok());
+                if relaunch && result.is_ok() {
+                    this.set_running(false); // a fresh game: which mods it loads is read again
+                }
+                this.set_running(game::is_running(&dir) || (relaunch && result.is_ok()));
                 match result {
                     Ok(note) => this.show_note(note),
                     Err(e) => this.set_error(e),
@@ -640,7 +837,7 @@ fn save_value(ini: &mut IniFile, mut idx: usize, value: &str) -> Result<bool, &'
 }
 
 /// Opens the window and runs until it is closed.
-pub fn run(system_dir: PathBuf) {
+pub fn run(system_dir: PathBuf, found: bool) {
     Application::new().with_assets(view::Assets).run(move |cx: &mut App| {
         // Zekton is used from the user's installed fonts (its licence does not allow bundling it).
         let font: SharedString = if cx.text_system().all_font_names().iter().any(|n| n.eq_ignore_ascii_case("Zekton")) {
@@ -657,7 +854,7 @@ pub fn run(system_dir: PathBuf) {
                 ..Default::default()
             },
             move |window, cx| {
-                let view = cx.new(|cx| ModManager::new(system_dir, font, window, cx));
+                let view = cx.new(|cx| ModManager::new(system_dir, found, font, window, cx));
                 window.focus(&view.read(cx).focus.clone());
                 view
             },

@@ -1,18 +1,19 @@
-//! Rendering: palette, icons, smooth scrolling, the mod list and the settings panel.
+//! Rendering: palette, icons, small animations, smooth scrolling, the mod list and the settings
+//! panel.
 
 use std::borrow::Cow;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    anchored, deferred, div, img, point, prelude::*, px, relative, rgb, rgba, svg, AnyElement, App, AssetSource, Context,
-    Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, RenderImage, ScrollHandle, ScrollWheelEvent,
-    SharedString, Window,
+    anchored, deferred, div, img, point, prelude::*, pulsating_between, px, radians, relative, rgb, rgba, size, svg, Animation,
+    AnimationExt, AnyElement, App, AssetSource, Context, ElementId, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ObjectFit, RenderImage, ScrollHandle, ScrollWheelEvent, SharedString, Transformation, Window,
 };
 
 use super::{EditMenu, ModManager};
-use crate::schema::{self, Ctl, Rule, Vis};
 use crate::keys;
+use crate::schema::{self, Ctl, Rule, Vis};
 
 // Pause-menu palette.
 pub(super) const BG: u32 = 0x000000;
@@ -33,9 +34,29 @@ pub(super) const ERROR: u32 = 0xff5555;
 pub(super) const TIP_DELAY: Duration = Duration::from_millis(500);
 /// Length of the ease-out after each wheel step.
 pub(super) const SCROLL_TIME: Duration = Duration::from_millis(220);
+/// Length of the small UI animations (switches, ticks, folds, fades).
+pub(super) const FX: Duration = Duration::from_millis(160);
 
 pub(super) fn c(hex: u32) -> Hsla {
     rgb(hex).into()
+}
+
+pub(super) fn ease_out(t: f32) -> f32 {
+    1. - (1. - t).powi(3)
+}
+
+pub(super) fn anim() -> Animation {
+    Animation::new(FX).with_easing(ease_out)
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+/// The colour `t` of the way from `a` to `b`.
+pub(super) fn mix(a: u32, b: u32, t: f32) -> Hsla {
+    let ch = |s: u32| lerp(((a >> s) & 0xff) as f32, ((b >> s) & 0xff) as f32, t).round().clamp(0., 255.) as u32;
+    c((ch(16) << 16) | (ch(8) << 8) | ch(0))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -45,25 +66,28 @@ pub(super) fn c(hex: u32) -> Hsla {
 pub(super) const ICON_PLAY: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M7 4.5v15L19.5 12z" fill="#fff"/></svg>"##;
 pub(super) const ICON_STOP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="5.5" y="5.5" width="13" height="13" fill="#fff"/></svg>"##;
 pub(super) const ICON_RESTART: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4z" fill="#fff"/></svg>"##;
+pub(super) const ICON_CHEVRON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 8.5l7 7 7-7" stroke="#fff" stroke-width="2.6" fill="none"/></svg>"##;
+pub(super) const ICON_CHECK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4.5 12.5l5 5L19.5 7" stroke="#fff" stroke-width="3.6" fill="none"/></svg>"##;
+pub(super) const ICON_CROSS: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="#fff" stroke-width="2.6"/></svg>"##;
 
-/// Server mod (`;@mod ... server`): two stacked rack units with status lights.
-pub(super) const ICON_SERVER: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M3 3.5h18v7H3zM3 13.5h18v7H3zM6 6v2h2V6zM6 16v2h2v-2zM10 6.25v1.5h8v-1.5zM10 16.25v1.5h8v-1.5z" fill="#fff"/></svg>"##;
+const ICONS: &[(&str, &str)] = &[
+    ("play.svg", ICON_PLAY),
+    ("stop.svg", ICON_STOP),
+    ("restart.svg", ICON_RESTART),
+    ("chevron.svg", ICON_CHEVRON),
+    ("check.svg", ICON_CHECK),
+    ("cross.svg", ICON_CROSS),
+];
 
 pub(crate) struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        Ok(match path {
-            "play.svg" => Some(Cow::Borrowed(ICON_PLAY.as_bytes())),
-            "stop.svg" => Some(Cow::Borrowed(ICON_STOP.as_bytes())),
-            "restart.svg" => Some(Cow::Borrowed(ICON_RESTART.as_bytes())),
-            "server.svg" => Some(Cow::Borrowed(ICON_SERVER.as_bytes())),
-            _ => None,
-        })
+        Ok(ICONS.iter().find(|(p, _)| *p == path).map(|(_, s)| Cow::Borrowed(s.as_bytes())))
     }
 
     fn list(&self, _path: &str) -> gpui::Result<Vec<SharedString>> {
-        Ok(vec!["play.svg".into(), "stop.svg".into(), "restart.svg".into(), "server.svg".into()])
+        Ok(ICONS.iter().map(|(p, _)| (*p).into()).collect())
     }
 }
 
@@ -74,6 +98,7 @@ impl AssetSource for Assets {
 /// Size of a mod tab, in logical pixels (the list is 330 wide with 6 of right padding).
 pub(super) const TAB_W: f32 = 324.;
 pub(super) const TAB_H: f32 = 36.;
+const LIST_W: f32 = 330.;
 
 /// Solid red on the left going to fully transparent on the right. The window is drawn into an
 /// 8-bit buffer, where a plain gradient this long shows bands, so the alpha is worked out in
@@ -184,6 +209,66 @@ impl ModManager {
         }))
     }
 
+    /// A list row: its background fades on hover (`hover_bg`), and it may have a tooltip.
+    pub(super) fn hov<E: StatefulInteractiveElement>(key: impl Into<SharedString>, tip: &'static str, el: E, cx: &mut Context<Self>) -> E {
+        let key = key.into();
+        el.on_hover(cx.listener(move |this, on: &bool, window, cx| {
+            this.hover_row(key.clone(), *on);
+            if !tip.is_empty() {
+                this.mouse = window.mouse_position();
+                this.hover_tip(key.clone(), tip, *on, cx);
+            }
+            cx.notify();
+        }))
+    }
+
+    /// The background layer of a `hov` row (put it first in the row, which must be `relative`).
+    pub(super) fn hover_bg(&self, key: &str, base: u32, over: u32) -> AnyElement {
+        let on = self.hovered.as_ref().is_some_and(|h| h.as_ref() == key);
+        let (from, to) = if on { (base, over) } else { (over, base) };
+        let layer = div().absolute().top_0().left_0().size_full();
+        match self.fx(&format!("h:{key}")) {
+            Some(n) => layer.with_animation(("hov", n), anim(), move |d, t| d.bg(mix(from, to, t))).into_any_element(),
+            None => layer.bg(c(to)).into_any_element(),
+        }
+    }
+
+    /// A chevron that turns between `closed` and `opened` degrees (0 = pointing down).
+    pub(super) fn chevron(&self, key: &str, open: bool, closed: f32, opened: f32, size: f32, color: u32) -> AnyElement {
+        let (from, to) = if open { (closed, opened) } else { (opened, closed) };
+        let rot = |deg: f32| Transformation::rotate(radians(deg.to_radians()));
+        let icon = svg().path("chevron.svg").size(px(size)).flex_shrink_0().text_color(c(color));
+        match self.fx(key) {
+            Some(n) => icon.with_animation(("chev", n), anim(), move |s, t| s.with_transformation(rot(lerp(from, to, t)))).into_any_element(),
+            None => icon.with_transformation(rot(to)).into_any_element(),
+        }
+    }
+
+    /// Content that fades in (and drops into place) after `key` changed.
+    pub(super) fn fade_in(&self, key: &str, el: gpui::Div) -> AnyElement {
+        match self.fx(key) {
+            Some(n) => el.with_animation(("fade", n), anim(), |d, t| d.opacity(t).relative().top(px(lerp(-6., 0., t)))).into_any_element(),
+            None => el.into_any_element(),
+        }
+    }
+
+    /// Marks a server mod: both co-op players need it.
+    pub(super) fn coop_tag(id: impl Into<ElementId>, cx: &mut Context<Self>) -> impl IntoElement {
+        let id = id.into();
+        let key = SharedString::from(format!("{id}"));
+        let tag = div()
+            .id(id)
+            .flex_shrink_0()
+            .px(px(4.))
+            .border_1()
+            .border_color(c(FIELD_BORDER))
+            .text_size(px(11.))
+            .line_height(px(15.))
+            .text_color(c(MUTED))
+            .child("CO-OP");
+        Self::tipped(key, "Both players need this mod.", tag, cx)
+    }
+
     pub(super) fn logo() -> impl IntoElement {
         let dot = |x: f32, y: f32| div().absolute().left(px(x)).top(px(y)).size(px(9.)).rounded_full().bg(c(0xd40000));
         div().relative().w(px(26.)).h(px(22.)).child(dot(8.5, 0.)).child(dot(0., 12.)).child(dot(17., 12.))
@@ -209,6 +294,7 @@ impl ModManager {
             .w(px(54.))
             .h(px(40.))
             .flex()
+            .flex_shrink_0()
             .items_center()
             .justify_center()
             .bg(c(if red { RED } else { ROW }))
@@ -221,13 +307,38 @@ impl ModManager {
         Self::tipped(id, hint, el, cx)
     }
 
-    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let (state, color) = match (self.busy, self.running) {
-            (true, _) => ("WORKING", MUTED),
-            (false, true) => ("GAME RUNNING", GREEN),
-            (false, false) => ("GAME STOPPED", MUTED),
+    fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (tip, color) = match (self.busy, self.running) {
+            (true, _) => ("Working...", MUTED),
+            (false, true) => ("The game is running.", GREEN),
+            (false, false) => ("The game isn't running.", DIM),
+        };
+        let dot = Self::tipped("game-dot", tip, div().id("game-dot").size(px(10.)).mr(px(14.)).rounded_full().bg(c(color)), cx);
+        // A gentle pulse while the game runs (only while the window is in front: it redraws).
+        let dot = if (self.busy || self.running) && window.is_window_active() {
+            let period = if self.busy { 900 } else { 1800 };
+            dot.with_animation(
+                ("pulse", self.busy as u64),
+                Animation::new(Duration::from_millis(period)).repeat().with_easing(pulsating_between(0.35, 1.)),
+                |d, t| d.opacity(t),
+            )
+            .into_any_element()
+        } else {
+            dot.into_any_element()
         };
         let idle = !self.busy;
+        let mut buttons = div().flex().items_center().gap(px(6.));
+        if self.running {
+            buttons = buttons
+                .child(Self::icon_button("restart", "restart.svg", "Restart the game.", idle, false, cx, |t, _, cx| t.restart(cx)))
+                .child(Self::icon_button("stop", "stop.svg", "Close the game.", idle, true, cx, |t, _, cx| t.stop(cx)));
+        } else {
+            buttons = buttons.child(Self::icon_button("launch", "play.svg", "Launch the game.", idle, true, cx, |t, _, cx| t.launch(cx)));
+        }
+        let buttons = match self.fx("game") {
+            Some(n) => buttons.with_animation(("swap", n), anim(), |d, t| d.opacity(t).relative().left(px(lerp(10., 0., t)))).into_any_element(),
+            None => buttons.into_any_element(),
+        };
         div()
             .flex()
             .items_end()
@@ -242,69 +353,99 @@ impl ModManager {
                     .child(Self::logo())
                     .child(div().text_size(px(58.)).line_height(px(62.)).child("MOD MANAGER")),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .mr(px(14.))
-                            .text_size(px(18.))
-                            .text_color(c(color))
-                            .child(div().size(px(8.)).rounded_full().bg(c(color)))
-                            .child(state),
-                    )
-                    .child(Self::icon_button("launch", "play.svg", "Launch the game.", idle && !self.running, true, cx, |t, _, cx| t.launch(cx)))
-                    .child(Self::icon_button("restart", "restart.svg", "Restart the game.", idle && self.running, false, cx, |t, _, cx| t.restart(cx)))
-                    .child(Self::icon_button("stop", "stop.svg", "Close the game.", idle && self.running, true, cx, |t, _, cx| t.stop(cx))),
-            )
+            .when(!self.need_game, |d| d.child(div().h(px(40.)).flex().items_center().child(dot).child(buttons)))
+    }
+
+    /// The mod's on / off checkbox at the left of its row.
+    fn checkbox(&self, i: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        let m = &self.mods[i];
+        let on = m.on();
+        let lock = self.mod_lock(i);
+        let fx = self.fx(&format!("chk{}", m.name));
+        let mut bx = div()
+            .size(px(18.))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .border_2()
+            .border_color(c(if on { RED } else { MUTED }))
+            .bg(c(if on { RED } else { FIELD }));
+        if on {
+            let tick = svg().path("check.svg").size(px(14.)).text_color(c(TEXT));
+            bx = bx.child(match fx {
+                // A small pop: overshoots a little, then settles.
+                Some(n) => tick
+                    .with_animation(("tick", n), Animation::new(Duration::from_millis(200)), |s, t| {
+                        let k = 1.70158;
+                        let u = t - 1.;
+                        let e = 1. + (k + 1.) * u * u * u + k * u * u;
+                        let sc = lerp(0.3, 1., e);
+                        s.with_transformation(Transformation::scale(size(sc, sc)))
+                    })
+                    .into_any_element(),
+                None => tick.into_any_element(),
+            });
+        }
+        let bx = match fx {
+            Some(n) if on => bx.with_animation(("box", n), anim(), |d, t| d.bg(mix(FIELD, RED, t)).border_color(mix(MUTED, RED, t))).into_any_element(),
+            _ => bx.into_any_element(),
+        };
+        let hit = div()
+            .id(("chk", i))
+            .relative()
+            .h_full()
+            .pl(px(10.))
+            .pr(px(10.))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .when(lock.is_some(), |d| d.opacity(0.4))
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, _| this.toggle_mod(i)))
+            .child(bx);
+        Self::tipped(SharedString::from(format!("chk-{i}")), lock.unwrap_or(""), hit, cx)
     }
 
     fn mod_row(&self, i: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let m = &self.mods[i];
-        let selected = self.selected == Some(i) && !self.live.open;
+        let selected = self.selected == Some(i) && !self.live.open && !self.dl.open && !self.saves_open;
+        let key = SharedString::from(format!("mod-{i}"));
+        let name = div()
+            .id(("mod-name", i))
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .pr(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .cursor_pointer()
+            .when(!m.on(), |d| d.text_color(c(DIM)))
+            .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, _| this.select(i)))
+            .child(div().flex_1().min_w_0().truncate().child(m.title.clone()))
+            .when(m.server, |d| d.child(Self::coop_tag(("coop", i), cx)));
+        let name = Self::tipped(SharedString::from(format!("mod-name-{i}")), m.tip, name, cx);
         let el = div()
             .id(("mod", i))
             .relative()
             .h(px(TAB_H))
-            .px(px(8.))
             .flex()
             .flex_shrink_0()
             .items_center()
-            .justify_between()
-            .text_size(px(21.))
-            .cursor_pointer()
-            .bg(c(ROW))
-            .when(!selected, |d| d.hover(|s| s.bg(c(ROW_HOVER))))
+            .text_size(px(20.))
+            .child(self.hover_bg(&key, ROW, if selected { ROW } else { ROW_HOVER }))
             .when_some(self.tab_img.as_ref().filter(|_| selected), |d, (_, image)| {
                 d.child(img(image.clone()).absolute().top_0().left_0().w(px(TAB_W)).h(px(TAB_H)).object_fit(ObjectFit::Fill))
             })
-            .when(!m.enabled, |d| d.text_color(c(DIM)))
-            .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, _| this.select(i)))
-            .child(div().truncate().child(m.title.clone()))
-            .child(
-                div()
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap(px(6.))
-                    .when(!m.enabled, |d| d.child(div().text_size(px(14.)).child("OFF")))
-                    .when(m.server, |d| d.child(Self::server_icon(px(16.), if m.enabled { MUTED } else { DIM }))),
-            );
-        Self::tipped(SharedString::from(format!("mod-{i}")), m.tip, el, cx)
-    }
-
-    /// Marks a server mod: one that changes the co-op game, so both players need the same copy.
-    pub(super) fn server_icon(size: gpui::Pixels, color: u32) -> impl IntoElement {
-        svg().path("server.svg").flex_shrink_0().size(size).text_color(c(color))
+            .child(self.checkbox(i, cx))
+            .child(name);
+        Self::hov(key, "", el, cx)
     }
 
     fn render_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut content = div().w_full().min_h_full().flex().flex_col().gap(px(3.)).pr(px(6.)).on_scroll_wheel(cx.listener(
+        let mut content = div().w_full().flex().flex_col().gap(px(3.)).pr(px(6.)).on_scroll_wheel(cx.listener(
             |this, ev: &ScrollWheelEvent, window, cx| {
                 this.list_scroll.wheel(ev, window);
                 this.tips.clear();
@@ -312,22 +453,18 @@ impl ModManager {
                 cx.notify();
             },
         ));
-        // MOD MENU (live settings of every mod), then the divider, then the mods.
-        if !self.mods.is_empty() {
-            content = content.child(self.live_row(cx)).child(div().h(px(2.)).my(px(6.)).flex_shrink_0().bg(c(FIELD_BORDER)));
-        }
         for i in 0..self.mods.len() {
             content = content.child(self.mod_row(i, cx));
         }
-        content = content.child(self.plus_row(cx));
-        div()
-            .id("mod-list")
-            .w(px(330.))
-            .flex_shrink_0()
-            .h_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.list_scroll.handle)
-            .child(content)
+        let mut col = div().w(px(LIST_W)).flex_shrink_0().h_full().flex().flex_col();
+        // MOD MENU (live settings of every mod), the divider, the mods, then downloads and saves.
+        if !self.mods.is_empty() {
+            col = col
+                .child(div().pr(px(6.)).child(self.live_row(cx)))
+                .child(div().h(px(2.)).my(px(8.)).mr(px(6.)).flex_shrink_0().bg(c(FIELD_BORDER)));
+        }
+        col.child(div().id("mod-list").flex_1().min_h(px(0.)).overflow_y_scroll().track_scroll(&self.list_scroll.handle).child(content))
+            .child(div().flex().gap(px(6.)).mt(px(8.)).pr(px(6.)).child(self.plus_row(cx)).child(self.saves_row(cx)))
     }
 
     /// The common box behind text fields, key bindings and option pickers.
@@ -352,11 +489,17 @@ impl ModManager {
         div().relative().w(px(0.)).h(px(20.)).flex_shrink_0().child(div().absolute().left(px(-1.)).top_0().w(px(2.)).h_full().bg(c(RED)))
     }
 
+    /// Room after a field for its unit, so fields line up.
+    fn unit_col(unit: &'static str) -> impl IntoElement {
+        div().w(px(70.)).flex_shrink_0().text_size(px(16.)).text_color(c(MUTED)).child(unit)
+    }
+
     pub(super) fn value_field(&self, idx: usize, rule: &Rule, value: &str, cx: &mut Context<Self>) -> impl IntoElement {
         let editing = self.edit.as_ref().filter(|e| e.idx == idx);
         let mut word = false;
         let mut field = Self::field_box(("val", idx), editing.is_some())
             .cursor_text()
+            .when(editing.is_none(), |d| d.hover(|s| s.border_color(c(MUTED))))
             .on_mouse_down(
                 MouseButton::Left,
                 Self::press(cx, move |this, window, _| {
@@ -403,16 +546,10 @@ impl ModManager {
         }
         // No unit after a word such as DEFAULT or NEVER.
         let unit = if word { "" } else { rule.unit };
-        div()
-            .flex_1()
-            .min_w(px(0.))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .child(field)
-            .child(div().w(px(70.)).flex_shrink_0().text_size(px(16.)).text_color(c(MUTED)).child(unit))
+        div().flex_1().min_w(px(0.)).flex().items_center().gap(px(10.)).child(field).child(Self::unit_col(unit))
     }
 
+    /// Click to bind; a small x inside the field (on hover) unbinds.
     fn key_field(&self, idx: usize, value: &str, cx: &mut Context<Self>) -> impl IntoElement {
         let waiting = self.capture.as_ref().is_some_and(|k| k.idx == idx);
         let v = value.trim();
@@ -424,37 +561,41 @@ impl ModManager {
         } else {
             (keys::label(v), false)
         };
-        let field = Self::field_box(("key", idx), waiting)
-            .cursor_pointer()
-            .when(!waiting, |d| d.hover(|s| s.border_color(c(LINE))))
-            .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, cx| this.start_capture(idx, cx)))
-            .child(div().when(dim, |d| d.text_color(c(MUTED))).child(label));
+        let group = SharedString::from(format!("key-{idx}"));
         let clear = div()
             .id(("unbind", idx))
-            .w(px(70.))
-            .h(px(32.))
-            .flex_shrink_0()
+            .absolute()
+            .right(px(4.))
+            .top_0()
+            .bottom_0()
+            .w(px(26.))
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(16.))
+            .opacity(0.)
+            .group_hover(group.clone(), |s| s.opacity(1.))
+            .cursor_pointer()
             .text_color(c(MUTED))
-            .when(!unbound && !waiting, |d| {
-                d.bg(c(ROW_HOVER))
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(c(TEXT)).bg(c(RED)))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        Self::press(cx, move |this, _, _| {
-                            this.capture = None;
-                            this.commit_edit();
-                            this.write_value(idx, "None".to_string());
-                        }),
-                    )
-                    .child("CLEAR")
-            });
-        let clear = if !unbound && !waiting { Self::tipped(SharedString::from(format!("unbind-{idx}")), "Unbind this key.", clear, cx) } else { clear };
-        div().flex_1().min_w(px(0.)).flex().items_center().gap(px(10.)).child(field).child(clear)
+            .hover(|s| s.text_color(c(TEXT)))
+            .on_mouse_down(
+                MouseButton::Left,
+                Self::press(cx, move |this, _, _| {
+                    this.capture = None;
+                    this.commit_edit();
+                    this.write_value(idx, "None".to_string());
+                }),
+            )
+            .child(svg().path("cross.svg").size(px(14.)).text_color(c(MUTED)));
+        let clear = Self::tipped(SharedString::from(format!("unbind-{idx}")), "Unbind this key.", clear, cx);
+        let field = Self::field_box(("key", idx), waiting)
+            .group(group)
+            .relative()
+            .cursor_pointer()
+            .when(!waiting, |d| d.hover(|s| s.border_color(c(MUTED))))
+            .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, cx| this.start_capture(idx, cx)))
+            .child(div().when(dim, |d| d.text_color(c(MUTED))).child(label))
+            .when(!unbound && !waiting, |d| d.child(clear));
+        div().flex_1().min_w(px(0.)).flex().items_center().gap(px(10.)).child(field).child(Self::unit_col(""))
     }
 
     fn option_chip(&self, idx: usize, value: &'static str, label: &'static str, on: bool, cx: &mut Context<Self>) -> impl IntoElement {
@@ -467,8 +608,7 @@ impl ModManager {
             .items_center()
             .text_size(px(17.))
             .cursor_pointer()
-            .map(|d| if on { d.bg(c(RED)) } else { d.bg(c(ROW_HOVER)).text_color(c(MUTED)) })
-            .hover(|s| s.border_1().border_color(c(LINE)))
+            .map(|d| if on { d.bg(c(RED)) } else { d.bg(c(ROW_HOVER)).text_color(c(MUTED)).hover(|s| s.text_color(c(TEXT))) })
             .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, _| this.pick_choice(idx, value)))
             .child(label)
     }
@@ -494,7 +634,7 @@ impl ModManager {
             .child(
                 Self::field_box(("choice", idx), open)
                     .cursor_pointer()
-                    .when(!open, |d| d.hover(|s| s.border_color(c(LINE))))
+                    .when(!open, |d| d.hover(|s| s.border_color(c(MUTED))))
                     .justify_between()
                     .on_mouse_down(
                         MouseButton::Left,
@@ -502,12 +642,13 @@ impl ModManager {
                             this.commit_edit();
                             this.capture = None;
                             this.open_choice = if this.open_choice == Some(idx) { None } else { Some(idx) };
+                            this.kick(format!("choice{idx}"));
                         }),
                     )
-                    .child(text)
-                    .child(div().text_color(c(MUTED)).child(if open { "-" } else { "+" })),
+                    .child(div().min_w_0().truncate().child(text))
+                    .child(self.chevron(&format!("choice{idx}"), open, 0., 180., 16., MUTED)),
             )
-            .child(div().w(px(70.)).flex_shrink_0())
+            .child(Self::unit_col(""))
             .into_any_element()
     }
 
@@ -520,30 +661,54 @@ impl ModManager {
         for &(o, l) in opts {
             chips = chips.child(self.option_chip(idx, o, l, o.eq_ignore_ascii_case(v), cx));
         }
-        grid.child(chips).child(div().w(px(66.)).flex_shrink_0())
+        self.fade_in(&format!("choice{idx}"), grid.child(chips).child(div().w(px(66.)).flex_shrink_0()))
     }
 
-    fn toggle_pill(&self, idx: usize, on: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+    /// A sliding on / off switch.
+    fn toggle_switch(&self, idx: usize, on: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        const W: f32 = 46.;
+        const KNOB: f32 = 18.;
+        let (x_off, x_on) = (3., W - KNOB - 5.);
+        let fx = self.fx(&format!("tog{idx}"));
+        let knob = div().absolute().top(px(2.)).size(px(KNOB)).rounded_full().bg(c(if on { TEXT } else { MUTED }));
+        let knob = match fx {
+            Some(n) => knob
+                .with_animation(("knob", n), anim(), move |k, t| {
+                    let t = if on { t } else { 1. - t };
+                    k.left(px(lerp(x_off, x_on, t))).bg(mix(MUTED, TEXT, t))
+                })
+                .into_any_element(),
+            None => knob.left(px(if on { x_on } else { x_off })).into_any_element(),
+        };
+        let track = div()
             .id(("tog", idx))
-            .w(px(64.))
-            .h(px(32.))
+            .relative()
+            .w(px(W))
+            .h(px(24.))
             .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_size(px(17.))
+            .rounded_full()
+            .border_1()
+            .border_color(c(if on { RED } else { FIELD_BORDER }))
+            .bg(c(if on { RED } else { ROW_HOVER }))
             .cursor_pointer()
-            .map(|d| if on { d.bg(c(RED)) } else { d.bg(c(ROW_HOVER)).text_color(c(MUTED)) })
-            .hover(|s| s.border_1().border_color(c(LINE)))
+            .hover(|s| s.border_color(c(MUTED)))
             .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, _| this.toggle_value(idx)))
-            .child(if on { "ON" } else { "OFF" })
+            .child(knob);
+        match fx {
+            Some(n) => track
+                .with_animation(("track", n), anim(), move |d, t| {
+                    let t = if on { t } else { 1. - t };
+                    d.bg(mix(ROW_HOVER, RED, t)).border_color(mix(FIELD_BORDER, RED, t))
+                })
+                .into_any_element(),
+            None => track.into_any_element(),
+        }
     }
 
-    pub(super) fn section_header(title: String) -> impl IntoElement {
+    fn section_header(title: String, first: bool) -> impl IntoElement {
         div()
             .flex_shrink_0()
-            .mt(px(14.))
+            .when(!first, |d| d.mt(px(14.)))
             .mb(px(6.))
             .pb(px(4.))
             .border_b_1()
@@ -559,7 +724,7 @@ impl ModManager {
             return self.locked_value(id, rule, &v, why, cx);
         }
         match rule.ctl {
-            Ctl::Switch => self.toggle_pill(id, value.trim() == "1", cx).into_any_element(),
+            Ctl::Switch => self.toggle_switch(id, value.trim() == "1", cx).into_any_element(),
             Ctl::Key => self.key_field(id, value, cx).into_any_element(),
             Ctl::Choice(opts) => self.choice_field(id, rule, opts, value, cx),
             _ if rule.range.is_some() => self.slider_field(id, rule, value, cx),
@@ -568,36 +733,18 @@ impl ModManager {
     }
 
     /// Adds `rows` to `panel` in file order, with section headers when they span more than one.
-    fn add_rows(&self, mut panel: gpui::Div, rows: &[(usize, Rule)], cx: &mut Context<Self>) -> gpui::Div {
+    fn add_rows(&self, mut panel: gpui::Div, rows: &[(usize, Rule)], headers: bool, cx: &mut Context<Self>) -> gpui::Div {
         let Some(ini) = &self.ini else { return panel };
         let stem = self.selected.map(|i| self.mods[i].name.as_str()).unwrap_or("");
-        let mut sections: Vec<&str> = Vec::new();
-        for (i, _) in rows {
-            let s = ini.entries[*i].section.as_str();
-            if !sections.contains(&s) {
-                sections.push(s);
-            }
-        }
-        let headers = sections.len() > 1;
-        for sec in sections {
+        for (si, sec) in sections(ini, rows).into_iter().enumerate() {
             if headers {
-                panel = panel.child(Self::section_header(schema::section_title(stem, ini, sec)));
+                panel = panel.child(Self::section_header(schema::section_title(stem, ini, sec), si == 0));
             }
             for (idx, rule) in rows.iter().filter(|(i, _)| ini.entries[*i].section == sec) {
                 let (idx, rule) = (*idx, *rule);
                 let e = &ini.entries[idx];
                 let value = self.value_control(idx, &rule, &e.value, cx);
-                // While the game runs: settings it only reads at start-up say so.
-                let later = self.running && (rule.restart || !self.sel_live || !self.live.status.as_ref().is_some_and(|s| s.live));
-                let label = div()
-                    .w(relative(0.42))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .text_size(px(19.))
-                    .child(div().min_w_0().truncate().child(schema::label(&rule, e)))
-                    .when(later, |d| d.child(div().flex_shrink_0().text_size(px(13.)).text_color(c(DIM)).child("NEXT START")));
+                let label = div().w(relative(0.42)).flex_shrink_0().min_w_0().truncate().text_size(px(19.)).child(schema::label(&rule, e));
                 let row = div()
                     .id(("row", idx))
                     .flex()
@@ -619,75 +766,40 @@ impl ModManager {
         panel
     }
 
+    /// A page's scrolling column (wheel eases through `page_scroll`).
+    pub(super) fn page(&self, id: &'static str, cx: &mut Context<Self>) -> (gpui::Stateful<gpui::Div>, gpui::Div) {
+        let panel = div().w_full().min_h_full().flex().flex_col().on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, window, cx| {
+            this.page_scroll.wheel(ev, window);
+            this.tips.clear();
+            cx.stop_propagation();
+            cx.notify();
+        }));
+        let outer = div().id(id).flex_1().min_w(px(0.)).h_full().overflow_y_scroll().track_scroll(&self.page_scroll.handle).pl(px(18.));
+        (outer, panel)
+    }
+
+    /// The selected mod's settings: no title (the list shows which mod), sections only when
+    /// there are several, the rest under ADVANCED.
     fn render_settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut panel = div().w_full().min_h_full().flex().flex_col().on_scroll_wheel(cx.listener(
-            |this, ev: &ScrollWheelEvent, window, cx| {
-                this.page_scroll.wheel(ev, window);
-                this.tips.clear();
-                cx.stop_propagation();
-                cx.notify();
-            },
-        ));
-        let outer = div()
-            .id("settings")
-            .flex_1()
-            .min_w(px(0.))
-            .h_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.page_scroll.handle)
-            .pl(px(18.));
-        let Some(i) = self.selected else { return outer.child(panel) };
-        let m = &self.mods[i];
-
-        let enabled = m.enabled;
-        let enable_btn = div()
-            .id("mod-enable")
-            .px(px(16.))
-            .h(px(36.))
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .text_size(px(19.))
-            .cursor_pointer()
-            .map(|d| if enabled { d.bg(c(RED)).hover(|s| s.bg(c(RED_HOVER))) } else { d.bg(c(ROW)).text_color(c(MUTED)).hover(|s| s.bg(c(ROW_HOVER))) })
-            .on_mouse_down(MouseButton::Left, Self::press(cx, |this, _, _| this.toggle_mod()))
-            .child(if enabled { "ENABLED" } else { "DISABLED" });
-        panel = panel.child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(12.))
-                .pb(px(8.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .min_w_0()
-                        .child(div().truncate().text_size(px(38.)).child(m.title.clone()))
-                        .when(m.server, |d| {
-                            let icon = div().id("server-mod").flex_shrink_0().child(Self::server_icon(px(26.), MUTED));
-                            d.child(Self::tipped(
-                                "server-mod",
-                                "Server mod: changes the co-op game, so both players need the same version and settings. Counts towards the fingerprint.",
-                                icon,
-                                cx,
-                            ))
-                        }),
-                )
-                .child(Self::tipped("mod-enable", "Turn this whole mod on or off. Applies the next time the game starts.", enable_btn, cx)),
-        );
-
+        let (outer, mut panel) = self.page("settings", cx);
+        if self.mods.is_empty() {
+            return outer.child(panel.child(div().text_size(px(18.)).text_color(c(MUTED)).child("NO MODS YET: PRESS + TO DOWNLOAD SOME")));
+        }
+        if self.selected.is_none() {
+            return outer.child(panel);
+        }
         if let Some(err) = &self.ini_error {
             return outer.child(panel.child(div().text_color(c(ERROR)).child(err.clone())));
         }
         let (basic, advanced): (Vec<_>, Vec<_>) = self.rows.iter().copied().partition(|(_, r)| r.vis != Vis::Advanced);
-        if basic.is_empty() {
+        let headers = |rows: &[(usize, Rule)]| self.ini.as_ref().is_some_and(|ini| sections(ini, rows).len() > 1);
+        if self.rows.is_empty() {
+            panel = panel.child(div().text_size(px(18.)).text_color(c(MUTED)).child("NO OTHER SETTINGS"));
+        } else if basic.is_empty() {
             // Nothing but advanced settings: no point hiding them behind a fold.
-            panel = self.add_rows(panel, &advanced, cx);
+            panel = self.add_rows(panel, &advanced, headers(&advanced), cx);
         } else {
-            panel = self.add_rows(panel, &basic, cx);
+            panel = self.add_rows(panel, &basic, headers(&basic), cx);
             if !advanced.is_empty() {
                 let open = self.show_advanced;
                 let fold = div()
@@ -705,39 +817,62 @@ impl ModManager {
                     .border_b_1()
                     .border_color(c(if open { LINE } else { FIELD_BORDER }))
                     .hover(|s| s.text_color(c(TEXT)))
-                    .on_mouse_down(MouseButton::Left, Self::press(cx, |this, _, _| this.show_advanced = !this.show_advanced))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        Self::press(cx, |this, _, _| {
+                            this.show_advanced = !this.show_advanced;
+                            this.kick("adv");
+                        }),
+                    )
                     .child("ADVANCED")
-                    .child(if open { "-" } else { "+" });
+                    .child(self.chevron("adv", open, -90., 0., 18., if open { TEXT } else { MUTED }));
                 panel = panel.child(Self::tipped("advanced", "Fine-tuning. Most players can leave these alone.", fold, cx));
                 if open {
-                    panel = panel.child(div().h(px(8.)).flex_shrink_0());
-                    panel = self.add_rows(panel, &advanced, cx);
+                    let rows = self.add_rows(div().flex().flex_col().pt(px(8.)), &advanced, headers(&advanced), cx);
+                    panel = panel.child(self.fade_in("adv", rows));
                 }
             }
         }
         outer.child(panel.child(div().h(px(24.)).flex_shrink_0()))
     }
 
+    /// First run: the game isn't where it was expected.
+    fn render_find_game(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let pick = Self::action_button("pick-game", "PICK FOLDER".into(), true, true, cx, |this, _, cx| this.pick_game(cx));
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(18.))
+            .child(div().text_size(px(38.)).child("WHERE IS THE GAME?"))
+            .child(Self::tipped("pick-game", "The Splinter Cell Conviction folder, or its src\\system folder (where Conviction_game.exe is).", pick, cx))
+    }
+
     fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let fp = div()
             .id("fingerprint")
+            .flex()
             .flex_shrink_0()
-            .font_family("Consolas")
-            .text_size(px(12.))
-            .text_color(c(DIM))
-            .child(self.fp_text.clone());
+            .items_center()
+            .gap(px(8.))
+            .child(div().text_size(px(12.)).text_color(c(DIM)).child("CO-OP CODE"))
+            .child(div().font_family("Consolas").text_size(px(12.)).text_color(c(MUTED)).child(self.fp_text.clone()));
+        let msg = div().text_size(px(16.)).text_color(c(if self.status_err { ERROR } else { MUTED })).child(self.status.clone());
+        let msg = match (self.status_fading, self.fx("status-out"), self.fx("status")) {
+            (true, Some(n), _) => Some(msg.with_animation(("note-out", n), anim(), |d, t| d.opacity(1. - t)).into_any_element()),
+            (true, None, _) => None,
+            (false, _, Some(n)) => Some(msg.with_animation(("note-in", n), anim(), |d, t| d.opacity(t)).into_any_element()),
+            (false, _, None) => Some(msg.into_any_element()),
+        };
         div()
             .h(px(36.))
             .flex()
             .items_center()
             .gap(px(16.))
-            .child(Self::tipped("fingerprint", "Fingerprint of your switched-on server mods and their settings. Two players with the same code can play co-op together. Client-side mods don't count.", fp, cx))
-            .child(
-                div()
-                    .text_size(px(16.))
-                    .text_color(c(if self.status_err { ERROR } else { MUTED }))
-                    .child(self.status.clone()),
-            )
+            .when(!self.need_game, |d| d.child(Self::tipped("fingerprint", "Same code on both PCs = same mods.", fp, cx)))
+            .children(msg)
     }
 
     fn render_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -809,6 +944,39 @@ impl ModManager {
         let at = self.mouse + point(px(14.), px(22.));
         Some(deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(tip)).with_priority(2).into_any_element())
     }
+
+    /// The page right of the list, faded in after each switch.
+    fn render_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let page = if self.saves_open {
+            self.render_saves(cx).into_any_element()
+        } else if self.dl.open {
+            self.render_downloads(cx).into_any_element()
+        } else if self.live.open {
+            self.render_live(cx).into_any_element()
+        } else {
+            self.render_settings(cx).into_any_element()
+        };
+        div()
+            .flex_1()
+            .min_w(px(0.))
+            .h_full()
+            .flex()
+            .child(page)
+            .with_animation(("page", self.page_gen), Animation::new(Duration::from_millis(140)).with_easing(ease_out), |d, t| d.opacity(t))
+            .into_any_element()
+    }
+}
+
+/// The sections `rows` come from, in file order.
+fn sections<'a>(ini: &'a crate::ini::IniFile, rows: &[(usize, Rule)]) -> Vec<&'a str> {
+    let mut out: Vec<&str> = Vec::new();
+    for (i, _) in rows {
+        let s = ini.entries[*i].section.as_str();
+        if !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    out
 }
 
 impl Render for ModManager {
@@ -824,6 +992,11 @@ impl Render for ModManager {
         }
         let menu = self.render_menu(cx);
         let tip = self.render_tip(window);
+        let body = if self.need_game {
+            div().flex().flex_1().min_h(px(0.)).child(self.render_find_game(cx))
+        } else {
+            div().flex().flex_1().min_h(px(0.)).py(px(14.)).child(self.render_list(cx)).child(self.render_page(cx))
+        };
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
@@ -879,17 +1052,9 @@ impl Render for ModManager {
             .bg(c(BG))
             .text_color(c(TEXT))
             .font_family(self.font.clone())
-            .child(self.render_header(cx))
+            .child(self.render_header(window, cx))
             .child(Self::hline())
-            .child(div().flex().flex_1().min_h(px(0.)).py(px(14.)).child(self.render_list(cx)).map(|d| {
-                if self.dl.open {
-                    d.child(self.render_downloads(cx).into_any_element())
-                } else if self.live.open {
-                    d.child(self.render_live(cx).into_any_element())
-                } else {
-                    d.child(self.render_settings(cx).into_any_element())
-                }
-            }))
+            .child(body)
             .child(Self::hline())
             .child(self.render_footer(cx))
             .children(menu)
