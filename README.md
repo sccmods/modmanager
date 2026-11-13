@@ -107,11 +107,12 @@ It is saved next to the exe and only sent to `api.github.com`.
 |---|---|---|
 | CO-OP DESYNC FIX | Stops co-op games falling out of sync. | ✔ |
 | FAST LOAD | Levels load a little faster. | |
+| INPUT | Raw mouse input, no mouse deceleration or smoothing, pad camera speed. | ✔ |
 | LAN CO-OP | LAN co-op without Ubisoft's servers, at home or over ZeroTier; fixes two co-op crashes. | |
 | SMOOTH CO-OP | Higher frame rate in co-op and LAN; the game's own timing is left alone. | |
-| WINDOWED | Play in a window; switch with Alt+Enter or F11. | |
+| WINDOWED | Borderless or windowed play, a frame limiter, pause when you switch away. | |
 | 5.1 SURROUND FIX | The main menu remembers 5.1 surround. | |
-| SYSTEM | Steadier frame pacing, more CPU cores, no power throttling, crash dumps. | |
+| SYSTEM | Quick start (no intro, no Press Start), DLC unlocked, Xbox pad layout, steadier frame pacing, more CPU cores, crash dumps. | ✔ |
 
 **Tools**
 
