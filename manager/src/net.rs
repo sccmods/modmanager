@@ -1,4 +1,4 @@
-//! HTTPS GET through WinHTTP, the HTTP stack built into Windows. Using it instead of a Rust HTTP
+//! HTTP(S) requests through WinHTTP, the HTTP stack built into Windows. Using it instead of a Rust HTTP
 //! crate keeps TLS, proxies and certificates out of the binary (and in Windows' hands).
 //!
 //! Redirects are followed by hand so an `Authorization` header never travels to another host
@@ -80,18 +80,29 @@ fn last_error(what: &str) -> String {
 /// GETs `url`. `headers` are sent to the first host only (and to later hops on the same host).
 /// `progress(done, total)` is called as the body arrives; returning false cancels.
 pub fn get(url: &str, headers: &[(&str, &str)], progress: &mut dyn FnMut(u64, Option<u64>) -> bool) -> Result<Response, String> {
-    let session = H(unsafe { WinHttpOpen(wide(AGENT).as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null(), null(), 0) });
-    let session = if session.0.is_null() {
-        // Before Windows 8.1 there is no automatic proxy mode.
-        H(unsafe { WinHttpOpen(wide(AGENT).as_ptr(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, null(), null(), 0) })
-    } else {
-        session
-    };
+    request("GET", url, headers, &[], progress)
+}
+
+fn loopback(host: &str) -> bool {
+    host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost")
+}
+
+/// Any method, with an optional JSON `body`. Loopback addresses skip the proxy and time out fast.
+pub fn request(method: &str, url: &str, headers: &[(&str, &str)], body: &[u8], progress: &mut dyn FnMut(u64, Option<u64>) -> bool) -> Result<Response, String> {
+    let first_host = parse(url)?.host.to_ascii_lowercase();
+    let local = loopback(&first_host);
+    let open = |access| H(unsafe { WinHttpOpen(wide(AGENT).as_ptr(), access, null(), null(), 0) });
+    let session = if local { open(WINHTTP_ACCESS_TYPE_NO_PROXY) } else { open(WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY) };
+    // Before Windows 8.1 there is no automatic proxy mode.
+    let session = if session.0.is_null() { open(WINHTTP_ACCESS_TYPE_DEFAULT_PROXY) } else { session };
     if session.0.is_null() {
         return Err(last_error("starting WinHTTP"));
     }
-    unsafe { WinHttpSetTimeouts(session.0, 10_000, 15_000, 30_000, 60_000) };
-    let first_host = parse(url)?.host.to_ascii_lowercase();
+    if local {
+        unsafe { WinHttpSetTimeouts(session.0, 2_000, 2_000, 5_000, 10_000) };
+    } else {
+        unsafe { WinHttpSetTimeouts(session.0, 10_000, 15_000, 30_000, 60_000) };
+    }
     let mut current = url.to_string();
     for _ in 0..MAX_REDIRECTS {
         let u = parse(&current)?;
@@ -100,7 +111,7 @@ pub fn get(url: &str, headers: &[(&str, &str)], progress: &mut dyn FnMut(u64, Op
             return Err(last_error("connecting"));
         }
         let flags = if u.https { WINHTTP_FLAG_SECURE } else { 0 };
-        let req = H(unsafe { WinHttpOpenRequest(conn.0, wide("GET").as_ptr(), wide(u.path).as_ptr(), null(), null(), null(), flags) });
+        let req = H(unsafe { WinHttpOpenRequest(conn.0, wide(method).as_ptr(), wide(u.path).as_ptr(), null(), null(), null(), flags) });
         if req.0.is_null() {
             return Err(last_error("opening the request"));
         }
@@ -113,9 +124,14 @@ pub fn get(url: &str, headers: &[(&str, &str)], progress: &mut dyn FnMut(u64, Op
                 hdr.push_str(&format!("{k}: {v}\r\n"));
             }
         }
+        if !body.is_empty() {
+            hdr.push_str("Content-Type: application/json
+");
+        }
         let hw = wide(&hdr);
+        let n = body.len() as u32;
         let sent = unsafe {
-            WinHttpSendRequest(req.0, if hdr.is_empty() { null() } else { hw.as_ptr() }, u32::MAX, null(), 0, 0, 0) != 0
+            WinHttpSendRequest(req.0, if hdr.is_empty() { null() } else { hw.as_ptr() }, u32::MAX, body.as_ptr() as *const c_void, n, n, 0) != 0
                 && WinHttpReceiveResponse(req.0, null_mut()) != 0
         };
         if !sent {

@@ -622,6 +622,7 @@ impl ModManager {
             .overflow_y_scroll()
             .track_scroll(&self.page_scroll.handle)
             .pl(px(18.));
+        panel = panel.child(self.coop_card(cx));
         panel = panel.child(div().h(px(36.)).flex().items_center().text_size(px(38.)).child("LIVE SETTINGS"));
         for (text, color) in self.live_banner() {
             panel = panel.child(

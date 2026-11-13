@@ -1,7 +1,7 @@
 //! The window's state and what the controls do: selecting mods, editing and saving settings, key
 //! capture, switching mods on / off, and launching or stopping the game. Rendering is in `view`,
 //! the download picker in `picker`, the MOD MENU page (live settings of every mod) in `live`, the
-//! save backups (shown in the picker) in `backups`.
+//! save backups (shown in the picker) in `backups`, PLAY WITH A FRIEND (top of MOD MENU) in `coop`.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -19,6 +19,7 @@ use crate::text::{self, TextEdit};
 use crate::{fingerprint, game, keys, saves};
 
 mod backups;
+mod coop;
 mod live;
 mod picker;
 pub(crate) mod view;
@@ -95,6 +96,8 @@ struct ModManager {
     save_paths: Option<saves::Paths>,
     /// Save backups, newest first.
     backups: Vec<saves::Backup>,
+    /// PLAY WITH A FRIEND (ZeroTier co-op).
+    coop: coop::Coop,
 }
 
 impl ModManager {
@@ -115,6 +118,7 @@ impl ModManager {
                 // Also picks up files changed outside the manager (cheap: metadata only unless changed).
                 let fp_changed = this.refresh_fingerprint();
                 this.continue_update_all(cx);
+                this.coop_tick(cx);
                 let st_changed = this.set_sync_status(status);
                 let page_changed = this.live.open && this.live_reload_if_changed();
                 if this.running != running || fp_changed || st_changed || page_changed {
@@ -174,6 +178,7 @@ impl ModManager {
             sel_live: false,
             save_paths: None,
             backups: Vec::new(),
+            coop: coop::Coop::load(),
             system_dir,
             scripts,
         };

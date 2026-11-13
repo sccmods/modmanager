@@ -17,6 +17,7 @@ mod net;
 mod saves;
 mod schema;
 mod text;
+mod zerotier;
 
 use std::path::PathBuf;
 
@@ -124,6 +125,11 @@ fn dump(system_dir: &std::path::Path, out: &std::path::Path) {
 }
 
 fn main() {
+    // The elevated co-op setup step (see `zerotier`).
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    if raw.first().is_some_and(|a| a == zerotier::SETUP_ARG) {
+        std::process::exit(zerotier::setup_main(&raw[1..]));
+    }
     let system_dir = find_system_dir();
     let (old, new) = (system_dir.join(".sccmodmenu"), system_dir.join(install::STATE_DIR));
     if old.is_dir() && !new.exists() {

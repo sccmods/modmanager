@@ -86,8 +86,35 @@ fn save_token(token: &str) -> Result<(), String> {
     save_setting("GitHub", "Token", token, "; Personal access token (read access to releases). Needed while the repo is private.")
 }
 
+/// `text` with `key=value` (`comment` above it) added at the end of `section`, or in a new section
+/// at the end if there is none.
+fn add_setting(text: &str, section: &str, key: &str, value: &str, comment: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let head = format!("[{}]", section.to_ascii_lowercase());
+    let new = format!("{comment}\r\n{key}={value}\r\n");
+    if let Some(h) = lines.iter().position(|l| l.trim().to_ascii_lowercase() == head) {
+        let end = lines[h + 1..].iter().position(|l| l.trim_start().starts_with('[')).map_or(lines.len(), |i| h + 1 + i);
+        let last = (h..end).rev().find(|&i| !lines[i].trim().is_empty()).unwrap_or(h);
+        let mut out = String::new();
+        for (i, l) in lines.iter().enumerate() {
+            out.push_str(l);
+            out.push_str("\r\n");
+            if i == last {
+                out.push_str(&new);
+            }
+        }
+        return out;
+    }
+    let mut t = text.to_string();
+    if !t.is_empty() && !t.ends_with('\n') {
+        t.push_str("\r\n");
+    }
+    t.push_str(&format!("[{section}]\r\n{new}"));
+    t
+}
+
 /// Sets `key` in `section` of SCCModManager.ini. A key that isn't there yet is added with `comment`
-/// above it, in a new section at the end (a later one with the same name still counts).
+/// above it, at the end of that section (a new one at the end of the file if there is none).
 pub(super) fn save_setting(section: &str, key: &str, value: &str, comment: &str) -> Result<(), String> {
     let p = settings_path().ok_or("NO EXE FOLDER")?;
     let text = std::fs::read_to_string(&p).unwrap_or_default();
@@ -96,12 +123,7 @@ pub(super) fn save_setting(section: &str, key: &str, value: &str, comment: &str)
         f.set(i, value);
         f.save().map_err(|e| e.to_string())
     } else {
-        let mut t = text;
-        if !t.is_empty() && !t.ends_with('\n') {
-            t.push_str("\r\n");
-        }
-        t.push_str(&format!("[{section}]\r\n{comment}\r\n{key}={value}\r\n"));
-        std::fs::write(&p, t).map_err(|e| e.to_string())
+        std::fs::write(&p, add_setting(&text, section, key, value, comment)).map_err(|e| e.to_string())
     }
 }
 
@@ -752,5 +774,16 @@ impl ModManager {
                     .child(div().id("dl-list").w(px(300.)).flex_shrink_0().h_full().overflow_y_scroll().track_scroll(&d.list_scroll.handle).child(list))
                     .child(div().id("dl-detail").flex_1().min_w(px(0.)).h_full().overflow_y_scroll().track_scroll(&d.page_scroll.handle).child(detail)),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn settings_go_into_their_section() {
+        let t = "[Game]\r\nSystemDir=C:\\x\r\n\r\n[Coop]\r\n; a\r\nOpen=1\r\n\r\n[GitHub]\r\nToken=\r\n";
+        let out = super::add_setting(t, "coop", "Hosted", "ab", "; b");
+        assert_eq!(out, "[Game]\r\nSystemDir=C:\\x\r\n\r\n[Coop]\r\n; a\r\nOpen=1\r\n; b\r\nHosted=ab\r\n\r\n[GitHub]\r\nToken=\r\n");
+        assert_eq!(super::add_setting("[Game]\r\nX=1", "Coop", "Open", "0", "; c"), "[Game]\r\nX=1\r\n[Coop]\r\n; c\r\nOpen=0\r\n");
     }
 }
