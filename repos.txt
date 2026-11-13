@@ -8,6 +8,7 @@ CorpseHits sccmods/corpsehits
 DarkAmbient sccmods/darkambient
 DeniableOpsNPCs sccmods/deniableopsnpcs
 DesyncFix sccmods/desyncfix
+EnemyUpgrades sccmods/enemyupgrades
 FastLoad sccmods/fastload
 INI sccmods/ini
 Input sccmods/input
@@ -21,9 +22,9 @@ NoDebrief sccmods/nodebrief
 NoKill sccmods/nokill
 NoMarkExecute sccmods/nomarkexecute
 NonLethal sccmods/nonlethal
-RPC sccmods/rpc
 RadioGhost sccmods/radioghost
 Ragdoll sccmods/ragdoll
+RPC sccmods/rpc
 ShadowGlow sccmods/shadowglow
 Sights sccmods/sights
 SmartAI sccmods/smartai
