@@ -582,7 +582,7 @@ impl ModManager {
             }
             Some(Fetch::Ready(_)) if versions.is_empty() => panel = panel.child(div().text_color(c(MUTED)).child("NO DOWNLOAD FOR THIS YET")),
             Some(Fetch::Ready(_)) => {
-                let mut chips = div().flex().flex_wrap().gap(px(4.));
+                let mut chips = div().flex().flex_col();
                 for (vi, (r, a)) in versions.iter().take(VERSIONS_SHOWN).enumerate() {
                     let on = chosen.as_deref() == Some(r.tag.as_str());
                     let here = installed_tag.as_deref().is_some_and(|t| t.eq_ignore_ascii_case(&r.tag));
@@ -595,19 +595,24 @@ impl ModManager {
                         a.name,
                         a.size as f64 / 1_048_576.
                     ));
+                    let group = SharedString::from(format!("ver-g{vi}"));
                     let chip = div()
                         .id(("ver", vi))
-                        .px(px(12.))
+                        .group(group.clone())
                         .h(px(32.))
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(px(10.))
                         .text_size(px(16.))
                         .cursor_pointer()
-                        .map(|d| if on { d.bg(c(RED)) } else { d.bg(c(ROW_HOVER)).text_color(c(MUTED)).hover(|s| s.text_color(c(TEXT))) })
-                        .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, _| this.dl.version = Some(tag.clone())))
-                        .when(here, |d| d.child(div().size(px(6.)).rounded_full().bg(c(if on { TEXT } else { GREEN }))))
-                        .child(label);
+                        .when(!on, |d| d.text_color(c(MUTED)).hover(|s| s.text_color(c(TEXT))))
+                        .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, _| {
+                            this.dl.version = Some(tag.clone());
+                            this.kick("ver");
+                        }))
+                        .child(self.mark(&group, "ver", on, true))
+                        .child(label)
+                        .when(here, |d| d.child(div().text_size(px(13.)).text_color(c(GREEN)).child("INSTALLED")));
                     chips = chips.child(Self::tipped(SharedString::from(format!("ver-{i}-{vi}")), tip, chip, cx));
                 }
                 panel = panel.child(chips);
