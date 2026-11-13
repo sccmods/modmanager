@@ -113,8 +113,11 @@ fn status_text(s: &str) -> (&'static str, u32) {
 }
 
 impl ModManager {
+    /// scc-lan-fix or our LAN mod: both bind to the address in my_ip.txt.
     fn lan_fix_installed(&self) -> bool {
-        self.dl.state.packages.contains_key("lan-fix") || self.dl.items.iter().find(|i| i.id == "lan-fix").is_some_and(|i| crate::install::detect(&self.system_dir, i).is_some())
+        self.system_dir.join("scripts").join("ConvictionLAN.asi").exists()
+            || self.dl.state.packages.contains_key("lan-fix")
+            || self.dl.items.iter().find(|i| i.id == "lan-fix").is_some_and(|i| crate::install::detect(&self.system_dir, i).is_some())
     }
 
     /// Called every poll tick: looks at ZeroTier while the card is open.
