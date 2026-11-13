@@ -88,7 +88,7 @@ It is saved next to the exe and only sent to `api.github.com`.
 | MORE GUARDS | More enemies in Deniable Ops. | ✔ |
 | ENEMY VARIETY | New enemy looks and voices in Deniable Ops. | ✔ |
 | GUARD CONVERSATIONS | More, less repetitive guard conversations. | ✔ |
-| DEAD GUARD RADIO FIX | No radio voice from guards you just killed. | ✔ |
+| DEAD GUARD RADIO | Kill a guard mid radio call: his line stops, and the guard on the other end comes to check. | ✔ |
 | VOICES & BANNERS | Turn off match voices, banners and stat panels. | ✔ |
 
 **Looks**

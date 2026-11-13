@@ -51,14 +51,17 @@ In memory (LevelInfo +0xF8C/+0xF90; AIManager +0x5AC/+0x5B0 is the expanded tabl
 | Offset | Field |
 |---|---|
 | +0 | soldier class |
+| +3 | eInvestigateType (0 = IT_None) |
 | +4 | event |
 | +8 | awareness max (byte) |
 | +0xC | fRange |
 | +0x28 | iPriority |
-| +0x2C | range (squared) |
+| +0x2C | fMinLKPDistanceRatio (squared) |
 | +0x34 bit0 | bReactInCombat |
 
-ConvictionRadioGhost patches the in-memory INTERRUPTED_RADIO_CALL rows (it copies HEAR_NPC_HURT 0x1A onto them). Its result matches the [Reactions] default for that event (investigate, walk, post-investigate), so the two mods agree.
+Full row layout: [radio-barks.md](radio-barks.md#diversion-table-event--reaction).
+
+ConvictionRadioGhost gives INTERRUPTED_RADIO_CALL an investigation (a copy of HEAR_NPC_HURT 0x1A) only while its rows still have IT_None. With the [Reactions] default above the rows already investigate, so SmartAI's version (and any user [Reactions] line for the event) is what both mods use.
 
 Useful retail rows:
 
