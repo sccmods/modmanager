@@ -105,6 +105,7 @@ Mod sources are in `mods/<Mod>/`; each builds `Conviction<Mod>.asi` unless its `
 | System (`mods/System/`) | Process priority, power throttling off, timer resolution, crash dumps, CPU cores, precise Sleep | [lan.md](lan.md) (`[CPU]`) | IAT hooks by import name |
 | Taser | Taser mode: semi-auto darts that knock out lights | [tazer.md](tazer.md) | |
 | Whistle | Whistle key that lures the nearest guard | [whistle.md](whistle.md) | |
+| Widescreen | Hor+ HUD box and spread, PiP, cutscene bars and FOV, video aspect for 16:10 / 21:9 / 32:9 / 4:3 | [widescreen.md](widescreen.md) | GFx variables from a viewport hook; render-thread D3D clear inside the Flash pass |
 | Windowed | Alt+Enter / F11 window toggle (DXVK-friendly) | [video-options-and-config.md](video-options-and-config.md#window-mode-convictionwindowed) | |
 
 ConvictionMaxTextures was a research plugin, never shipped; see [textures.md](textures.md).
