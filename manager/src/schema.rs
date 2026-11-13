@@ -26,8 +26,8 @@
 //! - `unit="%"`: shown after the value. `zero="OFF"`: shown instead of 0.
 //! - `range="0..400"`: the lowest and highest sensible number for a `field`. The mod menu shows a
 //!   slider for it, and Conviction.Sync clamps a co-op host's value into it.
-//! - `adv`: under ADVANCED. `hide`: not shown. `master`: the mod's own on switch, hidden while on
-//!   (the ENABLED button already does that) and shown when off so it can be switched back.
+//! - `adv`: under ADVANCED. `hide`: not shown. `master`: the mod's own on switch, never shown as a
+//!   row: the checkbox in the mod list sets it (and switches the ASI on / off).
 //! - `local`: a setting that only affects this player's own PC (HUD, sounds, logging, FOV...), so
 //!   two co-op players may set it differently. It doesn't count towards the fingerprint. Key
 //!   bindings (`key`) are always local.
@@ -76,9 +76,8 @@ pub enum Vis {
     Basic,
     Advanced,
     Hidden,
-    /// Hidden while it is 1 (it repeats the mod's own ENABLED switch); shown when 0 so it can be
-    /// switched back on.
-    HiddenIfOn,
+    /// The mod's own on switch (`master`): set by the mod list's checkbox, never a row.
+    Master,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -178,7 +177,7 @@ fn builtin_rule(mod_name: &str, e: &Entry) -> Rule {
 
 /// Annotation text lives as long as the program: strings are kept once each, so reloading a file
 /// doesn't keep allocating.
-fn intern(s: &str) -> &'static str {
+pub fn intern(s: &str) -> &'static str {
     static SET: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
     let mut set = SET.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
     if let Some(&x) = set.get(s) {
@@ -321,7 +320,7 @@ fn annotated_rule(e: &Entry, problems: &mut Vec<String>) -> Rule {
     r.vis = match vis.first() {
         Some(&"hide") => Vis::Hidden,
         Some(&"adv") => Vis::Advanced,
-        Some(&"master") => Vis::HiddenIfOn,
+        Some(&"master") => Vis::Master,
         _ => Vis::Basic,
     };
     let ctls: Vec<&str> = ["switch", "field", "key", "choice"].into_iter().filter(|c| has(&w, c)).collect();
@@ -373,7 +372,7 @@ fn annotated_rule(e: &Entry, problems: &mut Vec<String>) -> Rule {
         }
     }
     let v = e.value.trim();
-    if r.vis == Vis::HiddenIfOn && r.ctl != Ctl::Switch {
+    if r.vis == Vis::Master && r.ctl != Ctl::Switch {
         problems.push(format!("{at}: master must be a switch"));
     }
     if r.ctl == Ctl::Switch && v != "0" && v != "1" {
@@ -542,8 +541,7 @@ pub fn shown_value(r: &Rule, value: &str) -> (String, bool) {
     }
 }
 
-/// The rows a mod's page shows (Basic and Advanced), in file order. Decided once per load, so a
-/// value you change doesn't make its row vanish mid-edit.
+/// The rows a mod's page shows (Basic and Advanced), in file order.
 pub fn rows(stem: &str, ini: &IniFile) -> Vec<(usize, Rule)> {
     let own = annotated(ini);
     ini.entries
@@ -552,17 +550,16 @@ pub fn rows(stem: &str, ini: &IniFile) -> Vec<(usize, Rule)> {
         // Files without annotations: skip blank values and debug switches automatically.
         .filter(|(_, e)| own || mods::shown(e))
         .map(|(i, e)| (i, rule(stem, ini, e)))
-        .filter(|(i, r)| visible(r, &ini.entries[*i]))
+        .filter(|(_, r)| matches!(r.vis, Vis::Basic | Vis::Advanced))
         .collect()
 }
 
-/// Is this a visible row (Basic or Advanced) for this value?
-pub fn visible(r: &Rule, e: &Entry) -> bool {
-    match r.vis {
-        Vis::Hidden => false,
-        Vis::HiddenIfOn => e.value.trim() != "1",
-        _ => true,
+/// The mod's own on switch (`master`): entry index and rule.
+pub fn master(stem: &str, ini: &IniFile) -> Option<(usize, Rule)> {
+    if !annotated(ini) {
+        return None;
     }
+    ini.entries.iter().enumerate().map(|(i, e)| (i, rule(stem, ini, e))).find(|(_, r)| r.vis == Vis::Master && r.ctl == Ctl::Switch)
 }
 
 /// Mod INIs to check: `Conviction*.ini` (not the ConvictionINI_* engine tables) in each folder.
@@ -670,7 +667,8 @@ P=7
         assert_eq!(r("Mode").ctl, Ctl::Choice(&[("Key", "HOLD KEY"), ("Always", "ALWAYS")]));
         let range = r("Range");
         assert_eq!((range.ctl, range.vis, range.unit, range.zero, range.tip), (Ctl::Field, Vis::Advanced, "%", "OFF", r#"Say "hi" \ bye"#));
-        assert_eq!(r("Enabled").vis, Vis::HiddenIfOn);
+        assert_eq!(r("Enabled").vis, Vis::Master);
+        assert_eq!(master("X", &ini).map(|(i, _)| ini.entries[i].key.as_str()), Some("Enabled"));
         assert_eq!(r("Log").vis, Vis::Hidden);
         assert_eq!(r("A").vis, Vis::Hidden);
         let synced_keys: Vec<&str> = ini.entries.iter().filter(|e| synced(&ini, e)).map(|e| e.key.as_str()).collect();

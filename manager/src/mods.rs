@@ -20,6 +20,8 @@ pub struct Mod {
     pub server: bool,
     pub dir: PathBuf,
     pub enabled: bool,
+    /// Value of its `master` switch, if it has one.
+    pub master: Option<bool>,
     pub ini: Option<PathBuf>,
 }
 
@@ -31,6 +33,11 @@ impl Mod {
     }
     pub fn disabled_path(&self) -> PathBuf {
         self.dir.join(format!("{}{}", self.name, DISABLED_EXT))
+    }
+
+    /// Switched on: the ASI loads and its `master` (if any) is 1.
+    pub fn on(&self) -> bool {
+        self.enabled && self.master != Some(false)
     }
 
     /// Renames the ASI so the loader skips it (or loads it again). Never overwrites: if both
@@ -171,10 +178,12 @@ fn scan_dir(dir: &Path, out: &mut Vec<Mod>) {
     for (stem, on) in found {
         let ini = dir.join(format!("{stem}.ini"));
         let Ok(file) = IniFile::load(&ini) else { continue };
-        if crate::schema::rows(&stem, &file).is_empty() {
+        let master = crate::schema::master(&stem, &file).map(|(i, _)| file.entries[i].value.trim() == "1");
+        if master.is_none() && crate::schema::rows(&stem, &file).is_empty() {
             continue; // nothing to edit: leave it out of the list
         }
         out.push(Mod {
+            master,
             title: crate::schema::mod_title(&stem, Some(&file)),
             tip: crate::schema::mod_tip(&stem, Some(&file)),
             server: crate::schema::mod_server(&file),
