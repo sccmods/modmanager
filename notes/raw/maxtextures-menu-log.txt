@@ -1,0 +1,8 @@
+[00:41:46.404] ConvictionMaxTextures loaded. NoMipDrop=1 ForceFullMips=1 StreamBudgetMB=-1
+[00:41:46.404] Mip drop disabled (Lead3DEngine+0x27933). GetMipSkip global=1
+[00:41:48.925] Texture streamer @ 0BE6C060
+[00:41:48.925] Streamer 0BE6C060: enabled=1 skipMip=0 force=1 packs=0 records=0 resident=0 pending=0 used=0 KB budget=49152 KB
+[00:41:49.426] Streamer 0BE6C060: enabled=1 skipMip=0 force=1 packs=0 records=0 resident=0 pending=0 used=0 KB budget=49152 KB
+[00:41:52.931] Streamer 0BE6C060: enabled=1 skipMip=0 force=1 packs=2 records=0 resident=0 pending=0 used=0 KB budget=49152 KB
+[00:41:52.931]   pack 0 @ 14494370: 539 textures (largest 2048x2048), 0 streamable, 1 allow mip drop (0 of them >= 512x512), 380 with a partial mip chain; 427 stream infos, 0 with data (0 KB)
+[00:41:52.931]   pack 1 @ 24EE50F8: 1770 textures (largest 1024x1024), 0 streamable, 1 allow mip drop (0 of them >= 512x512), 1334 with a partial mip chain; 1521 stream infos, 0 with data (0 KB)

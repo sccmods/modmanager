@@ -1,0 +1,53 @@
+{
+  "_doc": "Download catalog for SCC Mod Menu. The manager ships with this file built in and fetches the newest copy from the repo, so entries added here show up without a manager update. Only repos listed here are offered. Paths are relative to the game's src\\system folder. files: 'from' ending in '/' maps that folder (prefix); otherwise a glob (* = anything) whose matches go to 'to' ('to' ending in '/' keeps the file name). {loader} = the file name of the installed Ultimate ASI Loader (version.dll if none). Existing .ini files are merged on install: the user's values are kept, new keys added. 'keep' files are never touched once they exist (user-edited override files) and are left in place on removal. 'obsolete' (per mod stem) lists files an install of that mod retires; they are moved to .sccmodmenu obsolete folder. Files that were already there and don't belong to a tracked package are backed up and restored on removal.",
+  "repo": "gptmoder/sccmodmanager",
+  "menu": { "asset": "SCCModMenu.exe" },
+  "mods": {
+    "manifest": "mods.json",
+    "asset": "{stem}.zip",
+    "files": [{ "from": "", "to": "scripts/" }],
+    "keep": ["scripts/UMDMods/ConvictionINI_*.ini"],
+    "obsolete": { "ConvictionINI": ["scripts/ConvictionINI_*.asi", "scripts/ConvictionINI_*.asi.disabled", "scripts/UMDMods/ConvictionINI_*.asi", "scripts/UMDMods/ConvictionINI_*.asi.disabled"] }
+  },
+  "packages": [
+    {
+      "id": "asi-loader",
+      "title": "ASI LOADER",
+      "tip": "Ultimate ASI Loader (ThirteenAG). Loads the .asi mods in scripts\\. Every mod here needs it.",
+      "repo": "ThirteenAG/Ultimate-ASI-Loader",
+      "asset": "Ultimate-ASI-Loader.zip",
+      "files": [{ "from": "dinput8.dll", "to": "{loader}" }],
+      "detect": { "files": ["version.dll", "dinput8.dll", "winmm.dll", "dsound.dll", "d3d9.dll", "xinput1_3.dll"], "marker": "Ultimate-ASI-Loader" }
+    },
+    {
+      "id": "fusionfix",
+      "title": "FUSION FIX",
+      "tip": "ThirteenAG's Fusion Fix: widescreen and ultrawide, windowed mode, skip intros, all CPU cores, DLC unlocks, LAN, Blacklist controls. Bundles Xidi as dinput8.dll for controllers.",
+      "repo": "ThirteenAG/WidescreenFixesPack",
+      "tag": "scc",
+      "asset": "SplinterCellConviction.FusionFix.zip",
+      "files": [{ "from": "src/system/", "to": "" }],
+      "detect": { "files": ["scripts/SplinterCellConviction.FusionFix.asi"] }
+    },
+    {
+      "id": "dxvk",
+      "title": "DXVK",
+      "tip": "Runs the game's Direct3D 9 on Vulkan (doitsujin/dxvk). Smoother frame pacing on modern GPUs; replaces d3d9.dll in the game folder only.",
+      "repo": "doitsujin/dxvk",
+      "asset": "dxvk-*.tar.gz",
+      "skip_asset": "*native*",
+      "files": [{ "from": "*/x32/d3d9.dll", "to": "d3d9.dll" }],
+      "detect": { "files": ["d3d9.dll"], "marker": "DXVK" }
+    },
+    {
+      "id": "lan-fix",
+      "title": "LAN FIX",
+      "tip": "Maksidrol's scc-lan-fix: LAN co-op without Ubisoft's servers, steadier multiplayer timing, crash fixes. Replaces systemdetection.dll (the original is backed up). Sets Fusion Fix's own LAN fix off, as its readme says.",
+      "repo": "Maksidrol/scc-lan-fix",
+      "asset": "systemdetection.dll",
+      "files": [{ "from": "systemdetection.dll", "to": "systemdetection.dll" }],
+      "set": [{ "file": "scripts/SplinterCellConviction.FusionFix.ini", "section": "LAN", "key": "FixLAN", "value": "0" }],
+      "detect": { "files": ["systemdetection.dll"], "marker": "FusionFix" }
+    }
+  ]
+}

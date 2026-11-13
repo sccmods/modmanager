@@ -1,0 +1,298 @@
+// scc.h - helpers shared by the Splinter Cell: Conviction ASI mods (header-only).
+//
+// Each function here is a verbatim copy of the one the mods used to carry, so including this header
+// changes no behaviour. A mod includes it after its system headers and pulls in what it uses by name:
+//
+//   #define SCC_LOG_LOCK        // optional: Log() serialises on g_logLock (the mod initialises it)
+//   #include "scc.h"
+//   using scc::g_log;
+//   using scc::Log;
+//
+// Everything lives in namespace scc, so a mod that keeps its own variant of a helper is unaffected.
+// ParseKey must stay exactly as it is: the mod manager's key list (manager/src/keys.rs) mirrors it.
+#pragma once
+
+#include <windows.h>
+#include <ctype.h>
+#include <share.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+namespace scc {
+
+// ---------------------------------------------------------------------------------------------
+// Shared state (one copy per mod: every mod is its own DLL)
+// ---------------------------------------------------------------------------------------------
+inline FILE* g_log = nullptr;      // the mod's log file (OpenLog), or null when logging is off
+inline CRITICAL_SECTION g_logLock;  // with SCC_LOG_LOCK; InitializeCriticalSection before logging
+inline char g_ini[MAX_PATH];       // full path of the mod's INI (ReadFloat, IniTime)
+inline DWORD g_pid = 0;            // GetCurrentProcessId(), set by the mod (GameIsForeground)
+
+// ---------------------------------------------------------------------------------------------
+// Process / log
+// ---------------------------------------------------------------------------------------------
+
+// True when loaded into Conviction_game.exe (Ultimate ASI Loader also loads plugins elsewhere).
+inline bool IsGameProcess() {
+    char exe[MAX_PATH];
+    GetModuleFileNameA(nullptr, exe, MAX_PATH);
+    const char* name = strrchr(exe, '\\');
+    name = name ? name + 1 : exe;
+    return _stricmp(name, "Conviction_game.exe") == 0;
+}
+
+// Opens <dir>\.log\<name>.log for writing (truncated; others may read it), creating .log first.
+// dir is the scripts folder the ASI sits in, without a trailing backslash.
+inline FILE* OpenLog(const char* dir, const char* name) {
+    char path[MAX_PATH];
+    snprintf(path, sizeof(path), "%s\\.log", dir);  // logs go in scripts\.log
+    CreateDirectoryA(path, nullptr);
+    snprintf(path, sizeof(path), "%s\\.log\\%s.log", dir, name);
+    return _fsopen(path, "w", _SH_DENYWR);
+}
+
+// One "[hh:mm:ss.mmm] text" line, flushed at once.
+inline void Log(const char* fmt, ...) {
+    if (!g_log) return;
+#ifdef SCC_LOG_LOCK
+    EnterCriticalSection(&g_logLock);
+#endif
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    fprintf(g_log, "[%02d:%02d:%02d.%03d] ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(g_log, fmt, ap);
+    va_end(ap);
+    fputc('\n', g_log);
+    fflush(g_log);
+#ifdef SCC_LOG_LOCK
+    LeaveCriticalSection(&g_logLock);
+#endif
+}
+
+// ---------------------------------------------------------------------------------------------
+// INI
+// ---------------------------------------------------------------------------------------------
+
+// A float from g_ini; def when the key is missing, empty or not a number.
+inline float ReadFloat(const char* sec, const char* key, float def) {
+    char buf[64];
+    GetPrivateProfileStringA(sec, key, "", buf, sizeof(buf), g_ini);
+    if (!buf[0]) return def;
+    char* end = nullptr;
+    float v = strtof(buf, &end);
+    return end == buf ? def : v;
+}
+
+// Last-write time of g_ini (to notice edits while the game runs).
+inline bool IniTime(FILETIME* out) {
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (!GetFileAttributesExA(g_ini, GetFileExInfoStandard, &a)) return false;
+    *out = a.ftLastWriteTime;
+    return true;
+}
+
+// Strips leading blanks and trailing blanks / line ends in place.
+inline void Trim(char* s) {
+    char* p = s;
+    while (*p == ' ' || *p == '\t') ++p;
+    if (p != s) memmove(s, p, strlen(p) + 1);
+    size_t n = strlen(s);
+    while (n && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\r' || s[n - 1] == '\n')) s[--n] = 0;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Keys
+// ---------------------------------------------------------------------------------------------
+
+// Virtual-key code from an INI value: a key name (F1..F24, A..Z, 0..9, NUMPAD0..9, PAGEUP, HOME,
+// MOUSE4, LCTRL, "[" ...), or a number (0x.. hex or decimal). 0 = none / unbound.
+inline int ParseKey(const char* s) {
+    while (*s == ' ' || *s == '\t') ++s;
+    if (!*s || *s == ';') return 0;
+    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) return (int)strtoul(s, nullptr, 16);
+    size_t n = 0;
+    while (s[n] && s[n] != ' ' && s[n] != '\t' && s[n] != ';') ++n;
+    char w[32] = {};
+    if (n >= sizeof(w)) return 0;
+    for (size_t i = 0; i < n; ++i) w[i] = (char)toupper((unsigned char)s[i]);
+    if (n == 1 && ((w[0] >= 'A' && w[0] <= 'Z') || (w[0] >= '0' && w[0] <= '9'))) return w[0];
+    if (w[0] == 'F' && n >= 2 && n <= 3 && isdigit((unsigned char)w[1])) {
+        int f = atoi(w + 1);
+        if (f >= 1 && f <= 24) return VK_F1 + f - 1;
+    }
+    if (strncmp(w, "NUMPAD", 6) == 0 && n == 7 && isdigit((unsigned char)w[6])) return VK_NUMPAD0 + (w[6] - '0');
+    struct Named { const char* name; int vk; };
+    static const Named kNames[] = {
+        {"NONE", 0}, {"PAGEUP", VK_PRIOR}, {"PGUP", VK_PRIOR}, {"PAGEDOWN", VK_NEXT}, {"PGDN", VK_NEXT},
+        {"INSERT", VK_INSERT}, {"INS", VK_INSERT}, {"DELETE", VK_DELETE}, {"DEL", VK_DELETE},
+        {"HOME", VK_HOME}, {"END", VK_END}, {"BACKSPACE", VK_BACK}, {"TAB", VK_TAB},
+        {"PAUSE", VK_PAUSE}, {"SCROLLLOCK", VK_SCROLL}, {"CAPSLOCK", VK_CAPITAL}, {"UP", VK_UP},
+        {"DOWN", VK_DOWN}, {"LEFT", VK_LEFT}, {"RIGHT", VK_RIGHT}, {"ADD", VK_ADD},
+        {"SUBTRACT", VK_SUBTRACT}, {"MULTIPLY", VK_MULTIPLY}, {"DIVIDE", VK_DIVIDE}, {"DECIMAL", VK_DECIMAL},
+        {"LALT", VK_LMENU}, {"RALT", VK_RMENU}, {"ALT", VK_MENU}, {"LCTRL", VK_LCONTROL},
+        {"RCTRL", VK_RCONTROL}, {"CTRL", VK_CONTROL}, {"LSHIFT", VK_LSHIFT}, {"RSHIFT", VK_RSHIFT},
+        {"SHIFT", VK_SHIFT}, {"MOUSE4", VK_XBUTTON1}, {"MOUSE5", VK_XBUTTON2}, {"MOUSE3", VK_MBUTTON},
+        {"MMB", VK_MBUTTON}, {"[", VK_OEM_4}, {"]", VK_OEM_6}, {"-", VK_OEM_MINUS}, {"=", VK_OEM_PLUS},
+        {",", VK_OEM_COMMA}, {".", VK_OEM_PERIOD}, {"/", VK_OEM_2}, {"`", VK_OEM_3},
+    };
+    for (const Named& k : kNames)
+        if (strcmp(w, k.name) == 0) return k.vk;
+    return (int)strtoul(s, nullptr, 0);
+}
+
+// True when the foreground window belongs to this process (g_pid): keys only act in the game.
+inline bool GameIsForeground() {
+    HWND w = GetForegroundWindow();
+    DWORD pid = 0;
+    if (w) GetWindowThreadProcessId(w, &pid);
+    return pid == g_pid;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Code patching
+// ---------------------------------------------------------------------------------------------
+
+// True when the bytes at va match hex ("8B 4D 08 E8 ?? ?? ?? ??"; spaces optional, "?" or "??"
+// matches any byte). A fault while reading counts as a mismatch.
+inline bool CheckBytes(DWORD va, const char* hex) {
+    auto p = reinterpret_cast<const BYTE*>(va);
+    __try {
+        for (const char* h = hex; *h;) {
+            while (*h == ' ') ++h;
+            if (!*h) break;
+            if (h[0] == '?') {
+                ++p;
+                h += (h[1] == '?') ? 2 : 1;
+                continue;
+            }
+            char b[3] = {h[0], h[1], 0};
+            if (*p++ != (BYTE)strtoul(b, nullptr, 16)) return false;
+            h += 2;
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Writes n bytes of code at an absolute address (made writable for the copy) and flushes the
+// instruction cache.
+inline bool WriteCode(DWORD at, const void* bytes, size_t n) {
+    DWORD old;
+    if (!VirtualProtect(reinterpret_cast<void*>(at), n, PAGE_EXECUTE_READWRITE, &old)) return false;
+    memcpy(reinterpret_cast<void*>(at), bytes, n);
+    VirtualProtect(reinterpret_cast<void*>(at), n, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(at), n);
+    return true;
+}
+
+// Replaces the vtable entry at vt + slot (byte offset) with repl.
+inline bool PatchSlot(DWORD vt, DWORD slot, void* repl) {
+    auto p = reinterpret_cast<DWORD*>(vt + slot);
+    DWORD old;
+    if (!VirtualProtect(p, 4, PAGE_READWRITE, &old)) return false;
+    *p = reinterpret_cast<DWORD>(repl);
+    VirtualProtect(p, 4, old, &old);
+    return true;
+}
+
+// For a DLL the game loads at run time (LeadD3DRender.dll, loaded by Lead3DEngine after the ASIs):
+// GetModuleHandle can see it while the loading thread is still relocating it (its preferred base
+// is taken, so the loader rewrites its code pages and flips their protection), binding imports or
+// running its DllMain. Patching it then races the loader. LoadLibrary on the same file returns
+// only once that load has finished (it waits for the thread doing the load), so call it once and
+// drop the extra reference again. Returns m.
+inline HMODULE WaitModuleReady(HMODULE m) {
+    wchar_t path[MAX_PATH];
+    if (!m || !GetModuleFileNameW(m, path, MAX_PATH)) return m;
+    if (HMODULE again = LoadLibraryW(path)) FreeLibrary(again);  // the game still holds its own reference
+    return m;
+}
+
+// Held around every VirtualProtect / write / restore of shared code pages. The named mutex is
+// process-wide and shared by every mod that patches LeadD3DRender (Bloom, DarkAmbient, Sonar,
+// ShadowGlow, Taser): without it one mod restores a page's protection while another is mid-write.
+// The wait is bounded (5 s) so a stuck holder can never hang the game; on a timeout the patch goes
+// ahead unlocked and the mutex is not released (only the owner may release it). WAIT_ABANDONED
+// (a holder thread died) still hands us ownership.
+struct PatchLock {
+    HANDLE m = CreateMutexA(nullptr, FALSE, "Local\\ConvictionCodePatch");
+    bool owned = false;
+    PatchLock() {
+        if (!m) return;
+        DWORD w = WaitForSingleObject(m, 5000);
+        owned = w == WAIT_OBJECT_0 || w == WAIT_ABANDONED;
+    }
+    ~PatchLock() {
+        if (!m) return;
+        if (owned) ReleaseMutex(m);
+        CloseHandle(m);
+    }
+    PatchLock(const PatchLock&) = delete;
+    PatchLock& operator=(const PatchLock&) = delete;
+};
+
+// The 8-byte window (for one lock cmpxchg8b) that holds [at, at + len) and lies inside one 64-byte
+// cache line, or 0 if the bytes cross a line. The aligned qword when it fits; otherwise an
+// unaligned window, which x86 also performs atomically as long as it stays inside one line.
+inline DWORD CodeWindow8(DWORD at, size_t len) {
+    DWORD w = at & ~7u;
+    if (at + len <= w + 8) return w;
+    DWORD line = at & ~63u;
+    if (at + len > line + 64) return 0;
+    return at + 8 <= line + 64 ? at : line + 56;
+}
+
+// Replaces bytes [at, at + len) inside the 8-byte window w with src, in one locked operation.
+inline void SwapCode8(DWORD w, DWORD at, const BYTE* src, size_t len) {
+    auto p = reinterpret_cast<volatile LONG64*>(w);
+    LONG64 cur = *p;
+    for (;;) {
+        LONG64 want = cur;
+        memcpy(reinterpret_cast<BYTE*>(&want) + (at - w), src, len);
+        LONG64 seen = InterlockedCompareExchange64(p, want, cur);
+        if (seen == cur) return;
+        cur = seen;
+    }
+}
+
+// Writes up to 8 bytes of code at an absolute address while other threads may be running it.
+// If the bytes fit in one cache line they all change in one locked 8-byte swap, so a running
+// thread sees either the old or the new instruction, never half of each. Otherwise the first two
+// bytes become "jmp $" (EB FE) first, then the rest is written, then the real first two bytes go
+// in: a thread reaching the site meanwhile just spins for a moment. Takes PatchLock itself (the
+// mutex is recursive, so callers may already hold it).
+inline bool WriteCodeAtomic(DWORD at, const void* bytes, size_t n) {
+    if (n == 0 || n > 8) return false;
+    PatchLock lock;
+    auto src = static_cast<const BYTE*>(bytes);
+    HANDLE proc = GetCurrentProcess();
+    DWORD old;
+    // A window never leaves the cache line (so the page) of the bytes it covers.
+    if (!VirtualProtect(reinterpret_cast<void*>(at), n, PAGE_EXECUTE_READWRITE, &old)) return false;
+    if (DWORD w = CodeWindow8(at, n)) {
+        SwapCode8(w, at, src, n);
+    } else if (DWORD h = CodeWindow8(at, 2)) {
+        static const BYTE spin[2] = {0xEB, 0xFE};
+        SwapCode8(h, at, spin, 2);
+        FlushInstructionCache(proc, reinterpret_cast<void*>(at), n);
+        memcpy(reinterpret_cast<void*>(at + 2), src + 2, n - 2);  // not reached while the head spins
+        FlushInstructionCache(proc, reinterpret_cast<void*>(at), n);
+        SwapCode8(h, at, src, 2);
+    } else {
+        // The site starts on the last byte of a cache line: no atomic 2-byte head is possible, so
+        // write the tail first and the head byte last (a single byte store is always atomic).
+        memcpy(reinterpret_cast<void*>(at + 1), src + 1, n - 1);
+        FlushInstructionCache(proc, reinterpret_cast<void*>(at), n);
+        *reinterpret_cast<volatile BYTE*>(at) = src[0];
+    }
+    VirtualProtect(reinterpret_cast<void*>(at), n, old, &old);
+    FlushInstructionCache(proc, reinterpret_cast<void*>(at), n);
+    return true;
+}
+
+}  // namespace scc
