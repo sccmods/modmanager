@@ -121,6 +121,7 @@ It is saved next to the exe and only sent to `api.github.com`.
 | CHECKPOINTS | Save, reload and jump between checkpoints. | ✔ |
 | CHEATS | God mode, invisibility, unlimited ammo and gadgets, points. Solo only. | ✔ |
 | ENGINE INI OVERRIDES | Change the game's own INI settings. | ✔ |
+| LOOSE FILES | Files in scripts\Loose replace the game's packed files; fixes a crash on files read out of order. | |
 | DISCORD STATUS | Shows what you're playing on Discord. | |
 
 **Other tools in +**

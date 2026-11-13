@@ -30,6 +30,7 @@ ConvictionMaxQuality uses LeadD3DRender fields +0x117, +0x214, +0x218, +0x21C an
 | [ini-overrides.md](ini-overrides.md) | GConfig / FConfigCacheIni internals (file map, Find, FConfigFile::Read, vtable slots, parse rules), ConvictionINI |
 | [current-ini-edits.md](current-ini-edits.md) | A repacked Conviction.umd vs retail, and what the PC build reads |
 | [archive-loading.md](archive-loading.md) | EPCK page codecs, FXCompressHelper / FPackArchiveReader, XMemDecompress and its frame format, decode cost per map |
+| [loose-files.md](loose-files.md) | ConvictionLoose: packed-name layout, file manager hooks, linear-stream re-read fix, co-op fingerprint rule for loose files, test checklist |
 | [file-formats.md](file-formats.md) | Package, mesh, skeleton, texture, `.ass` and `.gfx` format notes |
 | [maps-modes-characters.md](maps-modes-characters.md) | Map file names → display names, game modes, characters |
 | [audio-settings.md](audio-settings.md) | Audio Settings menu → engine (SetAudioSetting, Parse accepting NaN), Dare speaker mode, the main-menu 5.1 bug |
@@ -79,6 +80,7 @@ Mod sources are in `mods/<Mod>/`; each builds `Conviction<Mod>.asi` unless its `
 | DesyncFix | Removes CPU-dependent float paths for cross-PC co-op | [coop-netcode.md](coop-netcode.md) | Generated trampoline tables for hundreds of sites; IAT hooks; self-test (`tests/`) |
 | FastLoad | Faster LZX page decoder, byte-identical output | [archive-loading.md](archive-loading.md) | |
 | INI (`ConvictionINI`) | Overrides keys of any packed INI, no repacking | [ini-overrides.md](ini-overrides.md) | One entry hook shared by several plugins |
+| Loose | Files in `scripts\Loose` replace packed files; linear reads behind the stream are re-read | [loose-files.md](loose-files.md) | Vtable-slot hooks on the file manager chain; a self-test against a model of the game's code (`tests/`) |
 | LoudTakedowns | Unsilenced pistol takedowns can shoot once reinforcements are called | [loud-takedowns.md](loud-takedowns.md) | Naked stub passing a callee-saved register to a fastcall hook |
 | LAN | LAN co-op without Ubisoft: config server, every-adapter search, host address fix, crash fixes | [lan.md](lan.md) | Call-site hooks that call through the IAT; per-thread state bracketed by a wrapped call |
 | Magazines | Whole-magazine reloads (Discard / Keep) | [magazines.md](magazines.md) | |
