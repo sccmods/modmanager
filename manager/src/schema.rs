@@ -1,0 +1,761 @@
+//! How each mod setting is presented: label, control, unit, tooltip, and whether it is a main
+//! setting, an Advanced one, or hidden.
+//!
+//! Every mod describes itself in its own INI with `;@` comment lines. The game's INI reader skips
+//! them like any other `;` comment, so they cost the mod nothing:
+//!
+//! ```ini
+//! ;@mod title="REAL MAGAZINES" tip="Reloading drops the old magazine instead of keeping its rounds."
+//!
+//! ;@section title="AMMO"
+//! [Magazines]
+//! ; Discard, Keep or Off.
+//! ;@ label="RELOADING" choice="Discard=DROP OLD MAGAZINE|Keep=KEEP PART-FULL|Off=NORMAL GAME" tip="What a reload does."
+//! Mode=Discard
+//! ;@ label="KNOCKOUT KEY" key tip="Press near a guard to knock him out."
+//! Key=F
+//! ;@ hide
+//! Log=1
+//! ```
+//!
+//! `;@ ...` goes in the comment block directly above its key (other comment lines may sit around
+//! it, a blank line may not). Words:
+//! - control (one, required unless `hide`): `switch` (0/1), `field` (text box), `key` (press a key
+//!   to bind), `choice="value=LABEL|value=LABEL"`.
+//! - `label="..."` and `tip="..."`: required unless `hide`. Tips are a few plain words.
+//! - `unit="%"`: shown after the value. `zero="OFF"`: shown instead of 0.
+//! - `range="0..400"`: the lowest and highest sensible number for a `field`. The mod menu shows a
+//!   slider for it, and Conviction.Sync clamps a co-op host's value into it.
+//! - `adv`: under ADVANCED. `hide`: not shown. `master`: the mod's own on switch, hidden while on
+//!   (the ENABLED button already does that) and shown when off so it can be switched back.
+//! - `local`: a setting that only affects this player's own PC (HUD, sounds, logging, FOV...), so
+//!   two co-op players may set it differently. It doesn't count towards the fingerprint. Key
+//!   bindings (`key`) are always local.
+//! - `solo`: only works outside co-op (it can't be kept the same on both PCs, like a cheat or a
+//!   local key press that changes the game). The mod ignores it in a co-op session, and the mod
+//!   menu shows it locked there.
+//! - `restart`: a new value only takes effect when the game starts (the mod can't apply it while
+//!   running). Conviction.Sync uses it: a host's value for such a key needs a restart on the guest.
+//!   Mods that export `ConvictionReload` re-read every other key when asked; for mods without that
+//!   export every key counts as `restart`. Every other key changes while the game runs and is
+//!   listed on the LIVE page.
+//!
+//! `;@section` goes directly above a `[Section]` header: `title="..."` renames it, `hide` hides the
+//! whole section (data tables), and its keys then need no `;@` lines. `local` makes every key in it
+//! local, `solo` makes every key in it solo.
+//! `;@mod` (anywhere) needs `title` and `tip`. Add the flag `server` if the mod changes the co-op
+//! simulation (AI, weapons, physics, rules: anything both players must match); it gets a server
+//! icon and its settings count towards the footer fingerprint (all but the `local` ones, and the
+//! file's comments and layout never count). Look-and-sound-only mods leave it off.
+//!
+//! [`check`] lists everything missing or malformed; `check-ini.exe` runs it from every mod's
+//! build.bat, so a mod can't be built without it. INIs with no `;@` lines at all (third-party
+//! FusionFix) fall back to the built-in rules below and automatic names.
+
+use std::collections::HashSet;
+use std::sync::{Mutex, OnceLock};
+
+use crate::ini::{Entry, IniFile};
+use crate::mods;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ctl {
+    /// Switch if the value is 0/1 and the comment lists no other numbers, else a text box.
+    Auto,
+    Switch,
+    /// Text box, never a switch (counts, sizes).
+    Field,
+    /// Press-a-key binding (names understood by the mods' shared key parser).
+    Key,
+    /// One of a fixed list: (value written to the INI, label shown).
+    Choice(&'static [(&'static str, &'static str)]),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Vis {
+    Basic,
+    Advanced,
+    Hidden,
+    /// Hidden while it is 1 (it repeats the mod's own ENABLED switch); shown when 0 so it can be
+    /// switched back on.
+    HiddenIfOn,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Rule {
+    m: &'static str,
+    s: &'static str,
+    k: &'static str,
+    pub label: &'static str,
+    pub ctl: Ctl,
+    pub vis: Vis,
+    pub unit: &'static str,
+    /// Shown instead of the value when it is 0.
+    pub zero: &'static str,
+    /// Hover text: what it does, in a few plain words.
+    pub tip: &'static str,
+    /// Only takes effect when the game starts (`restart`).
+    pub restart: bool,
+    /// `range="lo..hi"` of a number field, if given.
+    pub range: Option<(f64, f64)>,
+}
+
+impl Rule {
+    const fn new(m: &'static str, s: &'static str, k: &'static str) -> Self {
+        Rule { m, s, k, label: "", ctl: Ctl::Auto, vis: Vis::Basic, unit: "", zero: "", tip: "", restart: false, range: None }
+    }
+    const fn l(mut self, label: &'static str) -> Self {
+        self.label = label;
+        self
+    }
+    const fn adv(mut self) -> Self {
+        self.vis = Vis::Advanced;
+        self
+    }
+    const fn hide(mut self) -> Self {
+        self.vis = Vis::Hidden;
+        self
+    }
+    const fn sw(mut self) -> Self {
+        self.ctl = Ctl::Switch;
+        self
+    }
+    const fn t(mut self, tip: &'static str) -> Self {
+        self.tip = tip;
+        self
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Built-in rules, only for INIs without annotations (third-party files)
+// ---------------------------------------------------------------------------------------------
+
+const FF: &str = "SplinterCellConviction.FusionFix";
+
+/// First match wins: "" = any mod, "*" = any section / key.
+const RULES: &[Rule] = &[
+    Rule::new("", "*", "LiveReload").hide(),
+    // FusionFix (WindowedMode must stay on for the Windowed mod)
+    Rule::new(FF, "*", "WindowedMode").hide(),
+    Rule::new(FF, "*", "SkipIntro").sw().t("Skips the logo videos at start-up."),
+    Rule::new(FF, "*", "DisableNegativeMouseAcceleration").sw().t("Mouse turns the same at any speed."),
+    Rule::new(FF, "*", "UltraWideSupport").sw().t("Correct picture on ultrawide screens."),
+    Rule::new(FF, "*", "DisableDOF").l("DISABLE DEPTH OF FIELD").sw().t("No blur on things far away or close up."),
+    Rule::new(FF, "*", "DisableBlackAndWhiteFilter").sw().t("No black-and-white screen when you're hidden."),
+    Rule::new(FF, "*", "DisableCharacterLighting").sw().t("Enemies aren't lit up, so they blend into the scene."),
+    Rule::new(FF, "*", "EnhancedSonarVision").sw().t("Better-looking sonar goggles."),
+    Rule::new(FF, "*", "BlacklistIndicators").sw().t("Screen glows only when you're in the dark."),
+    Rule::new(FF, "*", "BlacklistControlScheme").sw().t("Controls like Splinter Cell: Blacklist (toggle cover, hold to aim)."),
+    Rule::new(FF, "*", "UnlockDLC").l("UNLOCK DLC").sw().t("Unlocks DLC you can't get any more."),
+    Rule::new(FF, "*", "SkipSystemDetection").sw().adv().t("Skips the hardware check at start-up."),
+    Rule::new(FF, "*", "ForceCPUAffinityToAllCores").l("USE ALL CPU CORES").sw().adv().t("Lets the game use every CPU core."),
+    Rule::new(FF, "*", "ServerAddr").l("LAN SERVER ADDRESS").adv().t("Address used for LAN play."),
+    Rule::new(FF, "*", "FixLAN").l("FIX LAN").sw().adv().t("Makes LAN play work."),
+    Rule::new(FF, "*", "LightSyncRGB").l("LOGITECH RGB LIGHTING").sw().adv().t("Logitech keyboard and mouse light up with the game."),
+    Rule::new(FF, "2InstanceSplitScreen", "Enable").l("TWO-WINDOW SPLIT SCREEN").sw().adv().t("Experimental: run two copies of the game for split screen."),
+    Rule::new(FF, "*", "*").sw(),
+];
+
+const BUILTIN_MOD_TIPS: &[(&str, &str)] = &[(FF, "General fixes and extras for the game.")];
+
+const BUILTIN_SECTION_TITLES: &[(&str, &str, &str)] = &[(FF, "MAIN", "GENERAL"), (FF, "2InstanceSplitScreen", "SPLIT SCREEN")];
+
+fn matches(pat: &str, s: &str) -> bool {
+    pat == "*" || pat.eq_ignore_ascii_case(s)
+}
+
+fn builtin_rule(mod_name: &str, e: &Entry) -> Rule {
+    RULES
+        .iter()
+        .find(|r| (r.m.is_empty() || r.m.eq_ignore_ascii_case(mod_name)) && matches(r.s, &e.section) && matches(r.k, &e.key))
+        .copied()
+        .unwrap_or(Rule::new("", "*", "*"))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Annotations
+// ---------------------------------------------------------------------------------------------
+
+/// Annotation text lives as long as the program: strings are kept once each, so reloading a file
+/// doesn't keep allocating.
+fn intern(s: &str) -> &'static str {
+    static SET: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+    let mut set = SET.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(&x) = set.get(s) {
+        return x;
+    }
+    let x: &'static str = Box::leak(s.to_owned().into_boxed_str());
+    set.insert(x);
+    x
+}
+
+type Opts = &'static [(&'static str, &'static str)];
+
+fn intern_opts(v: Vec<(&'static str, &'static str)>) -> Opts {
+    static SET: OnceLock<Mutex<HashSet<Opts>>> = OnceLock::new();
+    let mut set = SET.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(&x) = set.get(v.as_slice()) {
+        return x;
+    }
+    let x: Opts = Box::leak(v.into_boxed_slice());
+    set.insert(x);
+    x
+}
+
+type Words = Vec<(String, Option<String>)>;
+
+/// Splits `name name="quoted \"text\"" name=bare` into (name, value) pairs.
+fn tokens(s: &str) -> Result<Words, String> {
+    let mut out = Vec::new();
+    let mut it = s.chars().peekable();
+    loop {
+        while it.next_if(|c| c.is_whitespace()).is_some() {}
+        let Some(&first) = it.peek() else { return Ok(out) };
+        let mut name = String::new();
+        while let Some(c) = it.next_if(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_') {
+            name.push(c);
+        }
+        if name.is_empty() {
+            return Err(format!("unexpected '{first}'"));
+        }
+        if it.next_if_eq(&'=').is_none() {
+            out.push((name, None));
+            continue;
+        }
+        let mut v = String::new();
+        if it.next_if_eq(&'"').is_some() {
+            loop {
+                match it.next() {
+                    None => return Err(format!("{name}: missing closing quote")),
+                    Some('"') => break,
+                    Some('\\') => match it.next() {
+                        Some(c @ ('"' | '\\')) => v.push(c),
+                        _ => return Err(format!("{name}: only \\\" and \\\\ can follow a backslash")),
+                    },
+                    Some(c) => v.push(c),
+                }
+            }
+        } else {
+            while let Some(c) = it.next_if(|c| !c.is_whitespace()) {
+                v.push(c);
+            }
+        }
+        out.push((name, Some(v)));
+    }
+}
+
+/// Reads annotation lines: only the `allowed` words, each at most once.
+fn read_words(lines: &[String], allowed: &[&str], problems: &mut Vec<String>, at: &str) -> Words {
+    let mut words: Words = Vec::new();
+    for l in lines {
+        match tokens(l) {
+            Ok(t) => {
+                for (n, v) in t {
+                    if !allowed.contains(&n.as_str()) {
+                        problems.push(format!("{at}: unknown word '{n}'"));
+                    } else if words.iter().any(|(w, _)| *w == n) {
+                        problems.push(format!("{at}: '{n}' given twice"));
+                    } else {
+                        words.push((n, v));
+                    }
+                }
+            }
+            Err(e) => problems.push(format!("{at}: {e}")),
+        }
+    }
+    words
+}
+
+fn word<'a>(words: &'a Words, name: &str) -> Option<&'a str> {
+    words.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_deref().unwrap_or(""))
+}
+
+fn has(words: &Words, name: &str) -> bool {
+    words.iter().any(|(n, _)| n == name)
+}
+
+const MOD_WORDS: &[&str] = &["title", "tip", "server"];
+const SECTION_WORDS: &[&str] = &["title", "hide", "local", "solo"];
+const KEY_WORDS: &[&str] = &["label", "tip", "unit", "zero", "range", "choice", "switch", "field", "key", "adv", "hide", "master", "local", "solo", "restart"];
+const FLAGS: &[&str] = &["switch", "field", "key", "adv", "hide", "master", "local", "solo", "restart"];
+
+/// True if the file describes itself with `;@` lines (then the built-in rules are not used).
+pub fn annotated(ini: &IniFile) -> bool {
+    !ini.mod_meta.is_empty() || ini.sections.iter().any(|s| !s.meta.is_empty()) || ini.entries.iter().any(|e| !e.meta.is_empty())
+}
+
+fn section_words(ini: &IniFile, section: &str) -> Words {
+    ini.sections
+        .iter()
+        .find(|s| s.name == section)
+        .map(|s| read_words(&s.meta, SECTION_WORDS, &mut Vec::new(), ""))
+        .unwrap_or_default()
+}
+
+fn mod_words(ini: &IniFile) -> Words {
+    read_words(&ini.mod_meta, MOD_WORDS, &mut Vec::new(), "")
+}
+
+/// The rule written in an entry's `;@` lines. Problems found on the way go to `problems`.
+fn annotated_rule(e: &Entry, problems: &mut Vec<String>) -> Rule {
+    let at = format!("[{}] {}", e.section, e.key);
+    let mut r = Rule::new("", "*", "*");
+    if e.meta.is_empty() {
+        problems.push(format!("{at}: no ;@ line above it"));
+        r.vis = Vis::Advanced; // still reachable, out of the way
+        return r;
+    }
+    let w = read_words(&e.meta, KEY_WORDS, problems, &at);
+    for (n, v) in &w {
+        let flag = FLAGS.contains(&n.as_str());
+        if flag && v.is_some() {
+            problems.push(format!("{at}: '{n}' takes no value"));
+        } else if !flag && v.is_none() {
+            problems.push(format!("{at}: '{n}' needs a value, like {n}=\"...\""));
+        }
+    }
+    let vis: Vec<&str> = ["adv", "hide", "master"].into_iter().filter(|v| has(&w, v)).collect();
+    if vis.len() > 1 {
+        problems.push(format!("{at}: use only one of adv / hide / master"));
+    }
+    r.vis = match vis.first() {
+        Some(&"hide") => Vis::Hidden,
+        Some(&"adv") => Vis::Advanced,
+        Some(&"master") => Vis::HiddenIfOn,
+        _ => Vis::Basic,
+    };
+    let ctls: Vec<&str> = ["switch", "field", "key", "choice"].into_iter().filter(|c| has(&w, c)).collect();
+    if ctls.len() > 1 {
+        problems.push(format!("{at}: more than one control ({})", ctls.join(", ")));
+    }
+    r.ctl = match ctls.first() {
+        Some(&"switch") => Ctl::Switch,
+        Some(&"field") => Ctl::Field,
+        Some(&"key") => Ctl::Key,
+        Some(&"choice") => {
+            let mut opts = Vec::new();
+            for part in word(&w, "choice").unwrap_or("").split('|') {
+                match part.split_once('=') {
+                    Some((v, l)) if !v.trim().is_empty() && !l.trim().is_empty() => opts.push((intern(v.trim()), intern(l.trim()))),
+                    _ => problems.push(format!("{at}: choice option '{part}' must be value=LABEL")),
+                }
+            }
+            if opts.is_empty() {
+                Ctl::Field
+            } else {
+                Ctl::Choice(intern_opts(opts))
+            }
+        }
+        _ => Ctl::Auto,
+    };
+    r.label = intern(word(&w, "label").unwrap_or(""));
+    r.tip = intern(word(&w, "tip").unwrap_or(""));
+    r.unit = intern(word(&w, "unit").unwrap_or(""));
+    r.zero = intern(word(&w, "zero").unwrap_or(""));
+    r.restart = has(&w, "restart");
+    if let Some(range) = word(&w, "range") {
+        r.range = parse_range(range);
+        if r.range.is_none() {
+            problems.push(format!("{at}: range=\"{range}\" must be low..high, like range=\"0..100\""));
+        } else if r.ctl != Ctl::Field {
+            problems.push(format!("{at}: range only goes with field"));
+        }
+    }
+    if r.vis != Vis::Hidden {
+        if r.ctl == Ctl::Auto {
+            problems.push(format!("{at}: needs a control: switch, field, key or choice=\"...\""));
+        }
+        if r.label.is_empty() {
+            problems.push(format!("{at}: needs label=\"...\""));
+        }
+        if r.tip.is_empty() {
+            problems.push(format!("{at}: needs tip=\"...\""));
+        }
+    }
+    let v = e.value.trim();
+    if r.vis == Vis::HiddenIfOn && r.ctl != Ctl::Switch {
+        problems.push(format!("{at}: master must be a switch"));
+    }
+    if r.ctl == Ctl::Switch && v != "0" && v != "1" {
+        problems.push(format!("{at}: switch, but the value is '{v}' (not 0 or 1)"));
+    }
+    if let Ctl::Choice(opts) = r.ctl {
+        if !opts.iter().any(|(o, _)| o.eq_ignore_ascii_case(v)) {
+            problems.push(format!("{at}: value '{v}' is not one of the choices"));
+        }
+    }
+    if let (Some((lo, hi)), Ok(n)) = (r.range, v.parse::<f64>()) {
+        if n < lo || n > hi {
+            problems.push(format!("{at}: value {v} is outside range {lo}..{hi}"));
+        }
+    }
+    r
+}
+
+/// "lo..hi" with lo < hi.
+pub fn parse_range(s: &str) -> Option<(f64, f64)> {
+    let (a, b) = s.split_once("..")?;
+    let (lo, hi) = (a.trim().parse::<f64>().ok()?, b.trim().parse::<f64>().ok()?);
+    (lo < hi && lo.is_finite() && hi.is_finite()).then_some((lo, hi))
+}
+
+/// Everything wrong with a mod INI's annotations; empty when the mod manager can show it fully.
+#[allow(dead_code)] // used by check-ini and the tests
+pub fn check(ini: &IniFile) -> Vec<String> {
+    let mut p = Vec::new();
+    if ini.mod_meta.is_empty() {
+        p.push("no ;@mod title=\"...\" tip=\"...\" line".to_string());
+    } else {
+        let w = read_words(&ini.mod_meta, MOD_WORDS, &mut p, ";@mod");
+        for n in ["title", "tip"] {
+            if word(&w, n).is_none_or(str::is_empty) {
+                p.push(format!(";@mod: needs {n}=\"...\""));
+            }
+        }
+        if word(&w, "server").is_some_and(|v| !v.is_empty()) {
+            p.push(";@mod: 'server' takes no value".to_string());
+        }
+    }
+    for s in &ini.sections {
+        let at = format!(";@section [{}]", s.name);
+        let w = read_words(&s.meta, SECTION_WORDS, &mut p, &at);
+        if has(&w, "title") && word(&w, "title").is_none_or(str::is_empty) {
+            p.push(format!("{at}: title is empty"));
+        }
+        for f in ["hide", "local", "solo"] {
+            if word(&w, f).is_some_and(|v| !v.is_empty()) {
+                p.push(format!("{at}: '{f}' takes no value"));
+            }
+        }
+    }
+    for n in &ini.stray_meta {
+        p.push(format!("line {n}: ;@ line is not directly above a key or [section] (no blank line in between)"));
+    }
+    for e in &ini.entries {
+        if !has(&section_words(ini, &e.section), "hide") {
+            annotated_rule(e, &mut p);
+        }
+    }
+    p
+}
+
+// ---------------------------------------------------------------------------------------------
+// What the screens use
+// ---------------------------------------------------------------------------------------------
+
+/// The rule for one entry, with the automatic control resolved.
+pub fn rule(mod_name: &str, ini: &IniFile, e: &Entry) -> Rule {
+    let mut r = if !annotated(ini) {
+        builtin_rule(mod_name, e)
+    } else if has(&section_words(ini, &e.section), "hide") {
+        Rule::new("", "*", "*").hide()
+    } else {
+        annotated_rule(e, &mut Vec::new())
+    };
+    let v = e.value.trim();
+    if r.ctl == Ctl::Auto {
+        r.ctl = if mods::is_switch(e) { Ctl::Switch } else { Ctl::Field };
+    }
+    // A forced switch only makes sense for 0 / 1.
+    if r.ctl == Ctl::Switch && v != "0" && v != "1" {
+        r.ctl = Ctl::Field;
+    }
+    r
+}
+
+pub fn label(r: &Rule, e: &Entry) -> String {
+    if r.label.is_empty() {
+        mods::friendly(&e.key)
+    } else {
+        r.label.to_string()
+    }
+}
+
+pub fn mod_title(stem: &str, ini: Option<&IniFile>) -> String {
+    ini.and_then(|ini| word(&mod_words(ini), "title").map(str::to_string))
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| mods::display_name(stem))
+}
+
+pub fn mod_tip(stem: &str, ini: Option<&IniFile>) -> &'static str {
+    ini.and_then(|ini| word(&mod_words(ini), "tip").map(intern))
+        .filter(|t| !t.is_empty())
+        .or_else(|| BUILTIN_MOD_TIPS.iter().find(|(m, _)| m.eq_ignore_ascii_case(stem)).map(|(_, t)| *t))
+        .unwrap_or("")
+}
+
+/// True if the mod changes the shared co-op simulation (`;@mod ... server`), so both players need
+/// the same copy. Only these count towards the footer fingerprint.
+pub fn mod_server(ini: &IniFile) -> bool {
+    has(&mod_words(ini), "server")
+}
+
+/// True if both co-op players need the same value for this entry: everything except key bindings
+/// and settings marked `local` (on the key or its section). Files without annotations: everything.
+pub fn synced(ini: &IniFile, e: &Entry) -> bool {
+    if !annotated(ini) {
+        return true;
+    }
+    if has(&section_words(ini, &e.section), "local") {
+        return false;
+    }
+    let w = read_words(&e.meta, KEY_WORDS, &mut Vec::new(), "");
+    !has(&w, "local") && !has(&w, "key")
+}
+
+/// True if the setting only works outside co-op (`solo` on the key or its section).
+pub fn solo(ini: &IniFile, e: &Entry) -> bool {
+    annotated(ini)
+        && (has(&section_words(ini, &e.section), "solo") || has(&read_words(&e.meta, KEY_WORDS, &mut Vec::new(), ""), "solo"))
+}
+
+pub fn section_title(stem: &str, ini: &IniFile, section: &str) -> String {
+    word(&section_words(ini, section), "title")
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            BUILTIN_SECTION_TITLES
+                .iter()
+                .find(|(m, s, _)| m.eq_ignore_ascii_case(stem) && s.eq_ignore_ascii_case(section))
+                .map(|(_, _, t)| t.to_string())
+        })
+        .unwrap_or_else(|| if section.is_empty() { "GENERAL".to_string() } else { mods::friendly_section(section) })
+}
+
+/// What a field shows when it is not being edited.
+pub fn shown_value(r: &Rule, value: &str) -> (String, bool) {
+    let v = value.trim();
+    if let Ctl::Choice(opts) = r.ctl {
+        if let Some((_, l)) = opts.iter().find(|(o, _)| o.eq_ignore_ascii_case(v)) {
+            return (l.to_string(), false);
+        }
+    }
+    if v == "0" && !r.zero.is_empty() {
+        return (r.zero.to_string(), true);
+    }
+    match v.to_ascii_lowercase().as_str() {
+        "" | "-1" | "keep" => ("DEFAULT".to_string(), true),
+        "auto" => ("AUTO".to_string(), true),
+        "unlimited" => ("UNLIMITED".to_string(), true),
+        "none" if r.ctl == Ctl::Key => ("UNBOUND".to_string(), true),
+        _ => (v.to_string(), false),
+    }
+}
+
+/// The rows a mod's page shows (Basic and Advanced), in file order. Decided once per load, so a
+/// value you change doesn't make its row vanish mid-edit.
+pub fn rows(stem: &str, ini: &IniFile) -> Vec<(usize, Rule)> {
+    let own = annotated(ini);
+    ini.entries
+        .iter()
+        .enumerate()
+        // Files without annotations: skip blank values and debug switches automatically.
+        .filter(|(_, e)| own || mods::shown(e))
+        .map(|(i, e)| (i, rule(stem, ini, e)))
+        .filter(|(i, r)| visible(r, &ini.entries[*i]))
+        .collect()
+}
+
+/// Is this a visible row (Basic or Advanced) for this value?
+pub fn visible(r: &Rule, e: &Entry) -> bool {
+    match r.vis {
+        Vis::Hidden => false,
+        Vis::HiddenIfOn => e.value.trim() != "1",
+        _ => true,
+    }
+}
+
+/// Mod INIs to check: `Conviction*.ini` (not the ConvictionINI_* engine tables) in each folder.
+#[allow(dead_code)] // used by check-ini and the tests
+pub fn mod_inis(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out: Vec<_> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|f| f.path())
+        .filter(|f| {
+            let n = f.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+            n.starts_with("conviction") && !n.starts_with("convictionini_") && n.ends_with(".ini") && f.is_file()
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    fn parse(text: &str) -> IniFile {
+        IniFile::parse(PathBuf::from("t.ini"), text, None)
+    }
+
+    const GOOD: &str = r#";@mod title="TEST MOD" tip="Does a thing."
+; header
+
+[MAIN]
+;@ hide local
+Log=1
+
+;@section title="THE KEYS"
+[Keys]
+; F1-F12, A-Z ...
+;@ label="GOD KEY" key tip="Press for god mode."
+God=F10
+;@ label="MODE" choice="Key=HOLD KEY|Always=ALWAYS" tip="How it works."
+Mode=Key
+;@ label="RANGE" field unit="%" zero="OFF" adv
+;@ tip="Say \"hi\" \\ bye"
+Range=0
+;@ label="ENABLED" switch master tip="On."
+Enabled=1
+
+;@section hide
+[Table]
+A=1
+B=2
+
+;@section title="LOOK" local
+[Look]
+;@ label="FOV" field tip="How wide."
+Fov=90
+"#;
+
+    #[test]
+    fn ranges_and_solo() {
+        let ini = parse(concat!(
+            ";@mod title=\"X\" tip=\"t\"
+[A]
+",
+            ";@ label=\"N\" field range=\"0..10\" solo restart tip=\"t\"
+N=5
+",
+            ";@ label=\"M\" switch range=\"0..1\" tip=\"t\"
+M=1
+",
+            ";@ label=\"O\" field range=\"9..1\" tip=\"t\"
+O=4
+",
+            ";@ label=\"P\" field range=\"0..3\" tip=\"t\"
+P=7
+",
+        ));
+        let n = rule("X", &ini, &ini.entries[0]);
+        assert_eq!(n.range, Some((0., 10.)));
+        assert!(n.restart && solo(&ini, &ini.entries[0]) && !solo(&ini, &ini.entries[1]));
+        let p = check(&ini);
+        assert!(p.iter().any(|m| m.contains("[A] M: range only goes with field")), "{p:#?}");
+        assert!(p.iter().any(|m| m.contains("[A] O: range=\"9..1\" must be low..high")), "{p:#?}");
+        assert!(p.iter().any(|m| m.contains("[A] P: value 7 is outside range")), "{p:#?}");
+        assert_eq!(p.len(), 3, "{p:#?}");
+    }
+
+    #[test]
+    fn reads_annotations() {
+        let ini = parse(GOOD);
+        assert!(check(&ini).is_empty(), "{:#?}", check(&ini));
+        assert_eq!(mod_title("X", Some(&ini)), "TEST MOD");
+        assert_eq!(mod_tip("X", Some(&ini)), "Does a thing.");
+        assert!(!mod_server(&ini));
+        let srv = parse(&GOOD.replacen("tip=\"Does a thing.\"", "tip=\"Does a thing.\" server", 1));
+        assert!(check(&srv).is_empty(), "{:#?}", check(&srv));
+        assert!(mod_server(&srv));
+        assert_eq!(ini.header, "header");
+        assert_eq!(ini.entries[1].desc, "F1-F12, A-Z ...");
+        assert_eq!(section_title("X", &ini, "Keys"), "THE KEYS");
+        let r = |k: &str| rule("X", &ini, ini.entries.iter().find(|e| e.key == k).unwrap());
+        assert_eq!(r("God").ctl, Ctl::Key);
+        assert_eq!(r("God").label, "GOD KEY");
+        assert_eq!(r("Mode").ctl, Ctl::Choice(&[("Key", "HOLD KEY"), ("Always", "ALWAYS")]));
+        let range = r("Range");
+        assert_eq!((range.ctl, range.vis, range.unit, range.zero, range.tip), (Ctl::Field, Vis::Advanced, "%", "OFF", r#"Say "hi" \ bye"#));
+        assert_eq!(r("Enabled").vis, Vis::HiddenIfOn);
+        assert_eq!(r("Log").vis, Vis::Hidden);
+        assert_eq!(r("A").vis, Vis::Hidden);
+        let synced_keys: Vec<&str> = ini.entries.iter().filter(|e| synced(&ini, e)).map(|e| e.key.as_str()).collect();
+        assert_eq!(synced_keys, ["Mode", "Range", "Enabled", "A", "B"], "Log is local, God is a key binding");
+        let shown: Vec<&str> = rows("X", &ini).iter().map(|(i, _)| ini.entries[*i].key.as_str()).collect();
+        assert_eq!(shown, ["God", "Mode", "Range", "Fov"]);
+    }
+
+    #[test]
+    fn finds_mistakes() {
+        let bad = r#";@mod title="T"
+[MAIN]
+Log=1
+;@ label="A" switch tip="t" adv hide
+A=2
+;@ label="B" tip="t" colour="red"
+B=1
+;@ label="C" choice="x|y=Y" tip="t"
+C=z
+;@ label="D" field tip="unclosed
+D=1
+;@ label="E" field tip="t"
+
+E=1
+;@ switch=1 label tip="t"
+F=1
+"#;
+        let p = check(&parse(bad));
+        let want = [
+            ";@mod: needs tip",
+            "[MAIN] Log: no ;@ line",
+            "[MAIN] A: use only one of adv / hide / master",
+            "[MAIN] A: switch, but the value is '2'",
+            "[MAIN] B: unknown word 'colour'",
+            "[MAIN] B: needs a control",
+            "[MAIN] C: choice option 'x' must be value=LABEL",
+            "[MAIN] C: value 'z' is not one of the choices",
+            "[MAIN] D: tip: missing closing quote",
+            "line 12: ;@ line is not directly above",
+            "[MAIN] E: no ;@ line",
+            "[MAIN] F: 'switch' takes no value",
+            "[MAIN] F: 'label' needs a value",
+        ];
+        for w in want {
+            assert!(p.iter().any(|x| x.starts_with(w)), "missing '{w}' in {p:#?}");
+        }
+    }
+
+    #[test]
+    fn unannotated_files_use_builtin_rules() {
+        let ini = parse("[MAIN]\nSkipIntro=1\nWindowedMode=1\nLiveReload=1\nLog=1\n");
+        assert!(!annotated(&ini));
+        let shown: Vec<&str> = rows(FF, &ini).iter().map(|(i, _)| ini.entries[*i].key.as_str()).collect();
+        assert_eq!(shown, ["SkipIntro"]);
+        assert_eq!(section_title(FF, &ini, "MAIN"), "GENERAL");
+        assert_eq!(mod_title(FF, Some(&ini)), "FUSION FIX");
+        assert!(!mod_tip(FF, Some(&ini)).is_empty());
+    }
+
+    #[test]
+    fn defaults_shown_as_words() {
+        let r = Rule::new("", "*", "*");
+        assert_eq!(shown_value(&r, "-1"), ("DEFAULT".to_string(), true));
+        assert_eq!(shown_value(&r, ""), ("DEFAULT".to_string(), true));
+    }
+
+    /// Every Conviction mod INI, installed and in the source folders, is fully described.
+    #[test]
+    fn every_mod_ini_passes_the_check() {
+        let scripts = Path::new(r"C:\Games\Splinter Cell Conviction\src\system\scripts");
+        let projects = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("mods");
+        let mut files = mod_inis(scripts);
+        let mut source = 0;
+        for d in std::fs::read_dir(&projects).into_iter().flatten().flatten() {
+            let found = mod_inis(&d.path());
+            source += found.len();
+            files.extend(found);
+        }
+        assert!(source >= 30, "found only {source} INIs under {}", projects.display());
+        let mut bad = Vec::new();
+        for f in &files {
+            let ini = IniFile::load(f).unwrap();
+            bad.extend(check(&ini).into_iter().map(|p| format!("{}: {p}", f.display())));
+        }
+        assert!(files.len() >= 20, "found only {} INIs", files.len());
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+}

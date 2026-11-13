@@ -1,0 +1,242 @@
+//! Finding the installed ASI mods and switching them on / off.
+//!
+//! A mod is `<Name>.asi` (on) or `<Name>.asi.disabled` (off), with an optional `<Name>.ini` beside
+//! it in `scripts\`. The ConvictionINI_* engine-table plugins are not listed.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::ini::{Entry, IniFile};
+
+#[derive(Clone, Debug)]
+pub struct Mod {
+    /// File stem, e.g. `ConvictionSights`.
+    pub name: String,
+    /// Upper-case display name, e.g. `SIGHTS`.
+    pub title: String,
+    /// One line on what it does (from the INI's `;@mod` line).
+    pub tip: &'static str,
+    /// Changes the co-op simulation (`;@mod ... server`): shown with a server icon.
+    pub server: bool,
+    pub dir: PathBuf,
+    pub enabled: bool,
+    pub ini: Option<PathBuf>,
+}
+
+pub const DISABLED_EXT: &str = ".asi.disabled";
+
+impl Mod {
+    pub fn asi_path(&self) -> PathBuf {
+        self.dir.join(format!("{}.asi", self.name))
+    }
+    pub fn disabled_path(&self) -> PathBuf {
+        self.dir.join(format!("{}{}", self.name, DISABLED_EXT))
+    }
+
+    /// Renames the ASI so the loader skips it (or loads it again). Never overwrites: if both
+    /// `X.asi` and `X.asi.disabled` exist, nothing is touched.
+    pub fn set_enabled(&mut self, on: bool) -> std::io::Result<()> {
+        use std::io::{Error, ErrorKind};
+        let (from, to) = if on { (self.disabled_path(), self.asi_path()) } else { (self.asi_path(), self.disabled_path()) };
+        if to.exists() {
+            if !from.exists() {
+                self.enabled = on; // already in that state
+                return Ok(());
+            }
+            return Err(Error::new(ErrorKind::AlreadyExists, "both the on and off files exist"));
+        }
+        if !from.is_file() {
+            return Err(Error::new(ErrorKind::NotFound, "mod file missing"));
+        }
+        fs::rename(&from, &to)?;
+        self.enabled = on;
+        Ok(())
+    }
+}
+
+/// Splits an identifier into upper-case words: `LiveReload` -> `LIVE RELOAD`,
+/// `m_SoftCorpseLimit` -> `SOFT CORPSE LIMIT`, `fHorizontalAngle` -> `HORIZONTAL ANGLE`,
+/// `LODSize1` -> `LOD SIZE 1`, `HEAR_BODY_FALL` -> `HEAR BODY FALL`, `BB0.Presets` -> `BB0 PRESETS`.
+pub fn friendly(id: &str) -> String {
+    let mut s = id.strip_prefix("m_").unwrap_or(id);
+    // Hungarian prefixes (f, b, i, e, st, sz...) in front of a capital: fRange -> Range.
+    let lower = s.chars().take_while(|c| c.is_ascii_lowercase()).count();
+    if (1..=2).contains(&lower) && s[lower..].starts_with(|c: char| c.is_ascii_uppercase()) {
+        s = &s[lower..];
+    }
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::new();
+    let mut letters_before = 0; // length of the letter run just before this char
+    for (i, &c) in chars.iter().enumerate() {
+        if i > 0 && c.is_uppercase() {
+            let prev = chars[i - 1];
+            // "NPCs" stays one word: a lone trailing 's' after capitals is a plural, not a new word.
+            let plural = chars.get(i + 1) == Some(&'s') && chars.get(i + 2).is_none_or(|n| n.is_uppercase());
+            let next_lower = chars.get(i + 1).is_some_and(|n| n.is_lowercase()) && !plural;
+            if prev.is_lowercase() || ((prev.is_uppercase() || prev.is_ascii_digit()) && next_lower) {
+                out.push(' ');
+            }
+        } else if c.is_ascii_digit() && letters_before >= 3 {
+            // Size1 -> SIZE 1, but F11, BB0, C01, X87 stay together.
+            out.push(' ');
+        }
+        letters_before = if c.is_alphabetic() { letters_before + 1 } else { 0 };
+        out.push(c);
+    }
+    out.replace(['_', '.'], " ").split_whitespace().collect::<Vec<_>>().join(" ").to_uppercase()
+}
+
+/// Section names drop the UnrealScript package: `Echelon.EchelonLevelInfo` -> `ECHELON LEVEL INFO`.
+pub fn friendly_section(name: &str) -> String {
+    friendly(name.rsplit('.').next().unwrap_or(name))
+}
+
+/// `ConvictionMaxQuality` -> `MAX QUALITY`, `ConvictionINI_AIAnimConfig` -> `AI ANIM CONFIG`.
+pub fn display_name(stem: &str) -> String {
+    let s = stem
+        .strip_prefix("ConvictionINI_")
+        .or_else(|| stem.strip_prefix("SplinterCellConviction."))
+        .or_else(|| stem.strip_prefix("Conviction"))
+        .filter(|s| !s.is_empty())
+        .unwrap_or(stem);
+    match s {
+        "RPC" => "DISCORD STATUS".to_string(),
+        _ => friendly(s),
+    }
+}
+
+/// Keys that are shown: not blank, not a debug log switch, not ConvictionINI's own bookkeeping.
+pub fn shown(e: &Entry) -> bool {
+    let k = e.key.to_ascii_lowercase();
+    !e.value.trim().is_empty()
+        && !e.section.eq_ignore_ascii_case("ConvictionINI")
+        && !(k.starts_with("log") || k == "debuglog" || k.ends_with("diag"))
+}
+
+/// A 0/1 value is an on/off switch unless its comment lists other numbers (-1, 0.5, 2 = ...).
+pub fn is_switch(e: &Entry) -> bool {
+    let v = e.value.trim();
+    if v != "0" && v != "1" {
+        return false;
+    }
+    // Look only at option lists written as "<number> = meaning": any number there other than 0 / 1
+    // ("-1 = leave", "0.25 = ...", "2 = ...") means the key takes more than on / off.
+    let d = e.desc.as_bytes();
+    let mut i = 0;
+    while i < d.len() {
+        let starts_number = (d[i].is_ascii_digit() || (d[i] == b'-' && d.get(i + 1).is_some_and(|c| c.is_ascii_digit())))
+            && (i == 0 || !(d[i - 1].is_ascii_alphanumeric() || d[i - 1] == b'.'));
+        if !starts_number {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        i += 1;
+        while i < d.len() && (d[i].is_ascii_digit() || d[i] == b'.') {
+            i += 1;
+        }
+        let token = &d[start..i];
+        let gap = d[i..].iter().take_while(|c| **c == b' ').count();
+        if d.get(i + gap) == Some(&b'=') && token != b"0" && token != b"1" {
+            return false;
+        }
+    }
+    true
+}
+
+fn scan_dir(dir: &Path, out: &mut Vec<Mod>) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    let mut found: Vec<(String, bool)> = Vec::new();
+    for e in rd.flatten() {
+        // Names that aren't valid Unicode can't be shown or renamed reliably: skip them.
+        let Ok(file) = e.file_name().into_string() else { continue };
+        if !e.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
+        let lower = file.to_ascii_lowercase();
+        let (stem, on) = if lower.ends_with(".asi") {
+            (&file[..file.len() - 4], true)
+        } else if lower.ends_with(DISABLED_EXT) {
+            (&file[..file.len() - DISABLED_EXT.len()], false)
+        } else {
+            continue;
+        };
+        if stem.starts_with("ConvictionINI_") {
+            continue;
+        }
+        if !found.iter().any(|(s, _)| s.eq_ignore_ascii_case(stem)) {
+            found.push((stem.to_string(), on));
+        }
+    }
+    for (stem, on) in found {
+        let ini = dir.join(format!("{stem}.ini"));
+        let Ok(file) = IniFile::load(&ini) else { continue };
+        if crate::schema::rows(&stem, &file).is_empty() {
+            continue; // nothing to edit: leave it out of the list
+        }
+        out.push(Mod {
+            title: crate::schema::mod_title(&stem, Some(&file)),
+            tip: crate::schema::mod_tip(&stem, Some(&file)),
+            server: crate::schema::mod_server(&file),
+            name: stem,
+            dir: dir.to_path_buf(),
+            enabled: on,
+            ini: ini.exists().then_some(ini),
+        });
+    }
+}
+
+pub fn scan(scripts: &Path) -> Vec<Mod> {
+    let mut mods = Vec::new();
+    scan_dir(scripts, &mut mods);
+    mods.sort_by(|a, b| a.title.cmp(&b.title));
+    // The ConvictionINI_* engine-config overrides in UMDMods are left out: they are raw game
+    // tables, not player settings.
+    mods
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{display_name, friendly, friendly_section};
+
+    #[test]
+    fn keys() {
+        assert_eq!(friendly("LiveReload"), "LIVE RELOAD");
+        assert_eq!(friendly("m_SoftCorpseLimit"), "SOFT CORPSE LIMIT");
+        assert_eq!(friendly("m_stVisionHeadConeInfo"), "VISION HEAD CONE INFO");
+        assert_eq!(friendly("LODSize1"), "LOD SIZE 1");
+        assert_eq!(friendly("HEAR_BODY_FALL"), "HEAR BODY FALL");
+        assert_eq!(friendly("BB0.Presets"), "BB0 PRESETS");
+        assert_eq!(friendly("F11"), "F11");
+        assert_eq!(friendly("CrouchFeetIKOnStairs"), "CROUCH FEET IK ON STAIRS");
+        assert_eq!(friendly("D3DXMath"), "D3DX MATH");
+        assert_eq!(friendly("X87Trig"), "X87 TRIG");
+        assert_eq!(friendly("Difficulty0"), "DIFFICULTY 0");
+        assert_eq!(friendly_section("Echelon.EchelonLevelInfo"), "ECHELON LEVEL INFO");
+        assert_eq!(friendly_section("C01_MafiaClub"), "C01 MAFIA CLUB");
+        assert_eq!(display_name("ConvictionRPC"), "DISCORD STATUS");
+    }
+
+    #[test]
+    fn switches() {
+        use super::is_switch;
+        let e = |v: &str, d: &str| crate::ini::Entry::test(v, d);
+        assert!(is_switch(&e("1", "1 = re-read this file while the game runs (changes apply within ~0.5 s).")));
+        assert!(is_switch(&e("0", "0 = silent, 1 = vanilla.")));
+        assert!(!is_switch(&e("0", "0 = never (unlimited). -1 = leave the game's own value")));
+        assert!(!is_switch(&e("0", "0 = never hide. 1 = game default. 0.25 = hide only at a quarter")));
+        assert!(!is_switch(&e("1", "1 = low, 2 = high")));
+        assert!(!is_switch(&e("5", "")));
+    }
+
+    #[test]
+    fn names() {
+        assert_eq!(display_name("ConvictionMaxQuality"), "MAX QUALITY");
+        assert_eq!(display_name("ConvictionINI_AIAnimConfig"), "AI ANIM CONFIG");
+
+        assert_eq!(display_name("ConvictionNoKill"), "NO KILL");
+        assert_eq!(display_name("SplinterCellConviction.FusionFix"), "FUSION FIX");
+        assert_eq!(display_name("ConvictionINI_3DMenuConfig"), "3D MENU CONFIG");
+        assert_eq!(display_name("ConvictionDeniableOpsNPCs"), "DENIABLE OPS NPCS");
+    }
+}

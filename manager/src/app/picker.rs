@@ -1,0 +1,756 @@
+//! The download picker: the centered "+" under the mod list opens it in place of the settings
+//! panel. It lists only what the catalog's repos offer (this repo's mods and the manager, plus the
+//! third-party packages in `catalog.json`), lets the player pick a release and installs it.
+//! The same data drives the update count in the header. The save backups (`backups`) are the
+//! last row of its list.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use gpui::{div, prelude::*, px, AnyElement, Context, MouseButton, ScrollWheelEvent, SharedString};
+
+use super::view::*;
+use super::ModManager;
+use crate::catalog::{self, Catalog, Item, Kind, ModInfo};
+use crate::github::{Client, Release};
+use crate::install::{self, State};
+
+/// Re-fetch release lists after this long (the picker re-opening also refreshes when stale).
+const STALE: Duration = Duration::from_secs(15 * 60);
+const VERSIONS_SHOWN: usize = 12;
+
+#[derive(Clone)]
+pub(super) enum Fetch {
+    Ready(Vec<Release>),
+    Failed(String),
+}
+
+/// Everything fetched from GitHub in one refresh.
+struct Fetched {
+    catalog: Option<Catalog>,
+    mods: Option<Vec<ModInfo>>,
+    releases: HashMap<String, Fetch>,
+    /// BLAKE3 of each installed mod ASI, by stem.
+    local_hash: HashMap<String, String>,
+    errors: Vec<String>,
+}
+
+pub(super) struct Job {
+    pub id: String,
+    pub done: Arc<AtomicU64>,
+    pub total: Arc<AtomicU64>,
+    pub cancel: Arc<AtomicBool>,
+    pub what: &'static str,
+}
+
+pub(super) struct Downloads {
+    pub open: bool,
+    pub catalog: Catalog,
+    pub mods: Vec<ModInfo>,
+    pub items: Vec<Item>,
+    pub releases: HashMap<String, Fetch>,
+    pub local_hash: HashMap<String, String>,
+    pub state: State,
+    pub client: Client,
+    pub selected: usize,
+    /// Chosen release tag for the selected item (None = newest).
+    pub version: Option<String>,
+    pub loading: bool,
+    pub fetched_at: Option<Instant>,
+    pub errors: Vec<String>,
+    pub job: Option<Job>,
+    pub list_scroll: Smooth,
+    pub page_scroll: Smooth,
+    /// The SAVES row is selected instead of an item.
+    pub saves_open: bool,
+}
+
+fn key(item: &Item) -> String {
+    format!("{}@{}", item.repo.to_ascii_lowercase(), item.tag.as_deref().unwrap_or(""))
+}
+
+/// `SCCModMenu.ini` next to the exe (also used for [Game] SystemDir).
+pub(crate) fn settings_path() -> Option<PathBuf> {
+    std::env::current_exe().ok().map(|e| e.with_file_name("SCCModMenu.ini"))
+}
+
+fn saved_token() -> Option<String> {
+    let f = crate::ini::IniFile::load(&settings_path()?).ok()?;
+    f.get("GitHub", "Token").map(str::to_string)
+}
+
+fn save_token(token: &str) -> Result<(), String> {
+    save_setting("GitHub", "Token", token, "; Personal access token (read access to releases). Needed while the repo is private.")
+}
+
+/// Sets `key` in `section` of SCCModMenu.ini. A key that isn't there yet is added with `comment`
+/// above it, in a new section at the end (a later one with the same name still counts).
+pub(super) fn save_setting(section: &str, key: &str, value: &str, comment: &str) -> Result<(), String> {
+    let p = settings_path().ok_or("NO EXE FOLDER")?;
+    let text = std::fs::read_to_string(&p).unwrap_or_default();
+    let mut f = crate::ini::IniFile::parse(p.clone(), &text, None);
+    if let Some(i) = f.entries.iter().position(|e| e.section.eq_ignore_ascii_case(section) && e.key.eq_ignore_ascii_case(key)) {
+        f.set(i, value);
+        f.save().map_err(|e| e.to_string())
+    } else {
+        let mut t = text;
+        if !t.is_empty() && !t.ends_with('\n') {
+            t.push_str("\r\n");
+        }
+        t.push_str(&format!("[{section}]\r\n{comment}\r\n{key}={value}\r\n"));
+        std::fs::write(&p, t).map_err(|e| e.to_string())
+    }
+}
+
+impl Downloads {
+    pub fn new(system: &Path) -> Self {
+        let catalog = Catalog::builtin();
+        let items = catalog.items(&[]);
+        Downloads {
+            open: false,
+            catalog,
+            mods: Vec::new(),
+            items,
+            releases: HashMap::new(),
+            local_hash: HashMap::new(),
+            state: State::load(system),
+            client: Client::from_env(saved_token().as_deref()),
+            selected: 0,
+            version: None,
+            loading: false,
+            fetched_at: None,
+            errors: Vec::new(),
+            job: None,
+            list_scroll: Smooth::default(),
+            page_scroll: Smooth::default(),
+            saves_open: false,
+        }
+    }
+
+    pub fn releases_of(&self, item: &Item) -> Option<&Fetch> {
+        self.releases.get(&key(item))
+    }
+
+    /// Releases of `item` that contain its asset, newest first.
+    pub fn versions<'a>(&'a self, item: &'a Item) -> Vec<(&'a Release, &'a crate::github::Asset)> {
+        match self.releases_of(item) {
+            Some(Fetch::Ready(r)) => r.iter().filter_map(|rel| item.pick_asset(rel).map(|a| (rel, a))).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn latest<'a>(&'a self, item: &'a Item) -> Option<(&'a Release, &'a crate::github::Asset)> {
+        let v = self.versions(item);
+        v.iter().find(|(r, _)| !r.prerelease).or(v.first()).copied()
+    }
+
+    /// (what's installed, newer version to offer). Only installs tracked by the manager (or the
+    /// manager itself) count as updatable; a mod built locally is left alone.
+    pub fn status(&self, system: &Path, item: &Item) -> (Option<String>, Option<String>) {
+        let latest = self.latest(item);
+        match &item.kind {
+            Kind::Menu => {
+                let me = format!("v{}", env!("CARGO_PKG_VERSION"));
+                let upd = latest.filter(|(r, _)| catalog::newer(&r.tag, &me)).map(|(r, _)| r.tag.clone());
+                (Some(me), upd)
+            }
+            Kind::Mod { stem, hash, .. } => {
+                let tracked = self.state.packages.get(&item.id);
+                let present = install::detect(system, item).is_some();
+                let same_build = !hash.is_empty() && self.local_hash.get(stem).is_some_and(|h| h == hash);
+                match tracked {
+                    Some(t) if present => {
+                        let upd = latest.filter(|(_, a)| a.id != t.asset_id && !same_build).map(|(r, _)| r.tag.clone());
+                        (Some(t.version.clone()), upd)
+                    }
+                    _ if present => (Some(if same_build { "SAME AS LATEST".into() } else { "LOCAL BUILD".into() }), None),
+                    _ => (None, None),
+                }
+            }
+            Kind::Package => {
+                let tracked = self.state.packages.get(&item.id);
+                match tracked {
+                    Some(t) => {
+                        let upd = latest
+                            .filter(|(_, a)| a.id != t.asset_id || (!a.updated.is_empty() && a.updated != t.asset_updated))
+                            .map(|(r, _)| r.tag.clone());
+                        (Some(t.version.clone()), upd)
+                    }
+                    None => (install::detect(system, item).map(|_| "INSTALLED".into()), None),
+                }
+            }
+        }
+    }
+
+    pub fn update_count(&self, system: &Path) -> usize {
+        self.items.iter().filter(|i| self.status(system, i).1.is_some()).count()
+    }
+}
+
+/// One refresh: the live catalog, the newest mods.json, every repo's releases, local mod hashes.
+fn fetch_all(client: &Client, catalog: &Catalog, system: &Path) -> Fetched {
+    let mut out = Fetched { catalog: None, mods: None, releases: HashMap::new(), local_hash: HashMap::new(), errors: Vec::new() };
+    match client.file(&catalog.repo, "catalog.json").and_then(|b| Catalog::parse(&b)) {
+        Ok(c) => out.catalog = Some(c),
+        Err(e) => out.errors.push(e),
+    }
+    let cat = out.catalog.as_ref().unwrap_or(catalog);
+    let mut repos: Vec<(String, Option<String>)> = vec![(cat.repo.clone(), None)];
+    for p in &cat.packages {
+        if !repos.iter().any(|(r, t)| r.eq_ignore_ascii_case(&p.repo) && *t == p.tag) {
+            repos.push((p.repo.clone(), p.tag.clone()));
+        }
+    }
+    for (repo, tag) in repos {
+        let k = format!("{}@{}", repo.to_ascii_lowercase(), tag.as_deref().unwrap_or(""));
+        let r = client.releases(&repo, tag.as_deref());
+        if let Err(e) = &r {
+            out.errors.push(e.clone());
+        }
+        out.releases.insert(k, r.map_or_else(Fetch::Failed, Fetch::Ready));
+    }
+    // The newest release that has a mods.json says which mods exist and their builds' hashes.
+    let own = format!("{}@", cat.repo.to_ascii_lowercase());
+    if let Some(Fetch::Ready(rels)) = out.releases.get(&own) {
+        if let Some(a) = rels.iter().filter(|r| !r.prerelease).chain(rels.iter()).find_map(|r| r.assets.iter().find(|a| a.name == cat.mods.manifest)) {
+            match client.download(a, &mut |_, _| true).and_then(|b| serde_json::from_slice::<Vec<ModInfo>>(&b).map_err(|e| e.to_string())) {
+                Ok(m) => out.mods = Some(m),
+                Err(e) => out.errors.push(format!("MODS LIST: {e}")),
+            }
+        }
+    }
+    if let Some(mods) = &out.mods {
+        let scripts = system.join("scripts");
+        for m in mods {
+            for f in [format!("{}.asi", m.stem), format!("{}.asi.disabled", m.stem)] {
+                if let Ok(b) = std::fs::read(scripts.join(&f)) {
+                    out.local_hash.insert(m.stem.clone(), blake3::hash(&b).to_hex().to_string());
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+impl ModManager {
+    /// Starts a background refresh (no-op if one is running).
+    pub(super) fn refresh_downloads(&mut self, cx: &mut Context<Self>) {
+        if self.dl.loading {
+            return;
+        }
+        self.dl.loading = true;
+        let client = self.dl.client.clone();
+        let catalog = self.dl.catalog.clone();
+        let system = self.system_dir.clone();
+        cx.spawn(async move |this, cx| {
+            let f = cx.background_executor().spawn(async move { fetch_all(&client, &catalog, &system) }).await;
+            this.update(cx, |this, cx| {
+                let d = &mut this.dl;
+                d.loading = false;
+                d.fetched_at = Some(Instant::now());
+                if let Some(c) = f.catalog {
+                    d.catalog = c;
+                }
+                if let Some(m) = f.mods {
+                    d.mods = m;
+                }
+                d.releases = f.releases;
+                d.local_hash = f.local_hash;
+                d.errors = f.errors;
+                let sel = d.items.get(d.selected).map(|i| i.id.clone());
+                d.items = d.catalog.items(&d.mods);
+                d.selected = sel.and_then(|s| d.items.iter().position(|i| i.id == s)).unwrap_or(0);
+                d.state = State::load(&this.system_dir);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn open_downloads(&mut self, cx: &mut Context<Self>) {
+        self.commit_edit();
+        self.capture = None;
+        self.open_choice = None;
+        self.dl.open = true;
+        if self.dl.fetched_at.is_none_or(|t| t.elapsed() > STALE) || !self.dl.errors.is_empty() {
+            self.refresh_downloads(cx);
+        }
+    }
+
+    fn pick_item(&mut self, i: usize) {
+        self.dl.selected = i;
+        self.dl.saves_open = false;
+        self.dl.version = None;
+        self.dl.page_scroll.reset();
+    }
+
+    /// Downloads and installs `item` at `tag` (None = newest) off the UI thread.
+    pub(super) fn install_item(&mut self, item_idx: usize, tag: Option<String>, cx: &mut Context<Self>) {
+        if self.dl.job.is_some() {
+            return;
+        }
+        let Some(item) = self.dl.items.get(item_idx).cloned() else { return };
+        let menu = item.kind == Kind::Menu;
+        if self.running && !menu {
+            self.set_error("STOP THE GAME FIRST");
+            return;
+        }
+        let versions = self.dl.versions(&item);
+        let pick = match &tag {
+            Some(t) => versions.iter().find(|(r, _)| &r.tag == t).copied(),
+            None => versions.iter().find(|(r, _)| !r.prerelease).or(versions.first()).copied(),
+        };
+        let Some((release, asset)) = pick.map(|(r, a)| (r.clone(), a.clone())) else {
+            self.set_error("NO DOWNLOAD FOR THAT VERSION");
+            return;
+        };
+        let job = Job {
+            id: item.id.clone(),
+            done: Arc::new(AtomicU64::new(0)),
+            total: Arc::new(AtomicU64::new(asset.size)),
+            cancel: Arc::new(AtomicBool::new(false)),
+            what: "DOWNLOADING",
+        };
+        let (done, total, cancel) = (job.done.clone(), job.total.clone(), job.cancel.clone());
+        self.dl.job = Some(job);
+        self.set_status(format!("DOWNLOADING {} {}", item.title, release.tag.to_uppercase()));
+        let client = self.dl.client.clone();
+        let system = self.system_dir.clone();
+        let paths = self.save_paths.clone();
+        cx.spawn(async move |this, cx| {
+            // Repaint the progress bar while the download runs.
+            let ticker = {
+                let this = this.clone();
+                cx.spawn(async move |cx| loop {
+                    cx.background_executor().timer(Duration::from_millis(100)).await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                })
+            };
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let bytes = client.download(&asset, &mut |d, t| {
+                        done.store(d, Ordering::Relaxed);
+                        if let Some(t) = t {
+                            total.store(t, Ordering::Relaxed);
+                        }
+                        !cancel.load(Ordering::Relaxed)
+                    })?;
+                    if menu {
+                        install::self_update(&bytes).map(|_| None)
+                    } else {
+                        let saved = crate::saves::backup(&system, &super::backups::current_paths(paths));
+                        install::install(&system, &item, &release, &asset, &bytes).map(|o| Some(super::backups::with_backup_note(o.summary, saved)))
+                    }
+                })
+                .await;
+            drop(ticker);
+            this.update(cx, |this, cx| {
+                this.dl.job = None;
+                match result {
+                    Ok(None) => cx.quit(), // the updated manager is starting
+                    Ok(Some(s)) => {
+                        this.set_status(s);
+                        this.after_install();
+                    }
+                    Err(e) => this.set_error(e),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn remove_item(&mut self, item_idx: usize) {
+        if self.running {
+            self.set_error("STOP THE GAME FIRST");
+            return;
+        }
+        let Some(item) = self.dl.items.get(item_idx).cloned() else { return };
+        let saved = crate::saves::backup(&self.system_dir, &super::backups::current_paths(self.save_paths.clone()));
+        match install::remove(&self.system_dir, &item) {
+            Ok(s) => {
+                self.set_status(super::backups::with_backup_note(s, saved));
+                self.after_install();
+            }
+            Err(e) => self.set_error(e),
+        }
+    }
+
+    /// Installs every tracked item that has an update, one after another.
+    fn update_all(&mut self, cx: &mut Context<Self>) {
+        let next = (0..self.dl.items.len())
+            .find(|&i| self.dl.items[i].kind != Kind::Menu && self.dl.status(&self.system_dir, &self.dl.items[i]).1.is_some());
+        if let Some(i) = next {
+            self.update_queue = true;
+            self.install_item(i, None, cx);
+        } else {
+            self.update_queue = false;
+        }
+    }
+
+    /// Picks up new / removed mods and refreshes hashes after an install.
+    fn after_install(&mut self) {
+        let keep = self.selected.and_then(|i| self.mods.get(i)).map(|m| m.name.clone());
+        self.mods = crate::mods::scan(&self.scripts);
+        self.selected = keep.and_then(|n| self.mods.iter().position(|m| m.name == n)).or((!self.mods.is_empty()).then_some(0));
+        self.load_selected();
+        self.dl.state = State::load(&self.system_dir);
+        self.backups = crate::saves::list(&self.system_dir);
+        let scripts = self.scripts.clone();
+        for m in &self.dl.mods {
+            let h = [format!("{}.asi", m.stem), format!("{}.asi.disabled", m.stem)]
+                .iter()
+                .find_map(|f| std::fs::read(scripts.join(f)).ok())
+                .map(|b| blake3::hash(&b).to_hex().to_string());
+            match h {
+                Some(h) => self.dl.local_hash.insert(m.stem.clone(), h),
+                None => self.dl.local_hash.remove(&m.stem),
+            };
+        }
+        self.refresh_fingerprint();
+    }
+
+    /// Called every poll tick: continues an UPDATE ALL run once the previous install finished.
+    pub(super) fn continue_update_all(&mut self, cx: &mut Context<Self>) {
+        if self.update_queue && self.dl.job.is_none() && !self.status_err {
+            self.update_all(cx);
+        } else if self.status_err {
+            self.update_queue = false;
+        }
+    }
+
+    fn paste_token(&mut self, cx: &mut Context<Self>) {
+        let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()).map(|t| t.trim().to_string()) else {
+            self.set_error("THE CLIPBOARD IS EMPTY");
+            return;
+        };
+        if t.len() < 20 || t.contains(char::is_whitespace) {
+            self.set_error("THAT DOESN'T LOOK LIKE A GITHUB TOKEN");
+            return;
+        }
+        match save_token(&t) {
+            Ok(()) => {
+                self.dl.client.token = Some(t);
+                self.set_status("TOKEN SAVED");
+                self.refresh_downloads(cx);
+            }
+            Err(e) => self.set_error(format!("CAN'T SAVE THE TOKEN: {e}")),
+        }
+    }
+
+    fn forget_token(&mut self, cx: &mut Context<Self>) {
+        let _ = save_token("");
+        self.dl.client.token = None;
+        self.set_status("TOKEN REMOVED");
+        self.refresh_downloads(cx);
+    }
+
+    // ---- rendering
+
+    /// The centered "+" row under the mod list.
+    pub(super) fn plus_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let open = self.dl.open;
+        let n = self.dl.update_count(&self.system_dir);
+        let el = div()
+            .id("downloads-open")
+            .h(px(TAB_H))
+            .mt(px(6.))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .gap(px(10.))
+            .cursor_pointer()
+            .border_1()
+            .border_color(c(if open { RED } else { FIELD_BORDER }))
+            .text_color(c(if open { TEXT } else { MUTED }))
+            .hover(|s| s.border_color(c(LINE)).text_color(c(TEXT)))
+            .on_mouse_down(MouseButton::Left, Self::press(cx, |this, _, cx| if this.dl.open { this.dl.open = false } else { this.open_downloads(cx) }))
+            .child(div().text_size(px(28.)).line_height(px(28.)).child("+"))
+            .when(n > 0, |d| d.child(div().px(px(6.)).bg(c(RED)).text_color(c(TEXT)).text_size(px(14.)).child(format!("{n} UPDATE{}", if n == 1 { "" } else { "S" }))));
+        Self::tipped("downloads-open", "Download mods, tools and updates from their GitHub releases. Your save backups are in here too.", el, cx)
+    }
+
+    fn badge(text: impl Into<SharedString>, color: u32) -> impl IntoElement {
+        div().flex_shrink_0().text_size(px(13.)).text_color(c(color)).child(text.into())
+    }
+
+    fn picker_row(&self, i: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        let item = &self.dl.items[i];
+        let selected = self.dl.selected == i && !self.dl.saves_open;
+        let (have, upd) = self.dl.status(&self.system_dir, item);
+        let right: AnyElement = match (&upd, &have) {
+            (Some(_), _) => Self::badge("UPDATE", TEXT).into_any_element(),
+            (None, Some(v)) => Self::badge(v.to_uppercase(), MUTED).into_any_element(),
+            (None, None) => div().into_any_element(),
+        };
+        let el = div()
+            .id(("dl", i))
+            .h(px(32.))
+            .px(px(8.))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .text_size(px(18.))
+            .cursor_pointer()
+            .map(|d| if selected { d.bg(c(RED)) } else { d.bg(c(ROW)).hover(|s| s.bg(c(ROW_HOVER))) })
+            .when(have.is_none() && !selected, |d| d.text_color(c(MUTED)))
+            .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, _| this.pick_item(i)))
+            .child(div().truncate().child(item.title.clone()))
+            .child(right)
+            .when(upd.is_some() && !selected, |d| d.border_l_2().border_color(c(RED)));
+        Self::tipped(SharedString::from(format!("dl-{i}")), item.tip, el, cx)
+    }
+
+    pub(super) fn group_title(t: &'static str) -> impl IntoElement {
+        div().flex_shrink_0().mt(px(10.)).mb(px(4.)).text_size(px(15.)).text_color(c(MUTED)).child(t)
+    }
+
+    pub(super) fn action_button(
+        id: impl Into<gpui::ElementId>,
+        label: String,
+        enabled: bool,
+        primary: bool,
+        cx: &mut Context<Self>,
+        on: impl Fn(&mut Self, &mut gpui::Window, &mut Context<Self>) + 'static,
+    ) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(id)
+            .px(px(16.))
+            .h(px(36.))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .text_size(px(18.))
+            .map(|d| match (enabled, primary) {
+                (false, _) => d.bg(c(ROW)).text_color(c(DIM)),
+                (true, true) => d.bg(c(RED)).cursor_pointer().hover(|s| s.bg(c(RED_HOVER))).on_mouse_down(MouseButton::Left, Self::press(cx, on)),
+                (true, false) => d.bg(c(ROW_HOVER)).cursor_pointer().hover(|s| s.bg(c(RED))).on_mouse_down(MouseButton::Left, Self::press(cx, on)),
+            })
+            .child(label)
+    }
+
+    fn render_detail(&self, cx: &mut Context<Self>) -> AnyElement {
+        let d = &self.dl;
+        let Some(item) = d.items.get(d.selected) else { return div().into_any_element() };
+        let i = d.selected;
+        let (have, upd) = d.status(&self.system_dir, item);
+        let versions = d.versions(item);
+        let tracked = d.state.packages.contains_key(&item.id);
+        let busy = d.job.is_some();
+        let chosen = d.version.clone().or_else(|| versions.iter().find(|(r, _)| !r.prerelease).or(versions.first()).map(|(r, _)| r.tag.clone()));
+
+        let mut panel = div().flex().flex_col().gap(px(6.)).child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(div().truncate().text_size(px(34.)).child(item.title.clone()))
+                .when(matches!(item.kind, Kind::Mod { server: true, .. }), |d| d.child(Self::server_icon(px(24.), MUTED))),
+        );
+        panel = panel
+            .child(div().text_size(px(15.)).text_color(c(MUTED)).font_family("Consolas").child(format!("github.com/{}", item.repo)))
+            .child(div().text_size(px(17.)).pb(px(6.)).child(item.tip))
+            .child(div().text_size(px(16.)).text_color(c(MUTED)).child(match (&have, &upd) {
+                (Some(h), Some(u)) => format!("INSTALLED: {}   ·   NEWEST: {}", h.to_uppercase(), u.to_uppercase()),
+                (Some(h), None) => format!("INSTALLED: {}", h.to_uppercase()),
+                (None, _) => "NOT INSTALLED".to_string(),
+            }));
+
+        // Versions.
+        panel = panel.child(Self::section_header("VERSION".into()));
+        match d.releases_of(item) {
+            None if d.loading => panel = panel.child(div().text_color(c(MUTED)).child("LOADING RELEASES...")),
+            None => panel = panel.child(div().text_color(c(MUTED)).child("NOT LOADED")),
+            Some(Fetch::Failed(e)) => panel = panel.child(div().text_color(c(ERROR)).child(e.clone())),
+            Some(Fetch::Ready(_)) if versions.is_empty() => panel = panel.child(div().text_color(c(MUTED)).child("NO RELEASE HAS A DOWNLOAD FOR THIS YET")),
+            Some(Fetch::Ready(_)) => {
+                let mut chips = div().flex().flex_wrap().gap(px(4.));
+                for (vi, (r, a)) in versions.iter().take(VERSIONS_SHOWN).enumerate() {
+                    let on = chosen.as_deref() == Some(r.tag.as_str());
+                    let tag = r.tag.clone();
+                    let label = format!("{}{}", r.tag.to_uppercase(), if r.prerelease { " (TEST)" } else { "" });
+                    let tip: &'static str = Box::leak(format!("Released {} · {} · {:.1} MB", r.date, a.name, a.size as f64 / 1_048_576.).into_boxed_str());
+                    let chip = div()
+                        .id(("ver", vi))
+                        .px(px(12.))
+                        .h(px(32.))
+                        .flex()
+                        .items_center()
+                        .text_size(px(16.))
+                        .cursor_pointer()
+                        .map(|d| if on { d.bg(c(RED)) } else { d.bg(c(ROW_HOVER)).text_color(c(MUTED)) })
+                        .hover(|s| s.border_1().border_color(c(LINE)))
+                        .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, _| this.dl.version = Some(tag.clone())))
+                        .child(label);
+                    chips = chips.child(Self::tipped(SharedString::from(format!("ver-{i}-{vi}")), tip, chip, cx));
+                }
+                panel = panel.child(chips);
+            }
+        }
+
+        // Actions.
+        let installed_tag = d.state.packages.get(&item.id).map(|p| p.version.clone());
+        let label = match (&item.kind, &chosen) {
+            (_, None) => "INSTALL".to_string(),
+            (Kind::Menu, Some(t)) => format!("UPDATE TO {} AND RESTART", t.to_uppercase()),
+            (_, Some(t)) if installed_tag.as_deref() == Some(t) => format!("REINSTALL {}", t.to_uppercase()),
+            (_, Some(t)) if have.is_some() => format!("INSTALL {} OVER IT", t.to_uppercase()),
+            (_, Some(t)) => format!("INSTALL {}", t.to_uppercase()),
+        };
+        let menu_same = item.kind == Kind::Menu && chosen.as_deref().is_some_and(|t| !catalog::newer(t, env!("CARGO_PKG_VERSION")) && !catalog::newer(env!("CARGO_PKG_VERSION"), t));
+        let can_install = chosen.is_some() && !busy && !menu_same && (item.kind == Kind::Menu || !self.running);
+        let tag = chosen.clone();
+        let mut actions = div().flex().gap(px(8.)).mt(px(14.)).child(Self::action_button("dl-install", label, can_install, true, cx, move |this, _, cx| {
+            this.install_item(i, tag.clone(), cx)
+        }));
+        if tracked && item.kind != Kind::Menu {
+            actions = actions.child(Self::action_button("dl-remove", "REMOVE".into(), !busy && !self.running, false, cx, move |this, _, _| this.remove_item(i)));
+        }
+        panel = panel.child(actions);
+        if self.running && item.kind != Kind::Menu {
+            panel = panel.child(div().text_size(px(15.)).text_color(c(MUTED)).child("CLOSE THE GAME TO INSTALL OR REMOVE."));
+        }
+
+        // Progress.
+        if let Some(j) = d.job.as_ref().filter(|j| j.id == item.id) {
+            let (done, total) = (j.done.load(Ordering::Relaxed), j.total.load(Ordering::Relaxed));
+            let frac = if total > 0 { (done as f32 / total as f32).clamp(0., 1.) } else { 0. };
+            panel = panel
+                .child(
+                    div()
+                        .mt(px(10.))
+                        .h(px(6.))
+                        .w_full()
+                        .bg(c(ROW))
+                        .child(div().h_full().w(gpui::relative(frac)).bg(c(RED))),
+                )
+                .child(div().flex().justify_between().text_size(px(15.)).text_color(c(MUTED)).child(format!(
+                    "{} {:.1} / {:.1} MB",
+                    j.what,
+                    done as f64 / 1_048_576.,
+                    total as f64 / 1_048_576.
+                )).child(
+                    div()
+                        .id("dl-cancel")
+                        .cursor_pointer()
+                        .hover(|s| s.text_color(c(TEXT)))
+                        .on_mouse_down(MouseButton::Left, Self::press(cx, |this, _, _| {
+                            if let Some(j) = &this.dl.job {
+                                j.cancel.store(true, Ordering::Relaxed);
+                            }
+                        }))
+                        .child("CANCEL"),
+                ));
+        }
+        panel.into_any_element()
+    }
+
+    /// The picker, drawn where the settings panel normally is.
+    pub(super) fn render_downloads(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let d = &self.dl;
+        let n = d.update_count(&self.system_dir);
+        let mut list = div().w_full().min_h_full().flex().flex_col().gap(px(3.)).pr(px(6.)).on_scroll_wheel(cx.listener(
+            |this, ev: &ScrollWheelEvent, window, cx| {
+                this.dl.list_scroll.wheel(ev, window);
+                this.tips.clear();
+                cx.stop_propagation();
+                cx.notify();
+            },
+        ));
+        let mut last_group = None;
+        for i in 0..d.items.len() {
+            let g = if d.items[i].kind == Kind::Package { "THIRD PARTY" } else { "SCC MOD MENU" };
+            if last_group != Some(g) {
+                list = list.child(Self::group_title(g));
+                last_group = Some(g);
+            }
+            list = list.child(self.picker_row(i, cx));
+        }
+        if d.mods.is_empty() && !d.loading {
+            list = list.child(div().mt(px(4.)).text_size(px(14.)).text_color(c(DIM)).child("MODS APPEAR ONCE THE RELEASE LIST LOADS"));
+        }
+        list = list.child(Self::group_title("BACKUPS")).child(self.saves_row(cx));
+
+        let own_failed = d.errors.iter().any(|e| e.contains(&self.dl.catalog.repo) || e.contains("TOKEN"));
+        let mut top = div().flex().items_center().justify_between().pb(px(8.)).child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(14.))
+                .child(div().text_size(px(30.)).child("DOWNLOADS"))
+                .child(div().text_size(px(15.)).text_color(c(MUTED)).child(if d.loading { "CHECKING GITHUB..." } else { "" })),
+        );
+        let mut buttons = div().flex().items_center().gap(px(6.));
+        if n > 0 {
+            buttons = buttons.child(Self::action_button("dl-update-all", format!("UPDATE ALL ({n})"), d.job.is_none() && !self.running, true, cx, |this, _, cx| {
+                this.update_all(cx)
+            }));
+        }
+        buttons = buttons
+            .child(Self::action_button("dl-refresh", "REFRESH".into(), !d.loading, false, cx, |this, _, cx| this.refresh_downloads(cx)))
+            .child(Self::action_button("dl-close", "CLOSE".into(), true, false, cx, |this, _, _| this.dl.open = false));
+        top = top.child(buttons);
+
+        let mut detail = div().w_full().min_h_full().flex().flex_col().on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, window, cx| {
+            this.dl.page_scroll.wheel(ev, window);
+            this.tips.clear();
+            cx.stop_propagation();
+            cx.notify();
+        }));
+        if d.saves_open {
+            detail = detail.child(self.render_saves(cx));
+        } else {
+            detail = detail.child(self.render_detail(cx));
+        }
+        if !d.saves_open && (own_failed || d.client.token.is_some()) {
+            let mut t = div().mt(px(24.)).flex().flex_col().gap(px(6.)).child(Self::section_header("GITHUB TOKEN".into()));
+            t = t.child(div().text_size(px(15.)).text_color(c(MUTED)).child(if d.client.token.is_some() {
+                "A token is saved in SCCModMenu.ini next to this program."
+            } else {
+                "This repo is private: copy a GitHub token with read access to its releases, then paste it here."
+            }));
+            let mut row = div().flex().gap(px(8.)).child(Self::action_button("dl-token", "PASTE TOKEN".into(), true, false, cx, |this, _, cx| this.paste_token(cx)));
+            if d.client.token.is_some() {
+                row = row.child(Self::action_button("dl-token-forget", "FORGET TOKEN".into(), true, false, cx, |this, _, cx| this.forget_token(cx)));
+            }
+            detail = detail.child(t.child(row));
+        }
+        if !d.errors.is_empty() && !d.loading && !d.saves_open {
+            let mut e = div().mt(px(18.)).flex().flex_col().gap(px(2.)).text_size(px(14.)).text_color(c(ERROR));
+            for msg in d.errors.iter().take(4) {
+                e = e.child(msg.clone());
+            }
+            detail = detail.child(e);
+        }
+
+        div()
+            .flex_1()
+            .min_w(px(0.))
+            .h_full()
+            .pl(px(18.))
+            .flex()
+            .flex_col()
+            .child(top)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .gap(px(18.))
+                    .child(div().id("dl-list").w(px(300.)).flex_shrink_0().h_full().overflow_y_scroll().track_scroll(&d.list_scroll.handle).child(list))
+                    .child(div().id("dl-detail").flex_1().min_w(px(0.)).h_full().overflow_y_scroll().track_scroll(&d.page_scroll.handle).child(detail)),
+            )
+    }
+}

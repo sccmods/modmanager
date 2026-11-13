@@ -1,0 +1,52 @@
+[package]
+name = "sccmodmenu"
+version = "1.0.0"
+edition = "2021"
+description = "SCC Mod Menu: Splinter Cell: Conviction mod manager - edit mod INIs, enable/disable ASIs, download and update mods from GitHub, launch / stop / restart the game"
+publish = false
+
+[[bin]]
+name = "SCCModMenu"
+path = "src/main.rs"
+
+# Checks mod INIs for the ;@ lines the manager needs, and writes a release's mods.json.
+[[bin]]
+name = "check-ini"
+path = "src/bin/check-ini.rs"
+test = false
+
+[dependencies]
+blake3 = { version = "1.8.7", default-features = false, features = ["std"] }
+# All three are already in gpui's dependency tree, so they add almost nothing to the binary.
+flate2 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+gpui = { version = "0.2.2", default-features = false, features = ["windows-manifest"] }
+image = { version = "0.25", default-features = false }
+
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinHttp",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# Smallest binary: whole-program optimisation for size, no unwinding tables, symbols stripped.
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false
+incremental = false
+
+# Dependencies' build scripts and proc macros don't ship: build them fast.
+[profile.release.build-override]
+opt-level = 0
+codegen-units = 256
