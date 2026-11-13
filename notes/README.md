@@ -81,6 +81,7 @@ Mod sources are in `mods/<Mod>/`; each builds `Conviction<Mod>.asi` unless its `
 | FastLoad | Faster LZX page decoder, byte-identical output | [archive-loading.md](archive-loading.md) | |
 | INI (`ConvictionINI`) | Overrides keys of any packed INI, no repacking | [ini-overrides.md](ini-overrides.md) | One entry hook shared by several plugins |
 | Loose | Files in `scripts\Loose` replace packed files; linear reads behind the stream are re-read | [loose-files.md](loose-files.md) | Vtable-slot hooks on the file manager chain; a self-test against a model of the game's code (`tests/`) |
+| LevelFix | Per-map fixes for Deniable Ops level bugs: silence story ambience, move stray spawner templates | [level-fixes.md](level-fixes.md) | Post-hook on a vtable slot; actors by name; UProperty offsets read at run time |
 | LoudTakedowns | Unsilenced pistol takedowns can shoot once reinforcements are called | [loud-takedowns.md](loud-takedowns.md) | Naked stub passing a callee-saved register to a fastcall hook |
 | LAN | LAN co-op without Ubisoft: config server, every-adapter search, host address fix, crash fixes | [lan.md](lan.md) | Call-site hooks that call through the IAT; per-thread state bracketed by a wrapped call |
 | Magazines | Whole-magazine reloads (Discard / Keep) | [magazines.md](magazines.md) | |
