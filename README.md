@@ -1,106 +1,160 @@
 # SCC Mod Manager
 
-ASI mods for **Splinter Cell: Conviction** (PC, `Conviction_game.exe` 1.04), and **SCC Mod Manager**: a
-pause-menu-styled manager that edits the mods' settings, turns mods on and off, launches the game,
-and downloads and updates mods and tools from GitHub.
+Everything you need to play **Splinter Cell: Conviction** on a modern PC, in one small app.
+Download it, point it at the game, pick what you want. Done.
 
-## Install
+- Fixes for modern PCs, widescreen, windowed mode, controllers
+- 30+ mods: knockouts, smarter enemies, better visuals, cheats, checkpoints and more
+- Change settings while you play, with no restart for most of them
+- Play co-op with a friend over the internet
+- Your saves are backed up automatically
 
-1. Download `SCCModManager.exe` from the [latest release](../../releases/latest) and run it. If the game isn't in
-   `C:\Games\Splinter Cell Conviction`, start it with the game's `src\system` folder as its argument,
-   or put `[Game]` `SystemDir=<...>\src\system` in `SCCModManager.ini` beside the exe.
-2. Press **+** under the mod list and install **ASI LOADER** first, then any mods and tools you want.
-   Every download comes from the GitHub releases of the repos in [`catalog.json`](catalog.json), and
-   you choose which version.
-3. Updates show up on the **+** row. **UPDATE ALL** keeps your settings: INI files are merged, not
-   replaced, and mods you've switched off stay off.
-4. **MOD MENU**, at the top of the mod list, has every setting that changes while you play, from all
-   your switched-on mods, on one page (sliders for numbers with a range). With **LIVE SETTINGS & CO-OP
-   SYNC** installed, a change reaches the running game at once. In a co-op match the shared settings
-   of server mods are locked so both PCs stay the same, a guest sees the host's values, and settings
-   that only work solo are locked. Settings the game only reads at start-up say **NEXT START**.
+## Get started
 
-While this repo is private, the picker needs a GitHub token with read access to it. Copy one, then
-press **PASTE TOKEN** in the picker. It's saved to `SCCModManager.ini` and only ever sent to `api.github.com`.
+1. Download **`SCCModManager.exe`** from the [latest release](../../releases/latest) and run it.
+2. Press **+** at the bottom of the mod list and install **ASI LOADER** (needed by every mod).
+   Then pick the mods and tools you like.
+3. Press **▶** to play.
 
-### Third-party packages in the picker
+If your game isn't in `C:\Games\Splinter Cell Conviction`, the manager asks where it is.
 
-| Package | Repo | Notes |
-| --- | --- | --- |
-| ASI LOADER | [ThirteenAG/Ultimate-ASI-Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader) | Installed as `version.dll` (Fusion Fix uses `dinput8.dll`) |
-| FUSION FIX | [ThirteenAG/WidescreenFixesPack](https://github.com/ThirteenAG/WidescreenFixesPack/releases/tag/scc) | Widescreen, windowed, skip intros, all cores, DLC, LAN; bundles Xidi |
-| DXVK | [doitsujin/dxvk](https://github.com/doitsujin/dxvk) | `x32/d3d9.dll` only |
-| LAN FIX | [Maksidrol/scc-lan-fix](https://github.com/Maksidrol/scc-lan-fix) | Replaces `systemdetection.dll` (backed up) and sets Fusion Fix `FixLAN=0` |
+Updates show up on the **+** row. **UPDATE ALL** keeps your settings and leaves switched-off mods off.
 
-Left out because they duplicate the above: scc-lan-restore (Fusion Fix and LAN FIX cover it),
-standalone Xidi (bundled with Fusion Fix), and the dinput8 controller fix (conflicts with Fusion Fix's
-`dinput8.dll`). Removing a package puts back whatever it replaced.
+## Using it
 
-## Mods
+- **Tick a mod** to switch it on or off. Click its name to see its settings.
+- **MOD MENU** (top of the list) shows every setting you can change while the game is running, on one page.
+- Hover anything for a short explanation.
+- Settings marked **NEXT START** apply the next time the game starts.
 
-Each mod is one `Conviction<Name>.asi` plus its `.ini` in the game's `src\system\scripts\`. Mods marked
-**server** change the co-op simulation: both players need the same build and settings. The footer
-fingerprint in the manager compares them.
+## Playing with a friend
 
-| Folder | Title | What it does | Server |
-| --- | --- | --- | --- |
-| `mods/BenchUpgrades` | STASH-ONLY ATTACHMENTS | Guns you pick up in the field have no attachments. Use a weapon stash to put them on. | yes |
-| `mods/Bloom` | BLOOM | Glow around bright lights. | |
-| `mods/Chatter` | GUARD CONVERSATIONS | Guards have more, less repetitive conversations. | yes |
-| `mods/Cheats` | CHEATS | God mode and invisibility keys. | yes |
-| `mods/Checkpoints` | CHECKPOINTS | Save, reload and jump between checkpoints. | yes |
-| `mods/CorpseHits` | SHOOTABLE BODIES | Bullets hit bodies on the floor. | yes |
-| `mods/DarkAmbient` | DARK AMBIENT | Darker shadows; lamps stay as bright. | |
-| `mods/DeniableOpsNPCs` | ENEMY VARIETY | New enemy looks and voices in Deniable Ops. | yes |
-| `mods/DesyncFix` | CO-OP DESYNC FIX | Stops co-op games falling out of sync. | yes |
-| `mods/FastLoad` | FAST LOAD | Levels load a little faster. | |
-| `mods/INI` | ENGINE INI OVERRIDES | Changes the game's own INI settings from ConvictionINI_<Name>.ini files. | yes |
-| `mods/LoudTakedowns` | LOUD TAKEDOWNS | Once reinforcements are called in, takedowns with an unsilenced pistol can shoot the guard. | yes |
-| `mods/Magazines` | REAL MAGAZINES | Reloading drops the old magazine instead of keeping its rounds. | yes |
-| `mods/MaxQuality` | MAX QUALITY | Highest detail, no pop-in, more effects. | yes |
-| `mods/MoreGuards` | MORE GUARDS | More enemies in Deniable Ops. | yes |
-| `mods/NoDebrief` | VOICES & BANNERS | Turn off match voices, banners and stats panels. | yes |
-| `mods/NoKill` | NO KILL REQUIRED | Pass areas without killing everyone. | yes |
-| `mods/NoMarkExecute` | NO MARK & EXECUTE | Removes Mark & Execute. | yes |
-| `mods/NonLethal` | KNOCKOUTS | Knock guards out instead of killing them. | yes |
-| `mods/RPC` | DISCORD STATUS | Shows what you're playing on Discord. | |
-| `mods/RadioGhost` | DEAD GUARD RADIO FIX | No radio voice from guards you just killed. | yes |
-| `mods/Ragdoll` | INSTANT RAGDOLL | Guards go limp the moment they die. Optionally no bullet push. | yes |
-| `mods/ShadowGlow` | SHADOW GLOW | Your goggle and suit lights go dark in light and glow when you're hidden. | |
-| `mods/Sights` | AIM & FOV | Accuracy, crosshair and field of view. | yes |
-| `mods/SmartAI` | SMARTER ENEMIES | Enemies see, search and fight smarter. | yes |
-| `mods/Sonar` | SONAR VISION | Sonar goggles show the world, not enemies. | |
-| `mods/Stairs` | SMOOTH STAIRS | Characters walk smoothly up and down stairs. | yes |
-| `mods/Surround` | 5.1 SURROUND FIX | Makes the main menu remember 5.1 Surround. | |
-| `mods/Sync` | CO-OP SETTINGS SYNC | In co-op, the guest uses the host's settings for the mods that must match. | |
-| `mods/System` | SYSTEM | Higher game priority, a precise timer, no power throttling and crash dumps. | |
-| `mods/Taser` | TASER | A key that switches your gun to taser darts: a dart shorts out the light it hits for a while. | yes |
-| `mods/Whistle` | WHISTLE | A key that makes Sam whistle to lure the nearest guard. | yes |
-| `mods/Windowed` | WINDOWED | Play in a window; switch with Alt+Enter or F11. | |
+Open **MOD MENU → PLAY WITH A FRIEND**.
 
-## Layout
+1. Both players install **ZEROTIER** from the card (one admin prompt, free, no account).
+2. One player presses **HOST** and sends the code it shows.
+3. The other pastes the code and presses **JOIN**.
+4. Start co-op from the game's **LAN** menu.
+
+The **CO-OP CODE** in the corner must be the same on both PCs: that means you have the same mods.
+During a match, settings that must match are locked, and the guest uses the host's values.
+
+## Saves
+
+Before every play, install, update or removal, your saves and game settings are copied to a backup
+when they have changed (the newest 20 are kept). To restore: **+ → SAVES → RESTORE**.
+Close Ubisoft Connect first so its cloud sync doesn't overwrite the restore.
+
+## Problems?
+
+| Problem | Fix |
+|---|---|
+| Game closes right away | Install **FUSION FIX** or **LAN FIX** from **+** (both skip the system check that crashes on new PCs). |
+| Controller buttons are wrong | Press **▶** in the manager once with the controller plugged in; it fixes the saved controller type. |
+| Stutter | Install **DXVK** from **+**. |
+| A mod does nothing | Make sure **ASI LOADER** is installed and the mod is ticked. Mod logs are in `src\system\scripts\.log\`. |
+| Friend can't join | Both of you must use the same code in **PLAY WITH A FRIEND**, and the same **CO-OP CODE**. |
+
+While this project is private, downloads need a GitHub token: press **PASTE TOKEN** in the **+** panel.
+It is saved next to the exe and only sent to `api.github.com`.
+
+## What's included
+
+✔ = both players need it in co-op (the CO-OP CODE checks this).
+
+**Gameplay**
+
+| Mod | What it does | Co-op |
+|---|---|---|
+| KNOCKOUTS | Knock guards out instead of killing them. | ✔ |
+| NO KILL REQUIRED | Pass areas without killing everyone. | ✔ |
+| NO MARK & EXECUTE | Removes Mark & Execute. | ✔ |
+| LOUD TAKEDOWNS | Once reinforcements are called, unsilenced pistol takedowns can shoot. | ✔ |
+| REAL MAGAZINES | Reloading drops the old magazine and its rounds. | ✔ |
+| STASH-ONLY ATTACHMENTS | Guns picked up in the field have no attachments. | ✔ |
+| SHOOTABLE BODIES | Bullets hit bodies on the floor. | ✔ |
+| INSTANT RAGDOLL | Guards go limp the moment they die. | ✔ |
+| SMOOTH STAIRS | Characters walk smoothly on stairs. | ✔ |
+| AIM & FOV | Accuracy, crosshair and field of view. | ✔ |
+| TASER | A key that turns your gun into a taser that shorts out lights. Solo only. | ✔ |
+| WHISTLE | A key that makes Sam whistle to lure the nearest guard. Solo only. | ✔ |
+| SPLIT SCREEN | Two players on one PC in co-op, each with half the screen. Offline only. | |
+
+**Enemies**
+
+| Mod | What it does | Co-op |
+|---|---|---|
+| SMARTER ENEMIES | Enemies see, search and fight smarter. | ✔ |
+| MORE GUARDS | More enemies in Deniable Ops. | ✔ |
+| ENEMY VARIETY | New enemy looks and voices in Deniable Ops. | ✔ |
+| GUARD CONVERSATIONS | More, less repetitive guard conversations. | ✔ |
+| DEAD GUARD RADIO FIX | No radio voice from guards you just killed. | ✔ |
+| VOICES & BANNERS | Turn off match voices, banners and stat panels. | ✔ |
+
+**Looks**
+
+| Mod | What it does | Co-op |
+|---|---|---|
+| MAX QUALITY | Highest detail, no pop-in, more effects. | ✔ |
+| BLOOM | Glow around bright lights. | |
+| DARK AMBIENT | Darker shadows; lamps stay as bright. | |
+| SHADOW GLOW | Your goggle lights glow when you're hidden. | |
+| SONAR VISION | Sonar goggles show the world, not just enemies. | |
+
+**Fixes**
+
+| Mod | What it does | Co-op |
+|---|---|---|
+| CO-OP DESYNC FIX | Stops co-op games falling out of sync. | ✔ |
+| FAST LOAD | Levels load a little faster. | |
+| LAN CO-OP | LAN co-op without Ubisoft's servers, at home or over ZeroTier; fixes two co-op crashes. | |
+| SMOOTH CO-OP | Higher frame rate in co-op and LAN; the game's own timing is left alone. | |
+| WINDOWED | Play in a window; switch with Alt+Enter or F11. | |
+| 5.1 SURROUND FIX | The main menu remembers 5.1 surround. | |
+| SYSTEM | Steadier frame pacing, more CPU cores, no power throttling, crash dumps. | |
+
+**Tools**
+
+| Mod | What it does | Co-op |
+|---|---|---|
+| LIVE SETTINGS & CO-OP SYNC | Settings apply while you play; co-op guests use the host's settings. | |
+| CHECKPOINTS | Save, reload and jump between checkpoints. | ✔ |
+| CHEATS | God mode, invisibility, unlimited ammo and gadgets, points. Solo only. | ✔ |
+| ENGINE INI OVERRIDES | Change the game's own INI settings. | ✔ |
+| DISCORD STATUS | Shows what you're playing on Discord. | |
+
+**Other tools in +**
+
+| Tool | From | What it does |
+|---|---|---|
+| ASI LOADER | [ThirteenAG](https://github.com/ThirteenAG/Ultimate-ASI-Loader) | Loads the mods. Needed. |
+| FUSION FIX | [ThirteenAG](https://github.com/ThirteenAG/WidescreenFixesPack/releases/tag/scc) | Widescreen, windowed, skip intros, DLC, controllers. |
+| DXVK | [doitsujin](https://github.com/doitsujin/dxvk) | Smoother frame pacing on modern GPUs. Your `dxvk.conf` is kept. |
+| LAN FIX | [Maksidrol](https://github.com/Maksidrol/scc-lan-fix) | LAN co-op without Ubisoft's servers. |
+| ZEROTIER | [zerotier.com](https://www.zerotier.com) | Virtual LAN for playing over the internet (official installer). |
+
+Removing a tool puts back whatever it replaced.
+
+---
+
+## For modders
 
 ```
 build.bat            build every mod (or: build.bat Sights Taser) -> out\scripts\, out\release\<Stem>.zip
 install.bat          copy out\scripts\ into the game (refuses while it runs)
-catalog.json         what the manager's download picker offers
-common\              msvc.bat (finds Visual Studio), scc.h (helpers shared by the mods)
-mods\<Name>\         src\, <Stem>.ini, optional mod.cfg (build options), re\ (reverse-engineering scripts), tests\
+catalog.json         what the + panel offers
+common\              msvc.bat (finds Visual Studio), scc.h (shared helpers)
+mods\<Name>\         src\, <Stem>.ini, optional mod.cfg, tests\
 manager\             SCC Mod Manager (Rust + GPUI) and check-ini
 notes\               reverse-engineering notes: start at notes\README.md
-.github\workflows\   tag v* -> build and publish a release
 ```
 
-## Building
+- **Mods:** Visual Studio 2022+ with the x86 C++ toolset, then `build.bat`. Built for size, system DLLs only.
+- **Manager:** Rust stable, `cargo build --release --manifest-path manager\Cargo.toml`, then copy
+  `check-ini.exe` to `tools\`.
+- **INIs:** every key has a `;@` annotation line the manager reads (format at the top of
+  `manager\src\schema.rs`). `build.bat` refuses INIs without them. Mods export `ConvictionReload` to
+  apply changes live.
+- **Release:** push a tag `vX.Y.Z`; the workflow builds and publishes what the manager downloads.
 
-- Mods: Visual Studio 2022 or newer with the x86 C++ toolset, then `build.bat`. The ASIs are built
-  for size (`/O1`, LTCG, static vcruntime with the Windows UCRT) and only import system DLLs.
-- Manager: Rust stable, `cargo build --release --manifest-path manager\Cargo.toml`. That gives
-  `SCCModManager.exe` and `check-ini.exe`; copy `check-ini.exe` to `tools\`, where `build.bat` expects it.
-  `SCCModManager.exe --dump <file> [--desc]` writes every settings screen out as text.
-- Every mod INI carries `;@` annotation lines that the manager reads. The format is at the top of
-  `manager\src\schema.rs`. `build.bat` refuses an INI that lacks them.
-- Release: push a tag `vX.Y.Z`. The workflow builds everything and publishes the release the manager reads.
-
-Exe addresses in the sources are absolute (image base 0x400000). LeadD3DRender addresses are RVAs,
-because that DLL is relocated.
+Exe addresses are absolute (image base 0x400000); LeadD3DRender addresses are RVAs (it is relocated).
