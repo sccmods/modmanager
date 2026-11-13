@@ -1,8 +1,7 @@
 //! The download picker: the centered "+" under the mod list opens it in place of the settings
 //! panel. It lists only what the catalog's repos offer (this repo's mods and the manager, plus the
 //! third-party packages in `catalog.json`), lets the player pick a release and installs it.
-//! The same data drives the update count in the header. The save backups (`backups`) are the
-//! last row of its list.
+//! The same data drives the update count on the "+" button.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -10,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{div, prelude::*, px, AnyElement, Context, MouseButton, ScrollWheelEvent, SharedString};
+use gpui::{div, prelude::*, px, svg, Animation, AnimationExt, AnyElement, Context, MouseButton, ScrollWheelEvent, SharedString, Transformation};
 
 use super::view::*;
 use super::ModManager;
@@ -64,8 +63,6 @@ pub(super) struct Downloads {
     pub job: Option<Job>,
     pub list_scroll: Smooth,
     pub page_scroll: Smooth,
-    /// The SAVES row is selected instead of an item.
-    pub saves_open: bool,
 }
 
 fn key(item: &Item) -> String {
@@ -148,7 +145,6 @@ impl Downloads {
             job: None,
             list_scroll: Smooth::default(),
             page_scroll: Smooth::default(),
-            saves_open: false,
         }
     }
 
@@ -295,9 +291,8 @@ impl ModManager {
     }
 
     pub(super) fn open_downloads(&mut self, cx: &mut Context<Self>) {
-        self.commit_edit();
-        self.capture = None;
-        self.open_choice = None;
+        self.new_page();
+        self.saves_open = false;
         self.dl.open = true;
         if self.dl.fetched_at.is_none_or(|t| t.elapsed() > STALE) || !self.dl.errors.is_empty() {
             self.refresh_downloads(cx);
@@ -306,7 +301,6 @@ impl ModManager {
 
     fn pick_item(&mut self, i: usize) {
         self.dl.selected = i;
-        self.dl.saves_open = false;
         self.dl.version = None;
         self.dl.page_scroll.reset();
     }
@@ -478,16 +472,15 @@ impl ModManager {
 
     // ---- rendering
 
-    /// The centered "+" row under the mod list.
+    /// The "+" button under the mod list (with the number of updates).
     pub(super) fn plus_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let open = self.dl.open;
+        let open = self.dl.open && !self.saves_open;
         let n = self.dl.update_count(&self.system_dir);
         let el = div()
             .id("downloads-open")
+            .flex_1()
             .h(px(TAB_H))
-            .mt(px(6.))
             .flex()
-            .flex_shrink_0()
             .items_center()
             .justify_center()
             .gap(px(10.))
@@ -496,10 +489,10 @@ impl ModManager {
             .border_color(c(if open { RED } else { FIELD_BORDER }))
             .text_color(c(if open { TEXT } else { MUTED }))
             .hover(|s| s.border_color(c(LINE)).text_color(c(TEXT)))
-            .on_mouse_down(MouseButton::Left, Self::press(cx, |this, _, cx| if this.dl.open { this.dl.open = false } else { this.open_downloads(cx) }))
+            .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, cx| if open { this.close_overlay() } else { this.open_downloads(cx) }))
             .child(div().text_size(px(28.)).line_height(px(28.)).child("+"))
             .when(n > 0, |d| d.child(div().px(px(6.)).bg(c(RED)).text_color(c(TEXT)).text_size(px(14.)).child(format!("{n} UPDATE{}", if n == 1 { "" } else { "S" }))));
-        Self::tipped("downloads-open", "Download mods, tools and updates from their GitHub releases. Your save backups are in here too.", el, cx)
+        Self::tipped("downloads-open", "Download mods, tools and updates from their GitHub releases.", el, cx)
     }
 
     fn badge(text: impl Into<SharedString>, color: u32) -> impl IntoElement {
@@ -508,15 +501,17 @@ impl ModManager {
 
     fn picker_row(&self, i: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let item = &self.dl.items[i];
-        let selected = self.dl.selected == i && !self.dl.saves_open;
+        let selected = self.dl.selected == i;
         let (have, upd) = self.dl.status(&self.system_dir, item);
         let right: AnyElement = match (&upd, &have) {
             (Some(_), _) => Self::badge("UPDATE", TEXT).into_any_element(),
-            (None, Some(v)) => Self::badge(v.to_uppercase(), MUTED).into_any_element(),
+            (None, Some(v)) => Self::badge(v.to_uppercase(), if selected { TEXT } else { MUTED }).into_any_element(),
             (None, None) => div().into_any_element(),
         };
+        let key = SharedString::from(format!("dl-{i}"));
         let el = div()
             .id(("dl", i))
+            .relative()
             .h(px(32.))
             .px(px(8.))
             .flex()
@@ -526,17 +521,15 @@ impl ModManager {
             .gap(px(8.))
             .text_size(px(18.))
             .cursor_pointer()
-            .map(|d| if selected { d.bg(c(RED)) } else { d.bg(c(ROW)).hover(|s| s.bg(c(ROW_HOVER))) })
+            .map(|d| if selected { d.bg(c(RED)) } else { d.child(self.hover_bg(&key, ROW, ROW_HOVER)) })
             .when(have.is_none() && !selected, |d| d.text_color(c(MUTED)))
             .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, _| this.pick_item(i)))
-            .child(div().truncate().child(item.title.clone()))
-            .child(right)
+            .child(div().relative().min_w_0().truncate().child(item.title.clone()))
+            .child(div().relative().child(right))
             .when(upd.is_some() && !selected, |d| d.border_l_2().border_color(c(RED)));
-        Self::tipped(SharedString::from(format!("dl-{i}")), item.tip, el, cx)
-    }
-
-    pub(super) fn group_title(t: &'static str) -> impl IntoElement {
-        div().flex_shrink_0().mt(px(10.)).mb(px(4.)).text_size(px(15.)).text_color(c(MUTED)).child(t)
+        // Where it comes from goes in the tooltip, after what it is.
+        let tip = crate::schema::intern(&format!("{} (github.com/{})", item.tip, item.repo));
+        Self::hov(key, tip, el, cx)
     }
 
     pub(super) fn action_button(
@@ -563,58 +556,57 @@ impl ModManager {
             .child(label)
     }
 
-    fn render_detail(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The selected item: its versions, install / remove, progress. Its name and what it is are in
+    /// the list (and its tooltip), so they aren't repeated here.
+    fn render_detail(&self, cx: &mut Context<Self>) -> (AnyElement, Option<String>) {
         let d = &self.dl;
-        let Some(item) = d.items.get(d.selected) else { return div().into_any_element() };
+        let Some(item) = d.items.get(d.selected) else { return (div().into_any_element(), None) };
         let i = d.selected;
-        let (have, upd) = d.status(&self.system_dir, item);
+        let have = d.status(&self.system_dir, item).0;
         let versions = d.versions(item);
         let tracked = d.state.packages.contains_key(&item.id);
         let busy = d.job.is_some();
         let chosen = d.version.clone().or_else(|| versions.iter().find(|(r, _)| !r.prerelease).or(versions.first()).map(|(r, _)| r.tag.clone()));
+        let installed_tag = match &item.kind {
+            Kind::Menu => Some(format!("v{}", env!("CARGO_PKG_VERSION"))),
+            _ => d.state.packages.get(&item.id).map(|p| p.version.clone()),
+        };
 
-        let mut panel = div().flex().flex_col().gap(px(6.)).child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .child(div().truncate().text_size(px(34.)).child(item.title.clone()))
-                .when(matches!(item.kind, Kind::Mod { server: true, .. }), |d| d.child(Self::server_icon(px(24.), MUTED))),
-        );
-        panel = panel
-            .child(div().text_size(px(15.)).text_color(c(MUTED)).font_family("Consolas").child(format!("github.com/{}", item.repo)))
-            .child(div().text_size(px(17.)).pb(px(6.)).child(item.tip))
-            .child(div().text_size(px(16.)).text_color(c(MUTED)).child(match (&have, &upd) {
-                (Some(h), Some(u)) => format!("INSTALLED: {}   ·   NEWEST: {}", h.to_uppercase(), u.to_uppercase()),
-                (Some(h), None) => format!("INSTALLED: {}", h.to_uppercase()),
-                (None, _) => "NOT INSTALLED".to_string(),
-            }));
-
-        // Versions.
-        panel = panel.child(Self::section_header("VERSION".into()));
+        let mut panel = div().flex().flex_col().gap(px(6.));
+        let mut shown_error = None;
         match d.releases_of(item) {
-            None if d.loading => panel = panel.child(div().text_color(c(MUTED)).child("LOADING RELEASES...")),
-            None => panel = panel.child(div().text_color(c(MUTED)).child("NOT LOADED")),
-            Some(Fetch::Failed(e)) => panel = panel.child(div().text_color(c(ERROR)).child(e.clone())),
-            Some(Fetch::Ready(_)) if versions.is_empty() => panel = panel.child(div().text_color(c(MUTED)).child("NO RELEASE HAS A DOWNLOAD FOR THIS YET")),
+            None => {} // still loading: the spinner under the list says so
+            Some(Fetch::Failed(e)) => {
+                panel = panel.child(div().text_color(c(ERROR)).child(e.clone()));
+                shown_error = Some(e.clone());
+            }
+            Some(Fetch::Ready(_)) if versions.is_empty() => panel = panel.child(div().text_color(c(MUTED)).child("NO DOWNLOAD FOR THIS YET")),
             Some(Fetch::Ready(_)) => {
                 let mut chips = div().flex().flex_wrap().gap(px(4.));
                 for (vi, (r, a)) in versions.iter().take(VERSIONS_SHOWN).enumerate() {
                     let on = chosen.as_deref() == Some(r.tag.as_str());
+                    let here = installed_tag.as_deref().is_some_and(|t| t.eq_ignore_ascii_case(&r.tag));
                     let tag = r.tag.clone();
                     let label = format!("{}{}", r.tag.to_uppercase(), if r.prerelease { " (TEST)" } else { "" });
-                    let tip: &'static str = Box::leak(format!("Released {} · {} · {:.1} MB", r.date, a.name, a.size as f64 / 1_048_576.).into_boxed_str());
+                    let tip = crate::schema::intern(&format!(
+                        "{}Released {} · {} · {:.1} MB",
+                        if here { "Installed. " } else { "" },
+                        r.date,
+                        a.name,
+                        a.size as f64 / 1_048_576.
+                    ));
                     let chip = div()
                         .id(("ver", vi))
                         .px(px(12.))
                         .h(px(32.))
                         .flex()
                         .items_center()
+                        .gap(px(8.))
                         .text_size(px(16.))
                         .cursor_pointer()
-                        .map(|d| if on { d.bg(c(RED)) } else { d.bg(c(ROW_HOVER)).text_color(c(MUTED)) })
-                        .hover(|s| s.border_1().border_color(c(LINE)))
+                        .map(|d| if on { d.bg(c(RED)) } else { d.bg(c(ROW_HOVER)).text_color(c(MUTED)).hover(|s| s.text_color(c(TEXT))) })
                         .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, _| this.dl.version = Some(tag.clone())))
+                        .when(here, |d| d.child(div().size(px(6.)).rounded_full().bg(c(if on { TEXT } else { GREEN }))))
                         .child(label);
                     chips = chips.child(Self::tipped(SharedString::from(format!("ver-{i}-{vi}")), tip, chip, cx));
                 }
@@ -623,7 +615,6 @@ impl ModManager {
         }
 
         // Actions.
-        let installed_tag = d.state.packages.get(&item.id).map(|p| p.version.clone());
         let label = match (&item.kind, &chosen) {
             (_, None) => "INSTALL".to_string(),
             (Kind::Menu, Some(t)) => format!("UPDATE TO {} AND RESTART", t.to_uppercase()),
@@ -634,7 +625,7 @@ impl ModManager {
         let menu_same = item.kind == Kind::Menu && chosen.as_deref().is_some_and(|t| !catalog::newer(t, env!("CARGO_PKG_VERSION")) && !catalog::newer(env!("CARGO_PKG_VERSION"), t));
         let can_install = chosen.is_some() && !busy && !menu_same && (item.kind == Kind::Menu || !self.running);
         let tag = chosen.clone();
-        let mut actions = div().flex().gap(px(8.)).mt(px(14.)).child(Self::action_button("dl-install", label, can_install, true, cx, move |this, _, cx| {
+        let mut actions = div().flex().gap(px(8.)).mt(px(8.)).child(Self::action_button("dl-install", label, can_install, true, cx, move |this, _, cx| {
             this.install_item(i, tag.clone(), cx)
         }));
         if tracked && item.kind != Kind::Menu {
@@ -642,7 +633,7 @@ impl ModManager {
         }
         panel = panel.child(actions);
         if self.running && item.kind != Kind::Menu {
-            panel = panel.child(div().text_size(px(15.)).text_color(c(MUTED)).child("CLOSE THE GAME TO INSTALL OR REMOVE."));
+            panel = panel.child(div().text_size(px(15.)).text_color(c(MUTED)).child("CLOSE THE GAME TO INSTALL OR REMOVE"));
         }
 
         // Progress.
@@ -676,14 +667,50 @@ impl ModManager {
                         .child("CANCEL"),
                 ));
         }
-        panel.into_any_element()
+        (panel.into_any_element(), shown_error)
+    }
+
+    /// UPDATE ALL (when there are updates) and refresh, whose icon spins while GitHub is checked.
+    fn picker_tools(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let d = &self.dl;
+        let n = d.update_count(&self.system_dir);
+        let icon = svg().path("restart.svg").size(px(18.)).text_color(c(if d.loading { TEXT } else { MUTED }));
+        let icon = if d.loading {
+            icon.with_animation(
+                "spin",
+                Animation::new(Duration::from_millis(900)).repeat(),
+                |s, t| s.with_transformation(Transformation::rotate(gpui::radians(t * std::f32::consts::TAU))),
+            )
+            .into_any_element()
+        } else {
+            icon.into_any_element()
+        };
+        let refresh = div()
+            .id("dl-refresh")
+            .w(px(36.))
+            .h(px(36.))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .bg(c(ROW))
+            .when(!d.loading, |el| {
+                el.cursor_pointer().hover(|s| s.bg(c(ROW_HOVER))).on_mouse_down(MouseButton::Left, Self::press(cx, |this, _, cx| this.refresh_downloads(cx)))
+            })
+            .child(icon);
+        let refresh = Self::tipped("dl-refresh", if d.loading { "Checking GitHub..." } else { "Check GitHub again." }, refresh, cx);
+        let mut row = div().flex().gap(px(6.)).mt(px(8.)).pr(px(6.)).justify_end();
+        if n > 0 {
+            let all = Self::action_button("dl-update-all", format!("UPDATE ALL ({n})"), d.job.is_none() && !self.running, true, cx, |this, _, cx| this.update_all(cx));
+            row = row.child(all.flex_1().justify_center());
+        }
+        row.child(refresh)
     }
 
     /// The picker, drawn where the settings panel normally is.
     pub(super) fn render_downloads(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let d = &self.dl;
-        let n = d.update_count(&self.system_dir);
-        let mut list = div().w_full().min_h_full().flex().flex_col().gap(px(3.)).pr(px(6.)).on_scroll_wheel(cx.listener(
+        let mut list = div().w_full().flex().flex_col().gap(px(3.)).pr(px(6.)).on_scroll_wheel(cx.listener(
             |this, ev: &ScrollWheelEvent, window, cx| {
                 this.dl.list_scroll.wheel(ev, window);
                 this.tips.clear();
@@ -691,39 +718,9 @@ impl ModManager {
                 cx.notify();
             },
         ));
-        let mut last_group = None;
         for i in 0..d.items.len() {
-            let g = if d.items[i].kind == Kind::Package { "THIRD PARTY" } else { "SCC MOD MANAGER" };
-            if last_group != Some(g) {
-                list = list.child(Self::group_title(g));
-                last_group = Some(g);
-            }
             list = list.child(self.picker_row(i, cx));
         }
-        if d.mods.is_empty() && !d.loading {
-            list = list.child(div().mt(px(4.)).text_size(px(14.)).text_color(c(DIM)).child("MODS APPEAR ONCE THE RELEASE LIST LOADS"));
-        }
-        list = list.child(Self::group_title("BACKUPS")).child(self.saves_row(cx));
-
-        let own_failed = d.errors.iter().any(|e| e.contains(&self.dl.catalog.repo) || e.contains("TOKEN"));
-        let mut top = div().flex().items_center().justify_between().pb(px(8.)).child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(14.))
-                .child(div().text_size(px(30.)).child("DOWNLOADS"))
-                .child(div().text_size(px(15.)).text_color(c(MUTED)).child(if d.loading { "CHECKING GITHUB..." } else { "" })),
-        );
-        let mut buttons = div().flex().items_center().gap(px(6.));
-        if n > 0 {
-            buttons = buttons.child(Self::action_button("dl-update-all", format!("UPDATE ALL ({n})"), d.job.is_none() && !self.running, true, cx, |this, _, cx| {
-                this.update_all(cx)
-            }));
-        }
-        buttons = buttons
-            .child(Self::action_button("dl-refresh", "REFRESH".into(), !d.loading, false, cx, |this, _, cx| this.refresh_downloads(cx)))
-            .child(Self::action_button("dl-close", "CLOSE".into(), true, false, cx, |this, _, _| this.dl.open = false));
-        top = top.child(buttons);
 
         let mut detail = div().w_full().min_h_full().flex().flex_col().on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, window, cx| {
             this.dl.page_scroll.wheel(ev, window);
@@ -731,28 +728,28 @@ impl ModManager {
             cx.stop_propagation();
             cx.notify();
         }));
-        if d.saves_open {
-            detail = detail.child(self.render_saves(cx));
-        } else {
-            detail = detail.child(self.render_detail(cx));
-        }
-        if !d.saves_open && (own_failed || d.client.token.is_some()) {
-            let mut t = div().mt(px(24.)).flex().flex_col().gap(px(6.)).child(Self::section_header("GITHUB TOKEN".into()));
-            t = t.child(div().text_size(px(15.)).text_color(c(MUTED)).child(if d.client.token.is_some() {
-                "A token is saved in SCCModManager.ini next to this program."
-            } else {
-                "This repo is private: copy a GitHub token with read access to its releases, then paste it here."
-            }));
-            let mut row = div().flex().gap(px(8.)).child(Self::action_button("dl-token", "PASTE TOKEN".into(), true, false, cx, |this, _, cx| this.paste_token(cx)));
+        let (item, shown_error) = self.render_detail(cx);
+        detail = detail.child(item);
+        let own_failed = d.errors.iter().any(|e| e.contains(&self.dl.catalog.repo) || e.contains("TOKEN"));
+        if own_failed || d.client.token.is_some() {
+            let paste_tip = "Copy a GitHub token with read access to the repo's releases, then press this. It is kept in SCCModManager.ini next to this program.";
+            let mut row = div().flex().gap(px(8.)).mt(px(24.));
+            let paste = Self::action_button("dl-token", "PASTE GITHUB TOKEN".into(), true, false, cx, |this, _, cx| this.paste_token(cx));
+            row = row.child(Self::tipped("dl-token", paste_tip, paste, cx));
             if d.client.token.is_some() {
                 row = row.child(Self::action_button("dl-token-forget", "FORGET TOKEN".into(), true, false, cx, |this, _, cx| this.forget_token(cx)));
             }
-            detail = detail.child(t.child(row));
+            detail = detail.child(row);
         }
-        if !d.errors.is_empty() && !d.loading && !d.saves_open {
+        if !d.loading {
+            // Each problem once, and not the one already shown above.
+            let mut seen: Vec<&String> = shown_error.iter().collect();
             let mut e = div().mt(px(18.)).flex().flex_col().gap(px(2.)).text_size(px(14.)).text_color(c(ERROR));
-            for msg in d.errors.iter().take(4) {
-                e = e.child(msg.clone());
+            for msg in &d.errors {
+                if !seen.contains(&msg) && seen.len() < 5 {
+                    seen.push(msg);
+                    e = e.child(msg.clone());
+                }
             }
             detail = detail.child(e);
         }
@@ -763,17 +760,18 @@ impl ModManager {
             .h_full()
             .pl(px(18.))
             .flex()
-            .flex_col()
-            .child(top)
+            .gap(px(18.))
             .child(
                 div()
+                    .w(px(300.))
+                    .flex_shrink_0()
+                    .h_full()
                     .flex()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .gap(px(18.))
-                    .child(div().id("dl-list").w(px(300.)).flex_shrink_0().h_full().overflow_y_scroll().track_scroll(&d.list_scroll.handle).child(list))
-                    .child(div().id("dl-detail").flex_1().min_w(px(0.)).h_full().overflow_y_scroll().track_scroll(&d.page_scroll.handle).child(detail)),
+                    .flex_col()
+                    .child(div().id("dl-list").flex_1().min_h(px(0.)).overflow_y_scroll().track_scroll(&d.list_scroll.handle).child(list))
+                    .child(self.picker_tools(cx)),
             )
+            .child(div().id("dl-detail").flex_1().min_w(px(0.)).h_full().overflow_y_scroll().track_scroll(&d.page_scroll.handle).child(detail))
     }
 }
 
