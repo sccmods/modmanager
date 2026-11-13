@@ -108,3 +108,26 @@ pub fn launch(system_dir: &Path) -> Result<(), String> {
     }
     Command::new(&exe).current_dir(system_dir).spawn().map(|_| ()).map_err(|e| format!("LAUNCH FAILED: {e}"))
 }
+
+/// The system folder for a folder the player picked: the game root, `src`, or `src\system` itself.
+pub fn find_system(dir: &Path) -> Option<PathBuf> {
+    [dir.to_path_buf(), dir.join("system"), dir.join("src").join("system")].into_iter().find(|d| exe_path(d).is_file())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_system_folder() {
+        let root = std::env::temp_dir().join(format!("sccmm-game-{}", std::process::id()));
+        let sys = root.join("src").join("system");
+        std::fs::create_dir_all(&sys).unwrap();
+        assert_eq!(find_system(&root), None);
+        std::fs::write(sys.join(GAME_EXE), b"").unwrap();
+        assert_eq!(find_system(&root), Some(sys.clone()));
+        assert_eq!(find_system(&root.join("src")), Some(sys.clone()));
+        assert_eq!(find_system(&sys), Some(sys.clone()));
+        std::fs::remove_dir_all(&root).ok();
+    }
+}

@@ -28,7 +28,7 @@ const DEFAULT_SYSTEM_DIR: &str = r"C:\Games\Splinter Cell Conviction\src\system"
 
 /// Game folder: first command-line argument, else `SCCModManager.ini` ([Game] SystemDir) next to the
 /// exe (or the older `ConvictionModManager.ini`), else the default install path.
-fn find_system_dir() -> PathBuf {
+fn configured_system_dir() -> PathBuf {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
     while i < args.len() {
@@ -59,13 +59,23 @@ fn find_system_dir() -> PathBuf {
     PathBuf::from(DEFAULT_SYSTEM_DIR)
 }
 
+/// The game's system folder (the configured or default folder may also be the game root).
+/// false: the game isn't there, so the window asks where it is.
+fn find_system_dir() -> (PathBuf, bool) {
+    let dir = configured_system_dir();
+    match game::find_system(&dir) {
+        Some(d) => (d, true),
+        None => (dir, false),
+    }
+}
+
 /// `--dump <file>`: writes what the settings screens show (mods, sections, names, values) as text.
 fn dump(system_dir: &std::path::Path, out: &std::path::Path) {
     use std::fmt::Write;
     let desc = std::env::args().any(|a| a == "--desc");
     let mut s = String::new();
     for m in mods::scan(&system_dir.join("scripts")) {
-        let _ = writeln!(s, "\n== {}   [{}]{}", m.title, if m.enabled { "ENABLED" } else { "DISABLED" }, if m.server { "  [SERVER]" } else { "" });
+        let _ = writeln!(s, "\n== {}   [{}]{}", m.title, if m.on() { "ENABLED" } else { "DISABLED" }, if m.server { "  [SERVER]" } else { "" });
         let Some(ini) = m.ini.as_ref().and_then(|p| IniFile::load(p).ok()) else { continue };
         let rows = schema::rows(&m.name, &ini);
         let (basic, advanced): (Vec<_>, Vec<_>) = rows.iter().copied().partition(|(_, r)| r.vis != Vis::Advanced);
@@ -130,7 +140,7 @@ fn main() {
     if raw.first().is_some_and(|a| a == zerotier::SETUP_ARG) {
         std::process::exit(zerotier::setup_main(&raw[1..]));
     }
-    let system_dir = find_system_dir();
+    let (system_dir, found) = find_system_dir();
     let (old, new) = (system_dir.join(".sccmodmenu"), system_dir.join(install::STATE_DIR));
     if old.is_dir() && !new.exists() {
         let _ = std::fs::rename(&old, &new);
@@ -143,5 +153,5 @@ fn main() {
         return;
     }
     install::clean_after_update();
-    app::run(system_dir);
+    app::run(system_dir, found);
 }
