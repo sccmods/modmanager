@@ -53,6 +53,7 @@ ConvictionMaxQuality uses LeadD3DRender fields +0x117, +0x214, +0x218, +0x21C an
 | [checkpoints.md](checkpoints.md) | UGameEngine checkpoint fields, SaveCheckpoint and its callers, the load path, SyncSim sync events |
 | [coop-netcode.md](coop-netcode.md) | Quazal SyncSim lockstep, `[NetZ]` keys, co-op frame delta, cross-CPU desync causes, community LAN fixes |
 | [coop-settings-sync.md](coop-settings-sync.md) | IsHost, session / SyncSim state, sending mod settings from host to guest |
+| [frame-interpolation.md](frame-interpolation.md) | The SyncSim step-wait loop, the client draw path (Client Tick → Repaint → Draw → 0x789A6D), the view context, extra frames and camera smoothing between co-op steps |
 
 Supporting material:
 
@@ -90,6 +91,7 @@ Mod sources are in `mods/<Mod>/`; each builds `Conviction<Mod>.asi` unless its `
 | ShadowGlow | The player's glowing parts go dark in light, glow in shadow | [emissive-glow.md](emissive-glow.md) | |
 | Sights | One accuracy value, reticle, FOV | [sights-accuracy-fov.md](sights-accuracy-fov.md) | Entry hook plus a redirected call on the same function |
 | SmartAI | Tuned senses, squad radio, native squad tactics | [smart-ai.md](smart-ai.md) | Generated INI targets; deterministic AI events from a tick hook |
+| Smooth | Extra frames with a smoothed camera between co-op sim steps | [frame-interpolation.md](frame-interpolation.md) | Redirecting E8 calls in the lockstep wait loop; render-only changes restored around a call |
 | Sonar | Sonar highlight lists, night-vision levels, water / pulse | [sonar.md](sonar.md) | Naked stub handing a register to a device-method wrapper |
 | Stairs | The character mesh follows the collision cylinder on stairs | [stairs-height.md](stairs-height.md) | One E8 call to a thiscall replacement returning a float in st0 |
 | Surround | Main-menu Audio Settings keeps 5.1 | [audio-settings.md](audio-settings.md) | |
