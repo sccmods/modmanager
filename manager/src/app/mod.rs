@@ -20,6 +20,7 @@ use crate::{fingerprint, game, keys, saves};
 
 mod backups;
 mod coop;
+mod guard;
 mod live;
 mod picker;
 pub(crate) mod view;
@@ -118,6 +119,8 @@ struct ModManager {
     backups: Vec<saves::Backup>,
     /// PLAY WITH A FRIEND (ZeroTier co-op).
     coop: coop::Coop,
+    /// What Conviction.Guard found in the last game run.
+    guard: guard::GuardState,
 }
 
 impl ModManager {
@@ -126,11 +129,12 @@ impl ModManager {
         let poll = cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_millis(1000)).await;
             let Ok(d) = this.update(cx, |this, _| this.system_dir.clone()) else { break };
-            let (running, status) = cx
+            let (running, status, report) = cx
                 .background_executor()
                 .spawn(async move {
                     let pids = game::running_pids(&d);
-                    (!pids.is_empty(), live::SyncStatus::read(&d.join("scripts"), &pids))
+                    let scripts = d.join("scripts");
+                    (!pids.is_empty(), live::SyncStatus::read(&scripts, &pids), crate::guard::read(&scripts))
                 })
                 .await;
             let alive = this.update(cx, |this, cx| {
@@ -139,9 +143,10 @@ impl ModManager {
                 this.continue_update_all(cx);
                 this.coop_tick(cx);
                 let st_changed = this.set_sync_status(status);
+                let guard_changed = this.set_guard(report, cx);
                 let page_changed = this.live.open && this.live_reload_if_changed();
                 let note_changed = this.age_status();
-                if this.running != running || fp_changed || st_changed || page_changed || note_changed {
+                if this.running != running || fp_changed || st_changed || guard_changed || page_changed || note_changed {
                     if !this.busy {
                         this.set_running(running);
                     }
@@ -210,6 +215,7 @@ impl ModManager {
             save_paths: None,
             backups: Vec::new(),
             coop: coop::Coop::load(),
+            guard: Default::default(),
             system_dir,
             scripts,
         };

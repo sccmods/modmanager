@@ -464,6 +464,7 @@ impl ModManager {
             .when(!m.on(), |d| d.text_color(c(DIM)))
             .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, _| this.select(i)))
             .child(div().flex_1().min_w_0().truncate().child(m.title.clone()))
+            .children(self.guard_tag(i, cx))
             .when(m.server, |d| d.child(Self::coop_tag(("coop", i), cx)));
         let name = Self::tipped(SharedString::from(format!("mod-name-{i}")), m.tip, name, cx);
         let el = div()

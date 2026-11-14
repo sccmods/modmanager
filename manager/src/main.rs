@@ -9,6 +9,7 @@ mod catalog;
 mod fingerprint;
 mod game;
 mod github;
+mod guard;
 mod ini;
 mod install;
 mod keys;

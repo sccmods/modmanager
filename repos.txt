@@ -10,6 +10,7 @@ DeniableOpsNPCs sccmods/deniableopsnpcs
 DesyncFix sccmods/desyncfix
 EnemyUpgrades sccmods/enemyupgrades
 FastLoad sccmods/fastload
+Guard sccmods/guard
 INI sccmods/ini
 Input sccmods/input
 LAN sccmods/lan
