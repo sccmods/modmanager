@@ -92,7 +92,7 @@ It is saved next to the exe and only sent to `api.github.com`.
 |---|---|---|
 | SMARTER ENEMIES | Enemies see, search and fight smarter. | ✔ |
 | MORE GUARDS | More enemies in Deniable Ops. | ✔ |
-| ENEMY VARIETY | New enemy looks and voices in Deniable Ops. | ✔ |
+| ENEMY VARIETY | New enemy looks, voices and guns in Deniable Ops. | ✔ |
 | GUARD CONVERSATIONS | More, less repetitive guard conversations. | ✔ |
 | DEAD GUARD RADIO | Kill a guard mid radio call: his line stops, and the guard on the other end comes to check. | ✔ |
 | VOICES & BANNERS | Turn off match voices, banners and stat panels. | ✔ |
