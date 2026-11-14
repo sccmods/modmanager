@@ -2,7 +2,7 @@ name: release
 
 # Push a tag like v1.2.0 to build every mod and the manager and publish them as a GitHub release.
 # The manager's download picker and updater read these releases: one <Stem>.zip per mod, mods.json
-# (titles, tips, hashes) and SCCModManager.exe.
+# (titles, tips, hashes) and SCCModManager.exe. SCCModManager-Setup.exe is the same exe as an installer.
 on:
   push:
     tags: ["v*"]
@@ -57,6 +57,9 @@ jobs:
         run: |
           tools\check-ini.exe --manifest out\release\mods.json out\scripts repos.txt || exit /b 1
           copy /y manager\target\release\SCCModManager.exe out\release\ || exit /b 1
+          set "ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
+          if not exist "%ISCC%" choco install innosetup -y --no-progress || exit /b 1
+          "%ISCC%" /Q /DExe=target\release\SCCModManager.exe /DVersion=%TAG:~1% /O..\out\release manager\installer.iss || exit /b 1
           dir out\release
 
       - name: Publish

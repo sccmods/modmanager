@@ -11,7 +11,8 @@ Download it, point it at the game, pick what you want. Done.
 
 ## Get started
 
-1. Download **`SCCModManager.exe`** from the [latest release](../../releases/latest) and run it.
+1. Download **`SCCModManager-Setup.exe`** (installs it with Start menu shortcut, no admin) or the bare
+   **`SCCModManager.exe`** from the [latest release](../../releases/latest) and run it.
 2. Press **+** at the bottom of the mod list and install **ASI LOADER** (needed by every mod).
    Then pick the mods and tools you like.
 3. Press **▶** to play.
