@@ -265,7 +265,8 @@ inline int SystemDetectionReplaced(char* why, size_t n) {
 enum class Job {
     PostFx,         // B&W filter / DoF / glow cue pixel-shader sites
     Input,          // mouse and controller fixes
-    LooseFiles,     // loose-file loading, linear re-read fix
+    LooseFiles,     // loose-file loading
+    LinearReread,   // reads behind the linear stream served from the archive
     Widescreen,     // HUD box, PiP, cutscene bars and FOV
     WindowedHooks,  // windowed-mode game patches (display, focus)
     Splitscreen,    // offline split screen
@@ -309,9 +310,30 @@ inline const char* DoneByOther(Job job) {
             return fusion ? "Fusion Fix" : nullptr;
         case Job::PreciseSleep:
             return SystemDetectionReplaced(why, sizeof(why)) == 2 ? "scc-lan-fix" : nullptr;
+        case Job::LinearReread:
+            return nullptr;  // with Fusion Fix a read behind the stream still faulted (T04 Hunter, 2026-11-13)
         default:
             return fusion ? "Fusion Fix" : nullptr;
     }
+}
+
+// Set by the mod that serves reads behind the linear stream while its fix is on. A mod that loads
+// packages the level's stream doesn't (or no longer does) hold asks LinearRereadOn first.
+inline HANDLE LinearRereadEvent() {
+    static HANDLE h = [] {
+        char n[64];
+        snprintf(n, sizeof(n), "Local\\ConvictionLinearReread.%lu", GetCurrentProcessId());
+        return CreateEventA(nullptr, TRUE, FALSE, n);
+    }();
+    return h;
+}
+inline void SetLinearReread(bool on) {
+    HANDLE h = LinearRereadEvent();
+    if (h) on ? SetEvent(h) : ResetEvent(h);
+}
+inline bool LinearRereadOn() {
+    HANDLE h = LinearRereadEvent();
+    return h && WaitForSingleObject(h, 0) == WAIT_OBJECT_0;
 }
 
 // For a LAN fix that may hook the game's sockets after start-up: the name of a mod that now owns
