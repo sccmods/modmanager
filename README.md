@@ -24,6 +24,7 @@ Updates show up on the **+** row. **UPDATE ALL** keeps your settings and leaves 
 ## Using it
 
 - **Tick a mod** to switch it on or off. Click its name to see its settings.
+- **PRESET** at the top of a mod's settings sets them all at once (e.g. RELAXED / REALISTIC / HARDCORE enemies).
 - **MOD MENU** (top of the list) shows every setting you can change while the game is running, on one page.
 - Hover anything for a short explanation.
 - Settings marked **NEXT START** apply the next time the game starts.
@@ -167,9 +168,9 @@ notes\               reverse-engineering notes: start at notes\README.md
 - **Mods:** Visual Studio 2022+ with the x86 C++ toolset, then `build.bat`. Built for size, system DLLs only.
 - **Manager:** Rust stable, `cargo build --release --manifest-path manager\Cargo.toml`, then copy
   `check-ini.exe` to `tools\`.
-- **INIs:** every key has a `;@` annotation line the manager reads (format at the top of
-  `manager\src\schema.rs`). `build.bat` refuses INIs without them. Mods export `ConvictionReload` to
-  apply changes live.
+- **INIs:** every key has a `;@` annotation line the manager reads, and `;@preset` lines give
+  presets (format at the top of `manager\src\schema.rs`). `build.bat` refuses INIs without them.
+  Mods export `ConvictionReload` to apply changes live.
 - **Release:** push a tag `vX.Y.Z`; the workflow builds and publishes what the manager downloads.
 
 Exe addresses are absolute (image base 0x400000); LeadD3DRender addresses are RVAs (it is relocated).
