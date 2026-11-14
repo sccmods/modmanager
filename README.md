@@ -45,6 +45,12 @@ Before every play, install, update or removal, your saves and game settings are 
 when they have changed (the newest 20 are kept). To restore: **+ → SAVES → RESTORE**.
 Close Ubisoft Connect first so its cloud sync doesn't overwrite the restore.
 
+## 4 GB memory
+
+The manager sets the large address aware flag in `Conviction_game.exe`, so the game can use 4 GB
+instead of 2 GB. The original is kept as `Conviction_game.exe.orig`. It is set again at every PLAY
+(a game update or file check undoes it). To turn it off: **SAVES → 4 GB MEMORY**.
+
 ## Problems?
 
 | Problem | Fix |

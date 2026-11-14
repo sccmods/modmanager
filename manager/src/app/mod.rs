@@ -129,6 +129,10 @@ struct ModManager {
     /// Keyboard focus and what the keys do.
     nav: nav::Nav,
     search: nav::Search,
+    /// 4 GB MEMORY: wanted (SCCModManager.ini [Game] LargeAddressAware, on unless set to 0) and
+    /// what the exe has (None until looked at).
+    laa_want: bool,
+    laa: Option<crate::laa::State>,
 }
 
 impl ModManager {
@@ -230,6 +234,8 @@ impl ModManager {
             guard: Default::default(),
             nav: Default::default(),
             search: Default::default(),
+            laa_want: backups::laa_wanted(),
+            laa: None,
             system_dir,
             scripts,
         };
@@ -250,6 +256,7 @@ impl ModManager {
         self.refresh_fingerprint();
         self.refresh_downloads(cx);
         self.find_saves(cx);
+        self.apply_laa(cx);
         if !self.mods.is_empty() {
             self.select(0);
             self.open_live();
@@ -822,21 +829,28 @@ impl ModManager {
         self.set_status("");
         let dir = self.system_dir.clone();
         let paths = self.save_paths.clone();
+        let laa_want = self.laa_want;
         cx.spawn(async move |this, cx| {
             let d = dir.clone();
-            let (paths, note, launched, list) = cx
+            let (paths, mut note, laa, launched, list) = cx
                 .background_executor()
                 .spawn(async move {
                     let paths = backups::current_paths(paths);
                     let note = saves::before_play(&d, &paths);
+                    // A game update or file check resets the exe: set the flag again first.
+                    let laa = crate::laa::apply(&d, laa_want);
                     let launched = game::launch(&d);
-                    (paths, note, launched, saves::list(&d))
+                    (paths, note, laa, launched, saves::list(&d))
                 })
                 .await;
             this.update(cx, |this, cx| {
                 this.busy = false;
                 this.save_paths = Some(paths);
                 this.backups = list;
+                match laa {
+                    Ok(s) => this.laa = Some(s),
+                    Err(e) => note = (if note.0.is_empty() { e } else { format!("{} · {e}", note.0) }, true),
+                }
                 match launched {
                     Ok(()) => {
                         this.set_running(true);

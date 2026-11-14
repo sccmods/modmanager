@@ -20,6 +20,14 @@ pub(super) fn current_paths(cached: Option<saves::Paths>) -> saves::Paths {
     }
 }
 
+/// 4 GB MEMORY is on unless SCCModManager.ini [Game] LargeAddressAware is 0.
+pub(super) fn laa_wanted() -> bool {
+    let f = picker::settings_path().and_then(|p| crate::ini::IniFile::load(&p).ok());
+    f.as_ref().and_then(|f| f.get("Game", "LargeAddressAware")).is_none_or(|v| v.trim() != "0")
+}
+
+const LAA_TIP: &str = "Lets the game use 4 GB of memory instead of 2 GB (the large address aware flag in Conviction_game.exe). The original exe is kept as Conviction_game.exe.orig. Set again at every PLAY, since a game update or file check undoes it.";
+
 /// An install / removal summary, plus a note if the backup before it failed.
 pub(super) fn with_backup_note(summary: String, saved: Result<Option<String>, String>) -> String {
     match saved {
@@ -84,6 +92,56 @@ impl ModManager {
             .ok();
         })
         .detach();
+    }
+
+    /// Brings the exe's flag in line with `laa_want`, off the UI thread (it reads the whole exe).
+    pub(super) fn apply_laa(&mut self, cx: &mut Context<Self>) {
+        let (dir, want) = (self.system_dir.clone(), self.laa_want);
+        cx.spawn(async move |this, cx| {
+            let r = cx.background_executor().spawn(async move { crate::laa::apply(&dir, want) }).await;
+            this.update(cx, |this, cx| {
+                match r {
+                    Ok(s) => this.laa = Some(s),
+                    Err(e) => this.set_error(e),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn toggle_laa(&mut self, cx: &mut Context<Self>) {
+        self.laa_want = !self.laa_want;
+        let comment = "; 4 GB MEMORY under SAVES: the large address aware flag in Conviction_game.exe (1 on, 0 off).";
+        if let Err(e) = picker::save_setting("Game", "LargeAddressAware", if self.laa_want { "1" } else { "0" }, comment) {
+            self.set_error(format!("CAN'T SAVE THE SETTING: {e}"));
+        }
+        self.kick("tog-laa");
+        if self.running {
+            self.set_status("APPLIES NEXT START");
+        } else {
+            self.apply_laa(cx);
+        }
+    }
+
+    /// The 4 GB MEMORY line: a checkbox, or why there is none.
+    fn laa_line(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let line = div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .min_h(px(36.))
+            .text_size(px(15.))
+            .child(div().w(px(130.)).flex_shrink_0().text_color(c(MUTED)).child("4 GB MEMORY"));
+        if self.laa == Some(crate::laa::State::Unknown) {
+            return line.child(div().text_color(c(DIM)).child("UNKNOWN GAME VERSION"));
+        }
+        let group = SharedString::from("laa-g");
+        let lit = self.kb_is("laa");
+        let el = div().id("laa").group(group.clone()).h(px(32.)).pr(px(24.)).flex().items_center().cursor_pointer().child(self.mark(&group, "tog-laa", self.laa_want, false, lit));
+        let el = self.nav("laa", el, cx, |this, _, cx| this.toggle_laa(cx));
+        line.child(Self::tipped("laa", LAA_TIP, el, cx))
     }
 
     /// Folder dialog; the choice is kept in SCCModManager.ini ([Game] SaveDir).
@@ -169,6 +227,7 @@ impl ModManager {
         panel = panel
             .child(Self::path_line("SAVE FOLDER", p.and_then(|p| p.saves.as_ref()), looking).child(pick))
             .child(Self::path_line("GAME SETTINGS", user_ini, if p.is_none() { "LOOKING..." } else { "NOT FOUND" }))
+            .child(self.laa_line(cx))
             .child(div().h(px(14.)).flex_shrink_0());
         if self.backups.is_empty() {
             panel = panel.child(div().text_color(c(MUTED)).child("NO BACKUPS YET: ONE IS MADE THE NEXT TIME YOU PRESS PLAY"));

@@ -13,6 +13,7 @@ mod guard;
 mod ini;
 mod install;
 mod keys;
+mod laa;
 mod mods;
 mod net;
 mod saves;
