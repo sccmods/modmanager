@@ -590,20 +590,23 @@ impl ModManager {
         for (e, rule) in self.rows_shown(lf.m, &lf.ini, &lf.rows) {
             let id = base + e;
             let en = &lf.ini.entries[e];
-            let row = div()
-                .id(("row", id))
-                .relative()
-                .flex()
-                .flex_shrink_0()
-                .items_center()
-                .gap(px(14.))
-                .px(px(10.))
-                .py(px(6.))
-                .mb(px(3.))
-                .child(self.row_wide(id))
-                .child(div().w(relative(0.42)).flex_shrink_0().text_size(px(19.)).child(schema::label(&rule, en)))
-                .child(div().flex_1().min_w(px(0.)).flex().child(self.value_control(id, &rule, &en.value, cx)));
-            rows = rows.child(Self::tipped(SharedString::from(format!("row-{id}")), self.row_tip(id, &rule), row, cx));
+            let key = SharedString::from(format!("liverow:{id}"));
+            rows = rows.child(self.cull.block(&self.page_scroll, key, false, || {
+                let row = div()
+                    .id(("row", id))
+                    .relative()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(px(14.))
+                    .px(px(10.))
+                    .py(px(6.))
+                    .mb(px(3.))
+                    .child(self.row_wide(id))
+                    .child(div().w(relative(0.42)).flex_shrink_0().text_size(px(19.)).child(schema::label(&rule, en)))
+                    .child(div().flex_1().min_w(px(0.)).flex().child(self.value_control(id, &rule, &en.value, cx)));
+                Self::tipped(SharedString::from(format!("row-{id}")), self.row_tip(id, &rule), row, cx).into_any_element()
+            }));
             if let (Ctl::Choice(opts), true) = (rule.ctl, self.open_choice == Some(id)) {
                 rows = rows.child(self.option_list(id, opts, &en.value, cx));
             }
@@ -620,10 +623,13 @@ impl ModManager {
         let mut panel = div().w_full().min_h_full().flex().flex_col().on_scroll_wheel(cx.listener(
             |this, ev: &ScrollWheelEvent, window, cx| {
                 this.mouse_back();
-                this.page_scroll.wheel(ev, window);
+                // Only a new glide or a tip going away needs a frame: a running glide draws itself.
+                let draw = this.page_scroll.wheel(ev, window) | !this.tips.is_empty();
                 this.tips.clear();
                 cx.stop_propagation();
-                cx.notify();
+                if draw {
+                    cx.notify();
+                }
             },
         ));
         let outer = div()
@@ -656,7 +662,8 @@ impl ModManager {
         }
         let mut first = flush;
         for f in (0..self.live.files.len()).filter(|&f| self.mod_shown(self.live.files[f].m)) {
-            panel = panel.child(self.live_mod(f, first, cx));
+            let key = SharedString::from(format!("live:{}", self.mods[self.live.files[f].m].name));
+            panel = panel.child(self.cull.block(&self.page_scroll, key, false, || self.live_mod(f, first, cx).into_any_element()));
             first = false;
         }
         outer.child(panel.child(div().h(px(24.)).flex_shrink_0()))

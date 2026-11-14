@@ -198,10 +198,17 @@ impl Smooth {
         self.moving = true;
     }
 
-    pub(super) fn wheel(&mut self, ev: &ScrollWheelEvent, window: &Window) {
+    /// True if this starts a glide (one already running draws itself: no extra frame).
+    pub(super) fn wheel(&mut self, ev: &ScrollWheelEvent, window: &Window) -> bool {
         let dy = f32::from(ev.delta.pixel_delta(window.line_height()).y);
+        let started = !self.moving;
         // A fast wheel spin sends notches faster than the glide: they add to the target.
         self.aim(|to| to + dy);
+        started
+    }
+
+    pub(super) fn moving(&self) -> bool {
+        self.moving
     }
 
     /// Glides to offset `y` (clamped).
@@ -234,6 +241,47 @@ impl Smooth {
         let x = self.handle.offset().x;
         self.handle.set_offset(point(x, px((self.y * scale).round() / scale)));
         self.moving
+    }
+}
+
+/// Off-screen culling for scroll panes. GPUI lays out every element on every frame, so a page
+/// holding all mods' settings cost ~20 ms a frame. Each block remembers its height and where it
+/// sat in the content; a block more than 150 px outside the pane (more than a frame of scrolling)
+/// is drawn as an empty box of that height, so the content's height and scroll range stay the same.
+#[derive(Default)]
+pub(super) struct Cull {
+    /// Key -> (top in window coordinates at offset 0, height).
+    seen: Rc<std::cell::RefCell<std::collections::HashMap<SharedString, (f32, f32)>>>,
+}
+
+impl Cull {
+    /// `keep`: always drawn (e.g. the selected row, which other code may focus this frame).
+    pub(super) fn block(&self, s: &Smooth, key: SharedString, keep: bool, build: impl FnOnce() -> AnyElement) -> AnyElement {
+        let y = f32::from(s.handle.offset().y);
+        let vb = s.handle.bounds();
+        let known = self.seen.borrow().get(&key).copied();
+        let off = known.filter(|_| !keep && vb.size.height > px(0.)).and_then(|(top, h)| {
+            let (vt, vh) = (f32::from(vb.origin.y), f32::from(vb.size.height));
+            let margin = 150.;
+            let t = top + y;
+            (t > vt + vh + margin || t + h < vt - margin).then_some(h)
+        });
+        let seen = self.seen.clone();
+        let probe = canvas(
+            move |b, _, _| {
+                seen.borrow_mut().insert(key, (f32::from(b.origin.y) - y, f32::from(b.size.height)));
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        let wrap = div().relative().flex().flex_col().flex_shrink_0().child(probe);
+        match off {
+            Some(h) => wrap.h(px(h)).into_any_element(),
+            None => wrap.child(build()).into_any_element(),
+        }
     }
 }
 
@@ -555,15 +603,19 @@ impl ModManager {
         let mut content = div().w_full().flex().flex_col().gap(px(3.)).pr(px(6.)).on_scroll_wheel(cx.listener(
             |this, ev: &ScrollWheelEvent, window, cx| {
                 this.mouse_back();
-                this.list_scroll.wheel(ev, window);
+                // Only a new glide or a tip going away needs a frame: a running glide draws itself.
+                let draw = this.list_scroll.wheel(ev, window) | !this.tips.is_empty();
                 this.tips.clear();
                 cx.stop_propagation();
-                cx.notify();
+                if draw {
+                    cx.notify();
+                }
             },
         ));
         let mut any = false;
         for i in (0..self.mods.len()).filter(|&i| self.mod_shown(i)) {
-            content = content.child(self.mod_row(i, cx));
+            let key = SharedString::from(format!("mod:{}", self.mods[i].name));
+            content = content.child(self.cull.block(&self.list_scroll, key, self.selected == Some(i), || self.mod_row(i, cx).into_any_element()));
             any = true;
         }
         if !any && self.searching() {
@@ -931,10 +983,13 @@ impl ModManager {
     pub(super) fn page(&self, id: &'static str, cx: &mut Context<Self>) -> (gpui::Stateful<gpui::Div>, gpui::Div) {
         let panel = div().w_full().min_h_full().flex().flex_col().on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, window, cx| {
             this.mouse_back();
-            this.page_scroll.wheel(ev, window);
+            // Only a new glide or a tip going away needs a frame: a running glide draws itself.
+            let draw = this.page_scroll.wheel(ev, window) | !this.tips.is_empty();
             this.tips.clear();
             cx.stop_propagation();
-            cx.notify();
+            if draw {
+                cx.notify();
+            }
         }));
         let outer = div().id(id).flex_1().min_w(px(0.)).h_full().overflow_y_scroll().track_scroll(&self.page_scroll.handle).pl(px(18.));
         (outer, panel)
@@ -1140,18 +1195,18 @@ fn sections<'a>(ini: &'a crate::ini::IniFile, rows: &[(usize, Rule)]) -> Vec<&'a
 
 impl Render for ModManager {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let built = Instant::now();
         self.nav_frame(window, cx);
         let scale = window.scale_factor();
         if self.fades.as_ref().is_none_or(|f| f.scale != scale) {
             self.fades = Some(super::view::Fades::new(scale));
         }
-        // Scrolling moves once per refresh, placed at the vblank this frame shows at.
-        let built = Instant::now();
+        // Scrolling moves on every `d`-th refresh (the pacer's), placed at the vblank it shows at.
         let f = super::frame::Frame::next(scale);
         let moving = self.list_scroll.tick(f) | self.page_scroll.tick(f) | self.dl.list_scroll.tick(f) | self.dl.page_scroll.tick(f);
         if moving {
             self.nav.rescan = 2;
-            window.request_animation_frame();
+            self.pace.next(window, cx.entity_id(), built, f.period);
         }
         let menu = self.render_menu(cx);
         let tip = self.render_tip(window);
@@ -1223,7 +1278,7 @@ impl Render for ModManager {
             .child(self.render_footer(cx))
             .children(menu)
             .children(tip);
-        self.frame_stats.record(f, moving, built.elapsed());
+        self.frame_stats.record(f, moving, built.elapsed(), self.pace.d());
         root
     }
 }

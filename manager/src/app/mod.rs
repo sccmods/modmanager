@@ -138,6 +138,8 @@ struct ModManager {
     disk_stamp: Option<u64>,
     disk_dirty: bool,
     frame_stats: frame::Stats,
+    cull: view::Cull,
+    pace: frame::Pace,
 }
 
 impl ModManager {
@@ -261,6 +263,8 @@ impl ModManager {
             disk_stamp: None,
             disk_dirty: true,
             frame_stats: frame::Stats::new(frame::log_wanted()),
+            cull: Default::default(),
+            pace: Default::default(),
             system_dir,
             scripts,
         };
@@ -346,14 +350,30 @@ impl ModManager {
         let cur = self.hovered.clone();
         if on && cur.as_ref() != Some(&key) {
             if let Some(old) = cur {
-                self.kick(format!("h:{old}"));
+                self.hover_fade(&old);
             }
-            self.kick(format!("h:{key}"));
+            self.hover_fade(&key);
             self.hovered = Some(key);
         } else if !on && cur.as_ref() == Some(&key) {
-            self.kick(format!("h:{key}"));
+            self.hover_fade(&key);
             self.hovered = None;
         }
+    }
+
+    /// Fades a row's hover background, except while a list glides under the pointer: there the
+    /// change is instant, since a fade would draw every refresh and override the frame pacer.
+    fn hover_fade(&mut self, key: &str) {
+        let k = format!("h:{key}");
+        if self.gliding() {
+            self.fx.remove(k.as_str());
+        } else {
+            self.kick(k);
+        }
+    }
+
+    /// A scroll pane is gliding.
+    pub(super) fn gliding(&self) -> bool {
+        [&self.list_scroll, &self.page_scroll, &self.dl.list_scroll, &self.dl.page_scroll].iter().any(|s| s.moving())
     }
 
     /// Closes downloads / SAVES: back to the page under them.

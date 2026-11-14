@@ -744,10 +744,13 @@ impl ModManager {
         let mut list = div().w_full().flex().flex_col().gap(px(3.)).pr(px(6.)).on_scroll_wheel(cx.listener(
             |this, ev: &ScrollWheelEvent, window, cx| {
                 this.mouse_back();
-                this.dl.list_scroll.wheel(ev, window);
+                // Only a new glide or a tip going away needs a frame: a running glide draws itself.
+                let draw = this.dl.list_scroll.wheel(ev, window) | !this.tips.is_empty();
                 this.tips.clear();
                 cx.stop_propagation();
-                cx.notify();
+                if draw {
+                    cx.notify();
+                }
             },
         ));
         for i in 0..d.items.len() {
@@ -756,10 +759,13 @@ impl ModManager {
 
         let mut detail = div().w_full().min_h_full().flex().flex_col().on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, window, cx| {
             this.mouse_back();
-            this.dl.page_scroll.wheel(ev, window);
+            // Only a new glide or a tip going away needs a frame: a running glide draws itself.
+            let draw = this.dl.page_scroll.wheel(ev, window) | !this.tips.is_empty();
             this.tips.clear();
             cx.stop_propagation();
-            cx.notify();
+            if draw {
+                cx.notify();
+            }
         }));
         let (item, shown_error) = self.render_detail(cx);
         detail = detail.child(item);

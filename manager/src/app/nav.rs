@@ -184,7 +184,8 @@ impl ModManager {
                     }
                 }
             }
-            if self.nav.rescan > 0 {
+            // While a list glides the pacer asks for frames (on its own cadence).
+            if self.nav.rescan > 0 && !self.gliding() {
                 window.request_animation_frame();
             }
         }

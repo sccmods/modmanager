@@ -59,6 +59,14 @@ strip = true
 debug = false
 incremental = false
 
+# GPUI lays out and paints the whole window every frame: size-optimised it took ~2x longer per
+# frame (30 fps scrolling at 165 Hz). Full speed for it and its layout engine, +730 KB.
+[profile.release.package.gpui]
+opt-level = 3
+
+[profile.release.package.taffy]
+opt-level = 3
+
 # Dependencies' build scripts and proc macros don't ship: build them fast.
 [profile.release.build-override]
 opt-level = 0
