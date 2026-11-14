@@ -31,6 +31,7 @@ Sights sccmods/sights
 SmartAI sccmods/smartai
 Smooth sccmods/smooth
 Sonar sccmods/sonar
+SoundMask sccmods/soundmask
 Splitscreen sccmods/splitscreen
 Stairs sccmods/stairs
 Surround sccmods/surround
