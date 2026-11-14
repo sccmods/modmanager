@@ -386,7 +386,18 @@ impl ModManager {
             .child(self.row_bg("live-open", on))
             .on_mouse_down(MouseButton::Left, Self::press(cx, |this, _, _| this.open_live()))
             .child(div().relative().child("MOD MENU"));
-        Self::hov("live-open", "Every setting you can change while playing, from all your mods, on one page.", el, cx)
+        let acts = super::nav::Acts {
+            press: Some(Rc::new(|this: &mut Self, window: &mut gpui::Window, cx: &mut Context<Self>| {
+                if !this.live.open {
+                    this.new_page();
+                    this.open_live();
+                }
+                this.side(1, window, cx);
+            })),
+            ..Default::default()
+        };
+        let el = self.nav_keys("live-open", el, cx, acts);
+        self.hov("live-open", "Every setting you can change while playing, from all your mods, on one page.", el, cx)
     }
 
     /// Lines at the top of the page, only when they change what you can do: saving doesn't
@@ -465,6 +476,19 @@ impl ModManager {
                     cx.notify();
                 }),
             );
+        let key = format!("s:{id}");
+        let lit = self.kb_is(&key);
+        let track = track.when(lit, |d| d.child(div().absolute().left_0().right_0().top(px(29.)).h(px(2.)).bg(c(LINE))));
+        let now = shown.clone();
+        let adjust: super::nav::Adjust = Rc::new(move |this: &mut Self, dir: i32, _: &mut gpui::Window, _: &mut Context<Self>| {
+            let v = now.parse::<f64>().unwrap_or(lo).clamp(lo, hi);
+            let whole = lo.fract() == 0. && hi.fract() == 0. && !now.contains('.');
+            let step = if whole { ((hi - lo) / 20.).round().max(1.) } else { (hi - lo) / 20. };
+            let to = (v + step * dir as f64).clamp(lo, hi);
+            this.commit_edit();
+            this.write_value(id, slider_value(to, lo, hi, &now));
+        });
+        let track = self.nav_keys(key, track, cx, super::nav::Acts { adjust: Some(adjust), ..Default::default() });
         let field = div().w(px(200.)).flex_shrink_0().flex().child(self.value_field(id, rule, &shown, cx));
         div().flex_1().min_w(px(0.)).flex().items_center().gap(px(14.)).child(track).child(field).into_any_element()
     }
@@ -522,16 +546,13 @@ impl ModManager {
             .cursor_pointer()
             .text_color(c(MUTED))
             .hover(|s| s.text_color(c(TEXT)))
-            .on_mouse_down(
-                MouseButton::Left,
-                Self::press(cx, move |this, _, _| {
-                    if !this.live.folded.remove(&stem) {
-                        this.live.folded.insert(stem.clone());
-                    }
-                    this.kick(fold_key.clone());
-                }),
-            )
-            .child(self.chevron(&format!("fold:{}", m.name), !folded, -90., 0., 16., MUTED));
+            .child(self.chevron(&format!("fold:{}", m.name), !folded, -90., 0., if self.kb_is(&format!("live-fold:{f}")) { 20. } else { 16. }, MUTED));
+        let fold = self.nav(format!("live-fold:{f}"), fold, cx, move |this, _, _| {
+            if !this.live.folded.remove(&stem) {
+                this.live.folded.insert(stem.clone());
+            }
+            this.kick(fold_key.clone());
+        });
         let title = div()
             .id(("live-title", f))
             .flex()
@@ -539,9 +560,13 @@ impl ModManager {
             .gap(px(10.))
             .min_w_0()
             .cursor_pointer()
+            .when(self.kb_is(&format!("live-title:{f}")), |d| d.text_color(c(LINE)))
             .hover(|s| s.text_color(c(LINE)))
-            .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, _| this.select(mi)))
             .child(div().truncate().child(m.title.clone()));
+        let title = self.nav(format!("live-title:{f}"), title, cx, move |this, window, cx| {
+            this.select(mi);
+            this.focus_key(&format!("mod-{mi}"), window, cx);
+        });
         let title = Self::tipped(SharedString::from(format!("live-title-{f}")), m.tip, title, cx);
         let card = div().flex().flex_col().flex_shrink_0().child(
             div()
@@ -562,7 +587,7 @@ impl ModManager {
             return card;
         }
         let mut rows = div().flex().flex_col();
-        for &(e, rule) in &lf.rows {
+        for (e, rule) in self.rows_shown(lf.m, &lf.ini, &lf.rows) {
             let id = base + e;
             let en = &lf.ini.entries[e];
             let row = div()
@@ -575,7 +600,7 @@ impl ModManager {
                 .px(px(10.))
                 .py(px(6.))
                 .mb(px(3.))
-                .child(self.wide_bg())
+                .child(self.row_wide(id))
                 .child(div().w(relative(0.42)).flex_shrink_0().text_size(px(19.)).child(schema::label(&rule, en)))
                 .child(div().flex_1().min_w(px(0.)).flex().child(self.value_control(id, &rule, &en.value, cx)));
             rows = rows.child(Self::tipped(SharedString::from(format!("row-{id}")), rule.tip, row, cx));
@@ -628,8 +653,10 @@ impl ModManager {
         if self.live.files.is_empty() {
             panel = panel.child(div().text_size(px(18.)).text_color(c(MUTED)).child("NO SWITCHED-ON MOD HAS SETTINGS THAT CHANGE WHILE YOU PLAY"));
         }
-        for f in 0..self.live.files.len() {
-            panel = panel.child(self.live_mod(f, f == 0 && flush, cx));
+        let mut first = flush;
+        for f in (0..self.live.files.len()).filter(|&f| self.mod_shown(self.live.files[f].m)) {
+            panel = panel.child(self.live_mod(f, first, cx));
+            first = false;
         }
         outer.child(panel.child(div().h(px(24.)).flex_shrink_0()))
     }

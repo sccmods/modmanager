@@ -22,10 +22,11 @@ mod backups;
 mod coop;
 mod guard;
 mod live;
+mod nav;
 mod picker;
 pub(crate) mod view;
 
-use view::{Smooth, FX, TIP_DELAY};
+use view::{Smooth, FX, TIP_DELAY, TIP_WARM};
 
 /// How long a footer message stays (errors a little longer).
 const NOTE_LIFE: Duration = Duration::from_secs(5);
@@ -92,6 +93,10 @@ struct ModManager {
     /// Hovered elements that have a tooltip, innermost last: (element key, text).
     tips: Vec<(SharedString, &'static str)>,
     tip_since: Instant,
+    /// Where the shown tip sits: the pointer when it appeared (it doesn't follow the pointer).
+    tip_at: Option<Point<Pixels>>,
+    /// When a shown tip last went away: the next one within TIP_WARM shows at once.
+    tip_warm: Option<Instant>,
     mouse: Point<Pixels>,
     _tip_timer: Option<Task<()>>,
     list_scroll: Smooth,
@@ -121,6 +126,9 @@ struct ModManager {
     coop: coop::Coop,
     /// What Conviction.Guard found in the last game run.
     guard: guard::GuardState,
+    /// Keyboard focus and what the keys do.
+    nav: nav::Nav,
+    search: nav::Search,
 }
 
 impl ModManager {
@@ -158,9 +166,11 @@ impl ModManager {
             }
         });
         // Leaving the window hides the tooltip; coming back picks up edits made elsewhere.
+        nav::read_motion_setting();
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             this.tips.clear();
             if window.is_window_active() {
+                nav::read_motion_setting();
                 this.reload_if_changed();
                 if this.live.open {
                     this.live_reload_if_changed();
@@ -197,6 +207,8 @@ impl ModManager {
             _capture_task: None,
             tips: Vec::new(),
             tip_since: Instant::now(),
+            tip_at: None,
+            tip_warm: None,
             mouse: point(px(0.), px(0.)),
             _tip_timer: None,
             list_scroll: Smooth::default(),
@@ -216,6 +228,8 @@ impl ModManager {
             backups: Vec::new(),
             coop: coop::Coop::load(),
             guard: Default::default(),
+            nav: Default::default(),
+            search: Default::default(),
             system_dir,
             scripts,
         };
@@ -449,16 +463,20 @@ impl ModManager {
         }
     }
 
-    fn begin_edit(&mut self, idx: usize, window: &mut Window) {
+    fn begin_edit(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.edit.as_ref().is_some_and(|e| e.idx == idx) {
             return;
         }
         self.commit_edit();
         self.capture = None;
         self.open_choice = None;
+        self.search.on = false;
         let Some(v) = self.value_of(idx) else { return };
         self.edit = Some(Edit { idx, t: TextEdit::new(&v) });
-        window.focus(&self.focus);
+        // Keys go to the field's own focus stop (Tab / Enter leave it where it was).
+        if !self.focus_key(&format!("v:{idx}"), window, cx) {
+            window.focus(&self.focus);
+        }
     }
 
     fn toggle_value(&mut self, idx: usize) {
@@ -639,34 +657,67 @@ impl ModManager {
         }
     }
 
-    fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
+        let m = &ks.modifiers;
+        let ctrl = m.control && !m.alt;
+        // Waiting for a key binding: every key is the binding.
+        if self.capture.is_some() {
+            cx.stop_propagation();
+            return;
+        }
+        // Search from anywhere: Ctrl+F / K / L, or / when not typing.
+        if ctrl && !m.shift && matches!(ks.key.as_str(), "f" | "k" | "l") {
+            self.open_search(window, cx);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if self.search.on {
+            self.search_key(ev, window, cx);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if self.edit.is_none() {
-            if ks.key == "escape" && (self.open_choice.is_some() || self.menu.is_some()) {
+            let used = if ks.key == "escape" && (self.open_choice.is_some() || self.menu.is_some()) {
                 self.open_choice = None;
                 self.menu = None;
-                cx.notify();
+                true
             } else if ks.key == "escape" && (self.dl.open || self.saves_open) {
                 self.close_overlay();
+                if let Some(k) = self.list_key() {
+                    self.focus_key(&k, window, cx);
+                }
+                true
+            } else {
+                self.nav_key(ev, window, cx)
+            };
+            if used {
+                cx.stop_propagation();
                 cx.notify();
             }
             return;
         }
         self.menu = None;
-        let ctrl = ks.modifiers.control;
-        let shift = ks.modifiers.shift;
+        let ctrl = m.control;
+        let shift = m.shift;
         // AltGr arrives as Ctrl+Alt: still a typed character.
-        let typing = !ctrl || ks.modifiers.alt;
+        let typing = !ctrl || m.alt;
         match ks.key.as_str() {
-            "enter" | "tab" => self.commit_edit(),
+            "enter" => self.commit_edit(),
+            "tab" => {
+                self.commit_edit();
+                self.step(!shift, window, cx);
+            }
             "escape" => {
                 self.edit = None;
                 self.set_status("");
             }
-            "a" if ctrl && !ks.modifiers.alt => self.edit.as_mut().unwrap().t.select_all(),
-            "c" if ctrl && !ks.modifiers.alt => self.copy(cx),
-            "x" if ctrl && !ks.modifiers.alt => self.cut(cx),
-            "v" if ctrl && !ks.modifiers.alt => self.paste(cx),
+            "a" if ctrl && !m.alt => self.edit.as_mut().unwrap().t.select_all(),
+            "c" if ctrl && !m.alt => self.copy(cx),
+            "x" if ctrl && !m.alt => self.cut(cx),
+            "v" if ctrl && !m.alt => self.paste(cx),
             "left" => self.edit.as_mut().unwrap().t.left(ctrl, shift),
             "right" => self.edit.as_mut().unwrap().t.right(ctrl, shift),
             "home" | "up" => self.edit.as_mut().unwrap().t.home(shift),
@@ -684,17 +735,70 @@ impl ModManager {
         cx.notify();
     }
 
+    /// Keys while typing in the search box.
+    fn search_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let ks = &ev.keystroke;
+        let (ctrl, shift) = (ks.modifiers.control, ks.modifiers.shift);
+        let t = &mut self.search.t;
+        match ks.key.as_str() {
+            "enter" | "down" => self.search_done(window, cx),
+            "tab" => {
+                self.search.on = false;
+                self.step(!shift, window, cx);
+            }
+            "escape" => {
+                if self.search.t.text().is_empty() {
+                    self.search.on = false;
+                } else {
+                    self.clear_search();
+                    self.search.on = true;
+                }
+            }
+            "a" if ctrl && !ks.modifiers.alt => t.select_all(),
+            "c" if ctrl && !ks.modifiers.alt => {
+                if t.selection().is_some() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(t.selected_text()));
+                }
+            }
+            "v" if ctrl && !ks.modifiers.alt => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                    t.insert(&text.replace(['\r', '\n'], " "));
+                }
+            }
+            "left" => t.left(ctrl, shift),
+            "right" => t.right(ctrl, shift),
+            "home" | "up" => t.home(shift),
+            "end" => t.end(shift),
+            "backspace" => t.backspace(ctrl),
+            "delete" => t.delete(ctrl),
+            _ => {
+                let typing = !ctrl || ks.modifiers.alt;
+                if let Some(ch) = ks.key_char.clone().filter(|_| typing) {
+                    t.insert(&ch);
+                }
+            }
+        }
+        self.search_changed();
+    }
+
     // ---- tooltips
 
     fn hover_tip(&mut self, key: SharedString, text: &'static str, on: bool, cx: &mut Context<Self>) {
         let top = self.tips.last().map(|t| t.0.clone());
+        let shown = top.is_some() && self.tip_at.is_some();
         self.tips.retain(|t| t.0 != key);
         if on {
             self.tips.push((key, text));
         }
         if self.tips.last().map(|t| t.0.clone()) != top {
-            self.tip_since = Instant::now();
-            if !self.tips.is_empty() {
+            let now = Instant::now();
+            if shown {
+                self.tip_warm = Some(now);
+            }
+            self.tip_at = None;
+            let warm = self.tip_warm.is_some_and(|t| t.elapsed() < TIP_WARM);
+            self.tip_since = if warm { now.checked_sub(TIP_DELAY).unwrap_or(now) } else { now };
+            if !self.tips.is_empty() && !warm {
                 // Redraw once the delay is up, so the tip appears without the mouse moving.
                 self._tip_timer = Some(cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(TIP_DELAY + Duration::from_millis(5)).await;

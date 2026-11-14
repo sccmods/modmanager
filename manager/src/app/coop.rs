@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{div, prelude::*, px, AnyElement, ClipboardItem, Context, MouseButton, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, ClipboardItem, Context, SharedString};
 
 use super::picker::{save_setting, settings_path};
 use super::view::*;
@@ -378,7 +378,7 @@ impl ModManager {
         cx: &mut Context<Self>,
         on: impl Fn(&mut Self, &mut gpui::Window, &mut Context<Self>) + 'static,
     ) -> AnyElement {
-        let b = Self::action_button(id, label.to_string(), enabled && self.coop.job.is_none(), primary, cx, on);
+        let b = self.action_button(id, label.to_string(), enabled && self.coop.job.is_none(), primary, cx, on);
         Self::tipped(id, tip, b, cx).into_any_element()
     }
 
@@ -464,12 +464,13 @@ impl ModManager {
                 let pasted = co.paste.clone();
                 let field = Self::field_box(("coop-paste", 0), pasted.is_some())
                     .cursor_pointer()
+                    .when(self.kb_is("coop-paste"), |d| d.border_color(c(LINE)))
                     .hover(|s| s.border_color(c(LINE)))
-                    .on_mouse_down(MouseButton::Left, Self::press(cx, |this, _, cx| this.paste_id(cx)))
                     .child(match &pasted {
                         Some(id) => div().font_family("Consolas").child(id.clone()),
                         None => div().text_color(c(MUTED)).child("CLICK TO PASTE YOUR FRIEND'S NETWORK ID"),
                     });
+                let field = self.nav("coop-paste", field, cx, |this, _, cx| this.paste_id(cx));
                 let field = Self::tipped("coop-paste", "Pastes the 16-character network id your friend copied from their card.", field, cx);
                 body = body
                     .child(
@@ -553,10 +554,11 @@ impl ModManager {
             .border_b_1()
             .border_color(c(LINE))
             .cursor_pointer()
+            .when(self.kb_is("coop-head"), |d| d.text_color(c(LINE)))
             .hover(|s| s.text_color(c(LINE)))
-            .on_mouse_down(MouseButton::Left, Self::press(cx, |this, _, cx| this.toggle_coop(cx)))
             .child(div().flex().items_center().gap(px(10.)).text_size(px(22.)).child(div().w(px(30.)).flex().justify_center().child(self.chevron("fold:coop", open, -90., 0., 16., MUTED))).child("PLAY WITH A FRIEND"))
             .children(summary.map(|(t, col)| div().text_size(px(14.)).text_color(c(col)).child(t)));
+        let head = self.nav("coop-head", head, cx, |this, _, cx| this.toggle_coop(cx));
         let head = Self::tipped("coop-head", "Co-op over the internet without accounts: one player hosts and sends the network id, the other joins with it.", head, cx);
         let mut card = div().flex().flex_col().flex_shrink_0().mb(px(18.)).child(head);
         if open {

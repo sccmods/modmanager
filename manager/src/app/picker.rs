@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -299,7 +300,7 @@ impl ModManager {
         }
     }
 
-    fn pick_item(&mut self, i: usize) {
+    pub(super) fn pick_item(&mut self, i: usize) {
         self.dl.selected = i;
         self.dl.version = None;
         self.dl.page_scroll.reset();
@@ -486,12 +487,19 @@ impl ModManager {
             .gap(px(10.))
             .cursor_pointer()
             .border_1()
-            .border_color(c(if open { RED } else { FIELD_BORDER }))
-            .text_color(c(if open { TEXT } else { MUTED }))
+            .border_color(c(if open { RED } else if self.kb_is("downloads-open") { LINE } else { FIELD_BORDER }))
+            .text_color(c(if open || self.kb_is("downloads-open") { TEXT } else { MUTED }))
             .hover(|s| s.border_color(c(LINE)).text_color(c(TEXT)))
-            .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, cx| if open { this.close_overlay() } else { this.open_downloads(cx) }))
             .child(div().text_size(px(28.)).line_height(px(28.)).child("+"))
             .when(n > 0, |d| d.child(div().px(px(6.)).bg(c(RED)).text_color(c(TEXT)).text_size(px(14.)).child(format!("{n} UPDATE{}", if n == 1 { "" } else { "S" }))));
+        let el = self.nav("downloads-open", el, cx, move |this, window, cx| {
+            if this.dl.open && !this.saves_open {
+                this.close_overlay();
+            } else {
+                this.open_downloads(cx);
+                this.focus_key(&format!("dl-{}", this.dl.selected), window, cx);
+            }
+        });
         Self::tipped("downloads-open", "Download mods, tools and updates from their GitHub releases.", el, cx)
     }
 
@@ -527,21 +535,32 @@ impl ModManager {
             .child(div().relative().min_w_0().truncate().child(item.title.clone()))
             .child(div().relative().child(right))
             .when(upd.is_some() && !selected, |d| d.border_l_2().border_color(c(RED)));
+        let acts = super::nav::Acts {
+            press: Some(Rc::new(move |this: &mut Self, window: &mut gpui::Window, cx: &mut Context<Self>| {
+                this.pick_item(i);
+                this.side(1, window, cx);
+            })),
+            ..Default::default()
+        };
+        let el = self.nav_keys(key.clone(), el, cx, acts);
         // Where it comes from goes in the tooltip, after what it is.
         let tip = crate::schema::intern(&format!("{} (github.com/{})", item.tip, item.home));
-        Self::hov(key, tip, el, cx)
+        self.hov(key, tip, el, cx)
     }
 
     pub(super) fn action_button(
-        id: impl Into<gpui::ElementId>,
+        &self,
+        id: impl Into<SharedString>,
         label: String,
         enabled: bool,
         primary: bool,
         cx: &mut Context<Self>,
         on: impl Fn(&mut Self, &mut gpui::Window, &mut Context<Self>) + 'static,
     ) -> gpui::Stateful<gpui::Div> {
-        div()
-            .id(id)
+        let id = id.into();
+        let lit = enabled && self.kb_is(&id);
+        let el = div()
+            .id(id.clone())
             .px(px(16.))
             .h(px(36.))
             .flex()
@@ -550,10 +569,11 @@ impl ModManager {
             .text_size(px(18.))
             .map(|d| match (enabled, primary) {
                 (false, _) => d.bg(c(ROW)).text_color(c(DIM)),
-                (true, true) => d.bg(c(RED)).cursor_pointer().hover(|s| s.bg(c(RED_HOVER))).on_mouse_down(MouseButton::Left, Self::press(cx, on)),
-                (true, false) => d.bg(c(ROW_HOVER)).cursor_pointer().hover(|s| s.bg(c(RED))).on_mouse_down(MouseButton::Left, Self::press(cx, on)),
+                (true, true) => d.bg(c(if lit { RED_HOVER } else { RED })).cursor_pointer().hover(|s| s.bg(c(RED_HOVER))),
+                (true, false) => d.bg(c(if lit { RED } else { ROW_HOVER })).cursor_pointer().hover(|s| s.bg(c(RED))),
             })
-            .child(label)
+            .child(label);
+        if enabled { self.nav(id, el, cx, on) } else { el }
     }
 
     /// The selected item: its versions, install / remove, progress. Its name and what it is are in
@@ -596,6 +616,8 @@ impl ModManager {
                         a.size as f64 / 1_048_576.
                     ));
                     let group = SharedString::from(format!("ver-g{vi}"));
+                    let vkey = format!("ver:{vi}");
+                    let lit = self.kb_is(&vkey);
                     let chip = div()
                         .id(("ver", vi))
                         .group(group.clone())
@@ -605,14 +627,14 @@ impl ModManager {
                         .gap(px(10.))
                         .text_size(px(16.))
                         .cursor_pointer()
-                        .when(!on, |d| d.text_color(c(MUTED)).hover(|s| s.text_color(c(TEXT))))
-                        .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, _| {
-                            this.dl.version = Some(tag.clone());
-                            this.kick("ver");
-                        }))
-                        .child(self.mark(&group, "ver", on, true))
+                        .when(!on && !lit, |d| d.text_color(c(MUTED)).hover(|s| s.text_color(c(TEXT))))
+                        .child(self.mark(&group, "ver", on, true, lit))
                         .child(label)
                         .when(here, |d| d.child(div().text_size(px(13.)).text_color(c(GREEN)).child("INSTALLED")));
+                    let chip = self.nav(vkey, chip, cx, move |this, _, _| {
+                        this.dl.version = Some(tag.clone());
+                        this.kick("ver");
+                    });
                     chips = chips.child(Self::tipped(SharedString::from(format!("ver-{i}-{vi}")), tip, chip, cx));
                 }
                 panel = panel.child(chips);
@@ -630,11 +652,11 @@ impl ModManager {
         let menu_same = item.kind == Kind::Menu && chosen.as_deref().is_some_and(|t| !catalog::newer(t, env!("CARGO_PKG_VERSION")) && !catalog::newer(env!("CARGO_PKG_VERSION"), t));
         let can_install = chosen.is_some() && !busy && !menu_same && (item.kind == Kind::Menu || !self.running);
         let tag = chosen.clone();
-        let mut actions = div().flex().gap(px(8.)).mt(px(8.)).child(Self::action_button("dl-install", label, can_install, true, cx, move |this, _, cx| {
+        let mut actions = div().flex().gap(px(8.)).mt(px(8.)).child(self.action_button("dl-install", label, can_install, true, cx, move |this, _, cx| {
             this.install_item(i, tag.clone(), cx)
         }));
         if tracked && item.kind != Kind::Menu {
-            actions = actions.child(Self::action_button("dl-remove", "REMOVE".into(), !busy && !self.running, false, cx, move |this, _, _| this.remove_item(i)));
+            actions = actions.child(self.action_button("dl-remove", "REMOVE".into(), !busy && !self.running, false, cx, move |this, _, _| this.remove_item(i)));
         }
         panel = panel.child(actions);
         if self.running && item.kind != Kind::Menu {
@@ -660,16 +682,21 @@ impl ModManager {
                     done as f64 / 1_048_576.,
                     total as f64 / 1_048_576.
                 )).child(
-                    div()
-                        .id("dl-cancel")
-                        .cursor_pointer()
-                        .hover(|s| s.text_color(c(TEXT)))
-                        .on_mouse_down(MouseButton::Left, Self::press(cx, |this, _, _| {
+                    self.nav(
+                        "dl-cancel",
+                        div()
+                            .id("dl-cancel")
+                            .cursor_pointer()
+                            .when(self.kb_is("dl-cancel"), |d| d.text_color(c(TEXT)))
+                            .hover(|s| s.text_color(c(TEXT)))
+                            .child("CANCEL"),
+                        cx,
+                        |this, _, _| {
                             if let Some(j) = &this.dl.job {
                                 j.cancel.store(true, Ordering::Relaxed);
                             }
-                        }))
-                        .child("CANCEL"),
+                        },
+                    ),
                 ));
         }
         (panel.into_any_element(), shown_error)
@@ -698,15 +725,14 @@ impl ModManager {
             .flex_shrink_0()
             .items_center()
             .justify_center()
-            .bg(c(ROW))
-            .when(!d.loading, |el| {
-                el.cursor_pointer().hover(|s| s.bg(c(ROW_HOVER))).on_mouse_down(MouseButton::Left, Self::press(cx, |this, _, cx| this.refresh_downloads(cx)))
-            })
+            .bg(c(if !d.loading && self.kb_is("dl-refresh") { ROW_HOVER } else { ROW }))
+            .when(!d.loading, |el| el.cursor_pointer().hover(|s| s.bg(c(ROW_HOVER))))
             .child(icon);
+        let refresh = if d.loading { refresh } else { self.nav("dl-refresh", refresh, cx, |this, _, cx| this.refresh_downloads(cx)) };
         let refresh = Self::tipped("dl-refresh", if d.loading { "Checking GitHub..." } else { "Check GitHub again." }, refresh, cx);
         let mut row = div().flex().gap(px(6.)).mt(px(8.)).pr(px(6.)).justify_end();
         if n > 0 {
-            let all = Self::action_button("dl-update-all", format!("UPDATE ALL ({n})"), d.job.is_none() && !self.running, true, cx, |this, _, cx| this.update_all(cx));
+            let all = self.action_button("dl-update-all", format!("UPDATE ALL ({n})"), d.job.is_none() && !self.running, true, cx, |this, _, cx| this.update_all(cx));
             row = row.child(all.flex_1().justify_center());
         }
         row.child(refresh)
@@ -739,10 +765,10 @@ impl ModManager {
         if own_failed || d.client.token.is_some() {
             let paste_tip = "Copy a GitHub token with read access to the repo's releases, then press this. It is kept in SCCModManager.ini next to this program.";
             let mut row = div().flex().gap(px(8.)).mt(px(24.));
-            let paste = Self::action_button("dl-token", "PASTE GITHUB TOKEN".into(), true, false, cx, |this, _, cx| this.paste_token(cx));
+            let paste = self.action_button("dl-token", "PASTE GITHUB TOKEN".into(), true, false, cx, |this, _, cx| this.paste_token(cx));
             row = row.child(Self::tipped("dl-token", paste_tip, paste, cx));
             if d.client.token.is_some() {
-                row = row.child(Self::action_button("dl-token-forget", "FORGET TOKEN".into(), true, false, cx, |this, _, cx| this.forget_token(cx)));
+                row = row.child(self.action_button("dl-token-forget", "FORGET TOKEN".into(), true, false, cx, |this, _, cx| this.forget_token(cx)));
             }
             detail = detail.child(row);
         }
@@ -776,7 +802,7 @@ impl ModManager {
                     .child(div().id("dl-list").flex_1().min_h(px(0.)).overflow_y_scroll().track_scroll(&d.list_scroll.handle).child(list))
                     .child(self.picker_tools(cx)),
             )
-            .child(div().id("dl-detail").flex_1().min_w(px(0.)).h_full().overflow_y_scroll().track_scroll(&d.page_scroll.handle).child(detail))
+            .child(self.nav_area("#detail", div().id("dl-detail").flex_1().min_w(px(0.)).h_full().overflow_y_scroll().track_scroll(&d.page_scroll.handle).child(detail), cx))
     }
 }
 

@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use gpui::{div, prelude::*, px, Context, MouseButton, PathPromptOptions, SharedString};
+use gpui::{div, prelude::*, px, Context, PathPromptOptions, SharedString};
 
 use super::view::*;
 use super::{picker, ModManager};
@@ -131,11 +131,11 @@ impl ModManager {
             .text_size(px(17.))
             .cursor_pointer()
             .border_1()
-            .border_color(c(if open { RED } else { FIELD_BORDER }))
-            .text_color(c(if open { TEXT } else { MUTED }))
+            .border_color(c(if open { RED } else if self.kb_is("saves-open") { LINE } else { FIELD_BORDER }))
+            .text_color(c(if open || self.kb_is("saves-open") { TEXT } else { MUTED }))
             .hover(|s| s.border_color(c(LINE)).text_color(c(TEXT)))
-            .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, _| if open { this.close_overlay() } else { this.open_saves() }))
             .child("SAVES");
+        let el = self.nav("saves-open", el, cx, |this, _, _| if this.saves_open { this.close_overlay() } else { this.open_saves() });
         Self::tipped(
             "saves-open",
             "Backups of your saves and game settings, made before every PLAY, install, update and removal when they have changed. The newest 20 are kept.",
@@ -164,7 +164,7 @@ impl ModManager {
         let p = self.save_paths.as_ref();
         let looking = if p.is_none() { "LOOKING..." } else { "NOT FOUND: PICK THE FOLDER" };
         let user_ini = p.and_then(|p| p.user_ini.as_ref()).filter(|f| f.is_file());
-        let pick = Self::action_button("saves-pick", "CHANGE".into(), true, false, cx, |this, _, cx| this.pick_save_folder(cx));
+        let pick = self.action_button("saves-pick", "CHANGE".into(), true, false, cx, |this, _, cx| this.pick_save_folder(cx));
         let pick = Self::tipped("saves-pick", "Choose the folder that holds your saves (1.save, 2.save ...) if the one found is wrong or none was found.", pick, cx);
         panel = panel
             .child(Self::path_line("SAVE FOLDER", p.and_then(|p| p.saves.as_ref()), looking).child(pick))
@@ -176,7 +176,7 @@ impl ModManager {
         let can = !self.running && !self.busy;
         for (i, b) in self.backups.iter().enumerate() {
             let name = b.name.clone();
-            let restore = Self::action_button(("saves-restore", i), "RESTORE".into(), can, false, cx, move |this, _, cx| this.restore_saves(name.clone(), cx));
+            let restore = self.action_button(format!("saves-restore-{i}"), "RESTORE".into(), can, false, cx, move |this, _, cx| this.restore_saves(name.clone(), cx));
             let row = div()
                 .relative()
                 .flex()
