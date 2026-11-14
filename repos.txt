@@ -39,6 +39,7 @@ Surround sccmods/surround
 Sync sccmods/sync
 System sccmods/system
 Taser sccmods/taser
+Tinnitus sccmods/tinnitus
 Whistle sccmods/whistle
 Widescreen sccmods/widescreen
 Windowed sccmods/windowed
