@@ -535,7 +535,8 @@ inline int ChainCall5(DWORD site, DWORD orig, void* stub, void** next) {
 // A process-wide counter bumped on every map load (LoadMap's call 0x7A186A, before the viewport
 // layout and the player spawn). Shared by all mods through a named mapping; the first mod to ask
 // installs the hook. Use it instead of comparing LevelInfo pointers: a new map's LevelInfo can land
-// at the old address.
+// at the old address. It goes up after LoadMap's spawner inits (0x7A138A), so code running in those
+// inits still sees the previous map's value; checkpoint reloads don't change it.
 
 struct LevelShared {
     volatile LONG gen;
