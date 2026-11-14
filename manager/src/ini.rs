@@ -5,7 +5,8 @@
 //! (every byte maps to one char), so writing them back never changes untouched bytes.
 //!
 //! Lines starting with `;@` are mod manager annotations (see `schema.rs`), not description:
-//! `;@mod ...` describes the file, `;@section ...` the next section header, `;@ ...` the next key.
+//! `;@mod ...` describes the file, `;@preset ...` adds to its presets, `;@section ...` the next
+//! section header, `;@ ...` the next key.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -53,6 +54,10 @@ pub struct IniFile {
     pub entries: Vec<Entry>,
     /// `;@mod` annotation lines (text after `;@mod`).
     pub mod_meta: Vec<String>,
+    /// `;@preset` lines in file order (text after `;@preset`).
+    pub preset_meta: Vec<String>,
+    /// Line numbers (1-based) of `;@preset` lines with a key or header right below (no blank line).
+    pub preset_glued: Vec<usize>,
     /// Line numbers (1-based) of annotations that are not directly above what they describe.
     pub stray_meta: Vec<usize>,
     lines: Vec<String>,
@@ -114,6 +119,8 @@ impl IniFile {
             sections: Vec::new(),
             entries: Vec::new(),
             mod_meta: Vec::new(),
+            preset_meta: Vec::new(),
+            preset_glued: Vec::new(),
             stray_meta: Vec::new(),
             lines: Vec::new(),
             eol,
@@ -124,6 +131,9 @@ impl IniFile {
         // Annotations waiting for their key / section header: (line index, text).
         let mut key_meta: Vec<(usize, String)> = Vec::new();
         let mut sec_meta: Vec<(usize, String)> = Vec::new();
+        // `;@preset` lines not yet ended by a blank line: a key or header right below one is an error
+        // (other readers would take them as that key's annotations).
+        let mut preset_open: Vec<usize> = Vec::new();
         let mut seen_content = false;
 
         for (i, line) in lines.iter().enumerate() {
@@ -135,11 +145,15 @@ impl IniFile {
                 }
                 pending.clear();
                 ini.stray_meta.extend(key_meta.drain(..).chain(sec_meta.drain(..)).map(|(n, _)| n + 1));
+                preset_open.clear();
                 continue;
             }
             if let Some(a) = t.strip_prefix(";@") {
                 if let Some(m) = a.strip_prefix("mod") {
                     ini.mod_meta.push(m.trim().to_string());
+                } else if let Some(m) = a.strip_prefix("preset") {
+                    ini.preset_meta.push(m.trim().to_string());
+                    preset_open.push(i);
                 } else if let Some(m) = a.strip_prefix("section") {
                     sec_meta.push((i, m.trim().to_string()));
                 } else {
@@ -151,6 +165,7 @@ impl IniFile {
                 pending.push(c.trim_end().to_string());
                 continue;
             }
+            ini.preset_glued.extend(preset_open.drain(..).map(|n| n + 1));
             if t.starts_with('[') {
                 if let Some(end) = t.find(']') {
                     if !seen_content && ini.header.is_empty() && ini.sections.is_empty() && !pending.is_empty() {

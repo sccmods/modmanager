@@ -13,6 +13,8 @@ mod ini;
 mod mods;
 #[path = "../schema.rs"]
 mod schema;
+#[path = "../text.rs"]
+mod text;
 
 use std::path::PathBuf;
 
@@ -54,7 +56,8 @@ fn main() {
                 bad += 1;
             }
             Ok(ini) => {
-                let problems = schema::check(&ini);
+                let mut problems = schema::check(&ini);
+                problems.extend(schema::check_shipped(&ini));
                 if problems.is_empty() {
                     println!("{}: ok", f.display());
                 } else {

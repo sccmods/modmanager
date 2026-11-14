@@ -25,6 +25,7 @@ mod guard;
 mod live;
 mod nav;
 mod picker;
+mod presets;
 mod profiles;
 pub(crate) mod view;
 

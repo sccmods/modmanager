@@ -43,6 +43,20 @@
 //! `;@section` goes directly above a `[Section]` header: `title="..."` renames it, `hide` hides the
 //! whole section (data tables), and its keys then need no `;@` lines. `local` makes every key in it
 //! local, `solo` makes every key in it solo.
+//! `;@preset` lines (anywhere, ended by a blank line) give the mod's presets: `name="..."` and
+//! `tip="..."` start one, then `Key=value` pairs set its values (`Section.Key=value` when the key is
+//! in more than one section; quote values with spaces). A preset can go on over several lines:
+//!
+//! ```ini
+//! ;@preset name="SUBTLE" tip="A light glow." Strength=50 Radius=2
+//! ;@preset name="STRONG" tip="A heavy glow."
+//! ;@preset Strength=150 Radius=4
+//! ```
+//!
+//! Every preset sets the same keys, the values fit their `;@` lines, and the file as shipped
+//! matches one of them (`check_shipped`): that one is the mod's default. The mod page shows them
+//! as a PRESET row with the one matching the current values marked.
+//!
 //! `;@mod` (anywhere) needs `title` and `tip`. Add the flag `server` if the mod changes the co-op
 //! simulation (AI, weapons, physics, rules: anything both players must match); it gets a server
 //! icon and its settings count towards the footer fingerprint (all but the `local` ones, and the
@@ -213,7 +227,7 @@ fn tokens(s: &str) -> Result<Words, String> {
         while it.next_if(|c| c.is_whitespace()).is_some() {}
         let Some(&first) = it.peek() else { return Ok(out) };
         let mut name = String::new();
-        while let Some(c) = it.next_if(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_') {
+        while let Some(c) = it.next_if(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
             name.push(c);
         }
         if name.is_empty() {
@@ -429,6 +443,7 @@ pub fn check(ini: &IniFile) -> Vec<String> {
             }
         }
     }
+    p.extend(check_presets(ini));
     for n in &ini.stray_meta {
         p.push(format!("line {n}: ;@ line is not directly above a key or [section] (no blank line in between)"));
     }
@@ -438,6 +453,164 @@ pub fn check(ini: &IniFile) -> Vec<String> {
         }
     }
     p
+}
+
+// ---------------------------------------------------------------------------------------------
+// Presets
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub struct Preset {
+    pub name: &'static str,
+    pub tip: &'static str,
+    /// (entry index, value) in the order written.
+    pub values: Vec<(usize, String)>,
+}
+
+/// The entry a preset's `Key` or `Section.Key` means: a key found in one section only, else
+/// `Section.Key`. Err: why it can't be used.
+fn preset_entry(ini: &IniFile, name: &str) -> Result<usize, String> {
+    // First occurrence of the key in each matching section.
+    let find = |sec: Option<&str>, key: &str| -> Vec<usize> {
+        let mut out: Vec<usize> = Vec::new();
+        for (i, e) in ini.entries.iter().enumerate() {
+            let fits = e.key.eq_ignore_ascii_case(key) && sec.is_none_or(|s| s.eq_ignore_ascii_case(&e.section));
+            if fits && !out.iter().any(|&j| ini.entries[j].section.eq_ignore_ascii_case(&e.section)) {
+                out.push(i);
+            }
+        }
+        out
+    };
+    let whole = find(None, name);
+    match whole.len() {
+        1 => return Ok(whole[0]),
+        0 => {}
+        _ => return Err(format!("'{name}' is in more than one section: write Section.{name}")),
+    }
+    if let Some((sec, key)) = name.split_once('.') {
+        if let [i] = find(Some(sec), key)[..] {
+            return Ok(i);
+        }
+    }
+    Err(format!("no key '{name}' in the file"))
+}
+
+/// Reads the `;@preset` lines. Problems go to `problems`.
+fn read_presets(ini: &IniFile, problems: &mut Vec<String>) -> Vec<Preset> {
+    let mut out: Vec<Preset> = Vec::new();
+    for line in &ini.preset_meta {
+        let words = match tokens(line) {
+            Ok(w) => w,
+            Err(e) => {
+                problems.push(format!(";@preset: {e}"));
+                continue;
+            }
+        };
+        if let Some((_, name)) = words.iter().find(|(n, _)| n == "name") {
+            let name = name.as_deref().unwrap_or("").trim();
+            if out.iter().any(|p| p.name.eq_ignore_ascii_case(name)) {
+                problems.push(format!(";@preset {name}: name given twice"));
+            }
+            out.push(Preset { name: intern(name), tip: "", values: Vec::new() });
+        }
+        let Some(p) = out.last_mut() else {
+            problems.push(";@preset: start with name=\"...\"".to_string());
+            continue;
+        };
+        let at = format!(";@preset {}", p.name);
+        for (n, v) in words {
+            match (n.as_str(), v) {
+                ("name", _) => {}
+                ("tip", Some(t)) => p.tip = intern(t.trim()),
+                (_, None) => problems.push(format!("{at}: '{n}' needs a value, like {n}=1")),
+                (_, Some(v)) => match preset_entry(ini, &n) {
+                    Ok(i) if p.values.iter().any(|(j, _)| *j == i) => problems.push(format!("{at}: '{n}' given twice")),
+                    Ok(i) => p.values.push((i, v)),
+                    Err(e) => problems.push(format!("{at}: {e}")),
+                },
+            }
+        }
+    }
+    out
+}
+
+/// The mod's presets (keys that can't be found are left out).
+pub fn presets(ini: &IniFile) -> Vec<Preset> {
+    read_presets(ini, &mut Vec::new())
+}
+
+/// Same setting value: equal text (any case) or the same number ("60" and "60.0").
+pub fn same_value(a: &str, b: &str) -> bool {
+    let (a, b) = (a.trim(), b.trim());
+    a.eq_ignore_ascii_case(b) || matches!((a.parse::<f64>(), b.parse::<f64>()), (Ok(x), Ok(y)) if x == y)
+}
+
+/// The preset all of whose values the file has now.
+pub fn active_preset(ini: &IniFile, presets: &[Preset]) -> Option<usize> {
+    presets.iter().position(|p| !p.values.is_empty() && p.values.iter().all(|(i, v)| same_value(&ini.entries[*i].value, v)))
+}
+
+fn check_presets(ini: &IniFile) -> Vec<String> {
+    let mut p = Vec::new();
+    for n in &ini.preset_glued {
+        p.push(format!("line {n}: ;@preset lines need a blank line before the next key or [section]"));
+    }
+    let presets = read_presets(ini, &mut p);
+    if presets.len() == 1 {
+        p.push(format!(";@preset {}: one preset alone; give at least two", presets[0].name));
+    }
+    let keys = |x: &Preset| {
+        let mut k: Vec<usize> = x.values.iter().map(|(i, _)| *i).collect();
+        k.sort_unstable();
+        k
+    };
+    for (n, pr) in presets.iter().enumerate() {
+        let at = format!(";@preset {}", pr.name);
+        if pr.name.is_empty() {
+            p.push(";@preset: name is empty".to_string());
+        }
+        if pr.tip.is_empty() {
+            p.push(format!("{at}: needs tip=\"...\""));
+        }
+        if pr.values.is_empty() {
+            p.push(format!("{at}: sets nothing"));
+        }
+        for (i, v) in &pr.values {
+            let e = &ini.entries[*i];
+            if !crate::text::valid_value(v) {
+                p.push(format!("{at}: [{}] {}: value '{v}' can't be saved", e.section, e.key));
+            }
+            if has(&section_words(ini, &e.section), "hide") {
+                continue;
+            }
+            // The value checks of the key's own `;@` line, run on the preset's value.
+            let mut probe = e.clone();
+            probe.value = v.clone();
+            let mut found = Vec::new();
+            annotated_rule(&probe, &mut found);
+            p.extend(found.into_iter().filter(|f| f.contains("value")).map(|f| format!("{at}: {f}")));
+        }
+        if n > 0 && keys(pr) != keys(&presets[0]) {
+            p.push(format!("{at}: sets other keys than {} (every preset sets the same ones)", presets[0].name));
+        }
+    }
+    p
+}
+
+/// A mod's INI as shipped: with presets, its values must be one of them (the default).
+#[allow(dead_code)] // used by check-ini and the tests
+pub fn check_shipped(ini: &IniFile) -> Vec<String> {
+    let presets = presets(ini);
+    if presets.len() < 2 || active_preset(ini, &presets).is_some() {
+        return Vec::new();
+    }
+    let off: Vec<String> = presets[0]
+        .values
+        .iter()
+        .filter(|(i, v)| !same_value(&ini.entries[*i].value, v))
+        .map(|(i, v)| format!("{} {v} (file {})", ini.entries[*i].key, ini.entries[*i].value))
+        .collect();
+    vec![format!("the values as shipped match no preset (the default must be one); {}: {}", presets[0].name, off.join(", "))]
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -720,6 +893,47 @@ F=1
     }
 
     #[test]
+    fn presets() {
+        let text = concat!(
+            ";@mod title=\"X\" tip=\"t\"\n",
+            ";@preset name=\"LOW\" tip=\"Less.\" Amount=50 B.On=0\n",
+            ";@preset name=\"HIGH\" tip=\"More.\"\n",
+            ";@preset Amount=150.0 B.On=1\n",
+            "\n[A]\n;@ label=\"AMOUNT\" field range=\"0..200\" tip=\"t\"\nAmount=150\n",
+            ";@ label=\"ON\" switch tip=\"t\"\nOn=1\n",
+            "[B]\n;@ label=\"ON\" switch tip=\"t\"\nOn=1\n",
+        );
+        let ini = parse(text);
+        assert!(check(&ini).is_empty(), "{:#?}", check(&ini));
+        assert!(check_shipped(&ini).is_empty());
+        let ps = super::presets(&ini);
+        assert_eq!(ps.iter().map(|p| p.name).collect::<Vec<_>>(), ["LOW", "HIGH"]);
+        assert_eq!(ps[1].values, [(0, "150.0".to_string()), (2, "1".to_string())]);
+        assert_eq!(active_preset(&ini, &ps), Some(1));
+        assert!(check_shipped(&parse(&text.replace("Amount=150\n", "Amount=10\n"))).len() == 1);
+
+        let bad = parse(concat!(
+            ";@mod title=\"X\" tip=\"t\"\n",
+            ";@preset name=\"LOW\" Amount=500 On=2 Nope=1\n",
+            ";@preset name=\"HIGH\" tip=\"t\" Amount=1\n",
+            "[A]\n;@ label=\"AMOUNT\" field range=\"0..200\" tip=\"t\"\nAmount=150\n",
+            "[B]\n;@ label=\"ON\" switch tip=\"t\"\nOn=1\n[C]\n;@ hide\nOn=1\n",
+        ));
+        let p = check(&bad);
+        let want = [
+            "line 2: ;@preset lines need a blank line",
+            ";@preset LOW: 'On' is in more than one section",
+            ";@preset LOW: no key 'Nope'",
+            ";@preset LOW: needs tip",
+            ";@preset LOW: [A] Amount: value 500 is outside range",
+        ];
+        for w in want {
+            assert!(p.iter().any(|x| x.starts_with(w)), "missing '{w}' in {p:#?}");
+        }
+        assert!(!p.iter().any(|x| x.contains("sets other keys")), "{p:#?}");
+    }
+
+    #[test]
     fn unannotated_files_use_builtin_rules() {
         let ini = parse("[MAIN]\nSkipIntro=1\nWindowedMode=1\nLiveReload=1\nLog=1\n");
         assert!(!annotated(&ini));
@@ -744,13 +958,17 @@ F=1
         let projects = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("mods");
         let mut files = mod_inis(scripts);
         let mut source = 0;
+        let mut bad = Vec::new();
         for d in std::fs::read_dir(&projects).into_iter().flatten().flatten() {
             let found = mod_inis(&d.path());
             source += found.len();
+            for f in &found {
+                let ini = IniFile::load(f).unwrap();
+                bad.extend(check_shipped(&ini).into_iter().map(|p| format!("{}: {p}", f.display())));
+            }
             files.extend(found);
         }
         assert!(source >= 30, "found only {source} INIs under {}", projects.display());
-        let mut bad = Vec::new();
         for f in &files {
             let ini = IniFile::load(f).unwrap();
             bad.extend(check(&ini).into_iter().map(|p| format!("{}: {p}", f.display())));

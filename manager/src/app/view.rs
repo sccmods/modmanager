@@ -1009,6 +1009,9 @@ impl ModManager {
         if let Some(err) = &self.ini_error {
             return outer.child(panel.child(div().text_color(c(ERROR)).child(err.clone())));
         }
+        if let Some(row) = self.preset_row(cx) {
+            panel = panel.child(row);
+        }
         let (basic, advanced): (Vec<_>, Vec<_>) = self.rows.iter().copied().partition(|(_, r)| r.vis != Vis::Advanced);
         let headers = |rows: &[(usize, Rule)]| self.ini.as_ref().is_some_and(|ini| sections(ini, rows).len() > 1);
         if self.rows.is_empty() {
