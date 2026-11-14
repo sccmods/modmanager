@@ -15,6 +15,7 @@ mod install;
 mod keys;
 mod laa;
 mod mods;
+mod profiles;
 mod net;
 mod saves;
 mod schema;

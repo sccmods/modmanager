@@ -25,6 +25,7 @@ mod guard;
 mod live;
 mod nav;
 mod picker;
+mod profiles;
 pub(crate) mod view;
 
 use view::{Smooth, FX, TIP_DELAY, TIP_WARM};
@@ -76,6 +77,8 @@ struct ModManager {
     need_game: bool,
     /// The SAVES page is open.
     saves_open: bool,
+    /// PROFILES page and the profile list.
+    prof: profiles::Profiles,
     /// Bumped on every page switch (restarts the page fade).
     page_gen: u64,
     /// Things that just changed, for their animations: key -> (animation id, when).
@@ -223,6 +226,7 @@ impl ModManager {
             loaded: HashSet::new(),
             need_game: !found,
             saves_open: false,
+            prof: Default::default(),
             page_gen: 0,
             fx: HashMap::new(),
             fx_n: 0,
@@ -282,6 +286,7 @@ impl ModManager {
         // Another folder's Guard report: its old crashes aren't news.
         self.guard = Default::default();
         self.scripts = self.system_dir.join("scripts");
+        self.prof = profiles::Profiles { store: crate::profiles::Store::load(&self.system_dir), ..Default::default() };
         self.dl = picker::Downloads::new(&self.system_dir);
         self.mods = mods::scan(&self.scripts);
         self.set_running(game::is_running(&self.system_dir));
@@ -390,12 +395,14 @@ impl ModManager {
         self.new_page();
         self.dl.open = false;
         self.saves_open = false;
+        self.prof.open = false;
     }
 
     /// Leaving a page: finish typing, close menus, scroll to the top, fade the new page in.
     pub(super) fn new_page(&mut self) {
         self.page_gen += 1;
         self.commit_edit();
+        self.commit_rename();
         self.open_choice = None;
         self.capture = None;
         self.menu = None;
@@ -466,13 +473,14 @@ impl ModManager {
     }
 
     fn select(&mut self, i: usize) {
-        if self.selected == Some(i) && !self.dl.open && !self.live.open && !self.saves_open {
+        if self.selected == Some(i) && !self.dl.open && !self.live.open && !self.saves_open && !self.prof.open {
             return;
         }
         self.new_page();
         self.dl.open = false;
         self.live.open = false;
         self.saves_open = false;
+        self.prof.open = false;
         self.live.drag = None;
         self.selected = Some(i);
         self.show_advanced = false;
@@ -739,6 +747,11 @@ impl ModManager {
             cx.notify();
             return;
         }
+        if self.prof.edit.is_some() && self.rename_key(ev) {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if self.search.on {
             self.search_key(ev, window, cx);
             cx.stop_propagation();
@@ -750,7 +763,7 @@ impl ModManager {
                 self.open_choice = None;
                 self.menu = None;
                 true
-            } else if ks.key == "escape" && (self.dl.open || self.saves_open) {
+            } else if ks.key == "escape" && (self.dl.open || self.saves_open || self.prof.open) {
                 self.close_overlay();
                 if let Some(k) = self.list_key() {
                     self.focus_key(&k, window, cx);

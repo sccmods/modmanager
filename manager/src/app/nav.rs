@@ -274,7 +274,9 @@ impl ModManager {
 
     /// The list entry for the page that is open.
     pub(super) fn list_key(&self) -> Option<String> {
-        Some(if self.saves_open {
+        Some(if self.prof.open {
+            "prof-open".into()
+        } else if self.saves_open {
             "saves-open".into()
         } else if self.dl.open {
             "downloads-open".into()
@@ -286,7 +288,7 @@ impl ModManager {
     }
 
     fn in_list(k: &str) -> bool {
-        matches!(k, "search" | "live-open" | "downloads-open" | "saves-open") || k.starts_with("mod-")
+        matches!(k, "search" | "prof-open" | "live-open" | "downloads-open" | "saves-open") || k.starts_with("mod-")
     }
 
     fn is_picker_row(k: &str) -> bool {

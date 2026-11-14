@@ -172,13 +172,14 @@ impl ModManager {
     pub(super) fn open_saves(&mut self) {
         self.new_page();
         self.dl.open = false;
+        self.prof.open = false;
         self.saves_open = true;
         self.backups = saves::list(&self.system_dir);
     }
 
     /// The SAVES button next to "+" under the mod list.
     pub(super) fn saves_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let open = self.saves_open;
+        let open = self.saves_open && !self.prof.open;
         let el = div()
             .id("saves-open")
             .px(px(14.))
@@ -193,7 +194,7 @@ impl ModManager {
             .text_color(c(if open || self.kb_is("saves-open") { TEXT } else { MUTED }))
             .hover(|s| s.border_color(c(LINE)).text_color(c(TEXT)))
             .child("SAVES");
-        let el = self.nav("saves-open", el, cx, |this, _, _| if this.saves_open { this.close_overlay() } else { this.open_saves() });
+        let el = self.nav("saves-open", el, cx, |this, _, _| if this.saves_open && !this.prof.open { this.close_overlay() } else { this.open_saves() });
         Self::tipped(
             "saves-open",
             "Backups of your saves and game settings, made before every PLAY, install, update and removal when they have changed. The newest 20 are kept.",

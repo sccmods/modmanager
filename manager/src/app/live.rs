@@ -203,11 +203,12 @@ impl ModManager {
     // ---- the page's data
 
     pub(super) fn open_live(&mut self) {
-        if !self.live.open || self.dl.open || self.saves_open {
+        if !self.live.open || self.dl.open || self.saves_open || self.prof.open {
             self.new_page();
         }
         self.dl.open = false;
         self.saves_open = false;
+        self.prof.open = false;
         self.live.open = true;
         self.refresh_live();
     }
@@ -372,7 +373,7 @@ impl ModManager {
 
     /// The MOD MENU entry at the top of the mod list.
     pub(super) fn live_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let on = self.live.open;
+        let on = self.live.open && !self.dl.open && !self.saves_open && !self.prof.open;
         let el = div()
             .id("live-open")
             .relative()

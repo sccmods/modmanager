@@ -557,7 +557,7 @@ impl ModManager {
 
     fn mod_row(&self, i: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let m = &self.mods[i];
-        let selected = self.selected == Some(i) && !self.live.open && !self.dl.open && !self.saves_open;
+        let selected = self.selected == Some(i) && !self.live.open && !self.dl.open && !self.saves_open && !self.prof.open;
         let key = SharedString::from(format!("mod-{i}"));
         let name = div()
             .id(("mod-name", i))
@@ -625,9 +625,10 @@ impl ModManager {
         if !self.mods.is_empty() {
             col = col.child(div().pr(px(6.)).mb(px(8.)).child(self.search_box(cx)));
         }
-        // MOD MENU (live settings of every mod), the divider, the mods, then downloads and saves.
+        // The profile, MOD MENU (live settings of every mod), the divider, the mods, then downloads and saves.
         if !self.mods.is_empty() {
             col = col
+                .child(div().pr(px(6.)).mb(px(3.)).child(self.profile_row(cx)))
                 .child(div().pr(px(6.)).child(self.live_row(cx)))
                 .child(div().h(px(2.)).my(px(8.)).mr(px(6.)).flex_shrink_0().bg(c(FIELD_BORDER)));
         }
@@ -1163,7 +1164,9 @@ impl ModManager {
 
     /// The page right of the list, faded in after each switch.
     fn render_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let page = if self.saves_open {
+        let page = if self.prof.open {
+            self.render_profiles(cx).into_any_element()
+        } else if self.saves_open {
             self.render_saves(cx).into_any_element()
         } else if self.dl.open {
             self.render_downloads(cx).into_any_element()

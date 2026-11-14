@@ -294,6 +294,7 @@ impl ModManager {
     pub(super) fn open_downloads(&mut self, cx: &mut Context<Self>) {
         self.new_page();
         self.saves_open = false;
+        self.prof.open = false;
         self.dl.open = true;
         if self.dl.fetched_at.is_none_or(|t| t.elapsed() > STALE) || !self.dl.errors.is_empty() {
             self.refresh_downloads(cx);
@@ -475,7 +476,7 @@ impl ModManager {
 
     /// The "+" button under the mod list (with the number of updates).
     pub(super) fn plus_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let open = self.dl.open && !self.saves_open;
+        let open = self.dl.open && !self.saves_open && !self.prof.open;
         let n = self.dl.update_count(&self.system_dir);
         let el = div()
             .id("downloads-open")
@@ -493,7 +494,7 @@ impl ModManager {
             .child(div().text_size(px(28.)).line_height(px(28.)).child("+"))
             .when(n > 0, |d| d.child(div().px(px(6.)).bg(c(RED)).text_color(c(TEXT)).text_size(px(14.)).child(format!("{n} UPDATE{}", if n == 1 { "" } else { "S" }))));
         let el = self.nav("downloads-open", el, cx, move |this, window, cx| {
-            if this.dl.open && !this.saves_open {
+            if this.dl.open && !this.saves_open && !this.prof.open {
                 this.close_overlay();
             } else {
                 this.open_downloads(cx);
