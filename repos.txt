@@ -25,6 +25,7 @@ NoDebrief sccmods/nodebrief
 NoKill sccmods/nokill
 NoMarkExecute sccmods/nomarkexecute
 NonLethal sccmods/nonlethal
+Propagation sccmods/propagation
 RadioGhost sccmods/radioghost
 Ragdoll sccmods/ragdoll
 RPC sccmods/rpc
