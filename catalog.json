@@ -27,6 +27,7 @@
       "tag": "scc",
       "asset": "SplinterCellConviction.FusionFix.zip",
       "files": [{ "from": "src/system/", "to": "" }],
+      "set": [{ "file": "scripts/SplinterCellConviction.FusionFix.ini", "section": "SPLITSCREEN", "key": "Enable", "value": "0" }],
       "detect": { "files": ["scripts/SplinterCellConviction.FusionFix.asi"] }
     },
     {

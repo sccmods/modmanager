@@ -151,6 +151,8 @@ const RULES: &[Rule] = &[
     Rule::new(FF, "*", "ServerAddr").l("LAN SERVER ADDRESS").adv().t("Address used for LAN play."),
     Rule::new(FF, "*", "FixLAN").l("FIX LAN").sw().adv().t("Makes LAN play work."),
     Rule::new(FF, "*", "LightSyncRGB").l("LOGITECH RGB LIGHTING").sw().adv().t("Logitech keyboard and mouse light up with the game."),
+    // Crashes the game at start-up; off on install (catalog.json).
+    Rule::new(FF, "SPLITSCREEN", "Enable").hide(),
     Rule::new(FF, "2InstanceSplitScreen", "Enable").l("TWO-WINDOW SPLIT SCREEN").sw().adv().t("Experimental: run two copies of the game for split screen."),
     Rule::new(FF, "*", "*").sw(),
 ];
