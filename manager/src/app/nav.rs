@@ -370,10 +370,11 @@ impl ModManager {
             "enter" => return run(&acts.press, self, window, cx),
             "space" => return run(if acts.space.is_some() { &acts.space } else { &acts.press }, self, window, cx),
             "delete" | "backspace" => return run(&acts.clear, self, window, cx),
+            // The caller's notify draws the first frame; the glide asks for the rest. (No
+            // request_animation_frame here: it panics outside a draw.)
             "pageup" | "pagedown" => {
                 let s = if self.dl.open { &mut self.dl.page_scroll } else { &mut self.page_scroll };
                 s.page(ks.key == "pagedown");
-                window.request_animation_frame();
             }
             "escape" => {
                 if !self.search.t.text().is_empty() {
