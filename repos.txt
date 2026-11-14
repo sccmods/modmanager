@@ -19,6 +19,7 @@ Loose sccmods/loose
 LoudTakedowns sccmods/loudtakedowns
 Magazines sccmods/magazines
 MaxQuality sccmods/maxquality
+MediaMix sccmods/mediamix
 MoreGuards sccmods/moreguards
 NoDebrief sccmods/nodebrief
 NoKill sccmods/nokill
