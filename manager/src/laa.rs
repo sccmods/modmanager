@@ -86,14 +86,30 @@ fn exe(system_dir: &Path) -> PathBuf {
     system_dir.join(game::GAME_EXE)
 }
 
+/// Access denied / sharing violation: another program has the file open.
+fn in_use(e: &std::io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(5 | 32))
+}
+
 /// Writes `data` to `to` through a temp file next to it, so a failed write leaves `to` as it was.
+/// A virus scan of the new file or a program reading `to` blocks the swap for a moment: retried
+/// for 3 s. Runs off the UI thread.
 fn replace(to: &Path, data: &[u8]) -> Result<(), String> {
     let tmp = to.with_extension("exe.tmp");
-    let r = fs::write(&tmp, data).and_then(|_| fs::rename(&tmp, to));
+    let mut r = fs::write(&tmp, data);
+    if r.is_ok() {
+        for n in 0.. {
+            r = fs::rename(&tmp, to);
+            match &r {
+                Err(e) if in_use(e) && n < 15 => std::thread::sleep(std::time::Duration::from_millis(200)),
+                _ => break,
+            }
+        }
+    }
     if r.is_err() {
         let _ = fs::remove_file(&tmp);
     }
-    r.map_err(|e| e.to_string())
+    r.map_err(|e| if in_use(&e) { "ANOTHER PROGRAM HAS IT OPEN".to_string() } else { e.to_string().to_uppercase() })
 }
 
 /// The game exe's flag now.
@@ -106,7 +122,7 @@ fn state(system_dir: &Path) -> State {
 /// same exe unpatched. Returns the state after.
 pub fn apply(system_dir: &Path, on: bool) -> Result<State, String> {
     let path = exe(system_dir);
-    let b = fs::read(&path).map_err(|e| format!("CAN'T READ THE GAME EXE: {e}"))?;
+    let b = fs::read(&path).map_err(|e| format!("CAN'T READ THE GAME EXE: {}", e.to_string().to_uppercase()))?;
     let now = state_of(&b);
     if now == State::Unknown || (now == State::On) == on {
         return Ok(now);
