@@ -279,6 +279,8 @@ impl ModManager {
     fn start(&mut self, cx: &mut Context<Self>) {
         self.need_game = false;
         self.selected = None;
+        // Another folder's Guard report: its old crashes aren't news.
+        self.guard = Default::default();
         self.scripts = self.system_dir.join("scripts");
         self.dl = picker::Downloads::new(&self.system_dir);
         self.mods = mods::scan(&self.scripts);
