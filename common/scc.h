@@ -1,7 +1,8 @@
 // scc.h - helpers shared by the Splinter Cell: Conviction ASI mods (header-only).
 //
-// Each function here is a verbatim copy of the one the mods used to carry, so including this header
-// changes no behaviour. A mod includes it after its system headers and pulls in what it uses by name:
+// Mods are independent: everything about other mods (overlap checks, shared hook sites, the shared
+// patch lock) lives here, never in a mod. A mod includes it after its system headers and pulls in
+// what it uses by name:
 //
 //   #define SCC_LOG_LOCK        // optional: Log() serialises on g_logLock (the mod initialises it)
 //   #include "scc.h"
@@ -255,6 +256,80 @@ inline int SystemDetectionReplaced(char* why, size_t n) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Other mods
+// ---------------------------------------------------------------------------------------------
+// A mod never names or detects another mod itself. It asks DoneByOther whether its job is
+// already done by something installed, and hooks shared code through ChainCall6. Mods that
+// overlap are only known here.
+
+enum class Job {
+    PostFx,         // B&W filter / DoF / glow cue pixel-shader sites
+    Input,          // mouse and controller fixes
+    LooseFiles,     // loose-file loading, linear re-read fix
+    Widescreen,     // HUD box, PiP, cutscene bars and FOV
+    WindowedHooks,  // windowed-mode game patches (display, focus)
+    Splitscreen,    // offline split screen
+    LanNetwork,     // LAN socket handling
+    SystemFixes,    // the start-up fixes, all of them
+    LanSystemFixes, // the start-up fixes a LAN fix also does
+    CpuAffinity,    // process CPU affinity
+    PreciseSleep,   // Sleep resolution
+};
+
+// Fusion Fix's ASI (scripts\ or next to the exe) into out; false when it is not installed.
+inline bool FusionFixAsi(char* out, size_t n) {
+    char d[MAX_PATH];
+    ExeDir(d, MAX_PATH);
+    snprintf(out, n, "%s\\scripts\\SplinterCellConviction.FusionFix.asi", d);
+    if (IsFile(out)) return true;
+    snprintf(out, n, "%s\\SplinterCellConviction.FusionFix.asi", d);
+    return IsFile(out) || GetModuleHandleA("SplinterCellConviction.FusionFix.asi");
+}
+
+// Fusion Fix with its own split screen on ([SPLITSCREEN] Enable in the INI next to its ASI).
+inline bool FusionSplitscreenOn() {
+    char p[MAX_PATH];
+    if (!FusionFixAsi(p, sizeof(p))) return false;
+    if (char* dot = strrchr(p, '.')) strcpy_s(dot, p + sizeof(p) - dot, ".ini");
+    return GetPrivateProfileIntA("SPLITSCREEN", "Enable", 0, p) != 0;
+}
+
+// Name of an installed mod that already does job (for the log), or null. Checked once per call;
+// cache the answer if it is asked often.
+inline const char* DoneByOther(Job job) {
+    char why[96];
+    bool fusion = FusionFixPresent();
+    switch (job) {
+        case Job::Splitscreen:
+            return FusionSplitscreenOn() ? "Fusion Fix" : nullptr;
+        case Job::LanNetwork:
+        case Job::LanSystemFixes:
+        case Job::CpuAffinity:
+            if (SystemDetectionReplaced(why, sizeof(why)) == 2) return "scc-lan-fix";
+            return fusion ? "Fusion Fix" : nullptr;
+        case Job::PreciseSleep:
+            return SystemDetectionReplaced(why, sizeof(why)) == 2 ? "scc-lan-fix" : nullptr;
+        default:
+            return fusion ? "Fusion Fix" : nullptr;
+    }
+}
+
+// For a LAN fix that may hook the game's sockets after start-up: the name of a mod that now owns
+// one of the given IAT slots (or was loaded late), or null. Cheap enough to poll every few seconds.
+inline const char* LanNetworkTakenNow(const DWORD* iatSlots, int n) {
+    if (GetModuleHandleA("SplinterCellConviction.FusionFix.asi")) return "Fusion Fix";
+    HMODULE sd = GetModuleHandleA("systemdetection.dll");
+    if (!sd) return nullptr;
+    for (int i = 0; i < n; ++i) {
+        HMODULE m = nullptr;
+        GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           static_cast<LPCSTR>(*reinterpret_cast<void**>(iatSlots[i])), &m);
+        if (m == sd) return "scc-lan-fix";
+    }
+    return nullptr;
+}
+
+// ---------------------------------------------------------------------------------------------
 // Code patching
 // ---------------------------------------------------------------------------------------------
 
@@ -395,6 +470,29 @@ inline bool WriteCodeAtomic(DWORD at, const void* bytes, size_t n) {
     VirtualProtect(reinterpret_cast<void*>(at), n, old, &old);
     FlushInstructionCache(proc, reinterpret_cast<void*>(at), n);
     return true;
+}
+
+// Hooks a 6-byte call site with "E8 <rel32 to stub> 90". The site holds the original 6 bytes
+// (orig), this stub already, or another mod's "E8 <rel32> 90" stub with the same signature. *next
+// gets that stub (call it instead of the original) or null for the original call; it is set before
+// the write. Check and write happen under PatchLock, so any number of mods hooking one site, in any
+// load order or at once, all stay in the chain.
+// Returns 1 hooked, 2 already ours, 0 unexpected bytes (nothing written), -1 write failed.
+inline int ChainCall6(BYTE* site, const BYTE* orig, void* stub, void** next) {
+    PatchLock lock;
+    DWORD at = reinterpret_cast<DWORD>(site), me = reinterpret_cast<DWORD>(stub);
+    if (site[0] == 0xE8 && site[5] == 0x90) {
+        DWORD to = at + 5 + *reinterpret_cast<const DWORD*>(site + 1);
+        if (to == me) return 2;
+        *next = reinterpret_cast<void*>(to);
+    } else if (memcmp(site, orig, 6) == 0) {
+        *next = nullptr;
+    } else {
+        return 0;
+    }
+    BYTE code[6] = {0xE8, 0, 0, 0, 0, 0x90};
+    *reinterpret_cast<DWORD*>(code + 1) = me - (at + 5);
+    return WriteCodeAtomic(at, code, sizeof(code)) ? 1 : -1;
 }
 
 }  // namespace scc
