@@ -603,7 +603,7 @@ impl ModManager {
                 .child(self.row_wide(id))
                 .child(div().w(relative(0.42)).flex_shrink_0().text_size(px(19.)).child(schema::label(&rule, en)))
                 .child(div().flex_1().min_w(px(0.)).flex().child(self.value_control(id, &rule, &en.value, cx)));
-            rows = rows.child(Self::tipped(SharedString::from(format!("row-{id}")), rule.tip, row, cx));
+            rows = rows.child(Self::tipped(SharedString::from(format!("row-{id}")), self.row_tip(id, &rule), row, cx));
             if let (Ctl::Choice(opts), true) = (rule.ctl, self.open_choice == Some(id)) {
                 rows = rows.child(self.option_list(id, opts, &en.value, cx));
             }

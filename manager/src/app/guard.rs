@@ -1,8 +1,9 @@
 //! Conviction.Guard's findings in the mod list: a CRASH tag on the mod that crashed the game last
-//! time, a CLASH tag on two switched-on mods that change the same game code, and a footer note
-//! when a crash happens while the manager is open.
+//! time, a CLASH tag on two switched-on mods that change the same game code, a KEYS tag (and a red
+//! key field) where two switched-on mods use the same hotkey, and a footer note when a crash
+//! happens while the manager is open.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -11,6 +12,9 @@ use gpui::{div, prelude::*, px, AnyElement, Context};
 use super::view::*;
 use super::ModManager;
 use crate::guard::{self, Crash, Report, Why};
+use crate::ini::IniFile;
+use crate::keys;
+use crate::schema::{self, Ctl};
 
 #[derive(Default)]
 pub(super) struct GuardState {
@@ -23,6 +27,12 @@ pub(super) struct GuardState {
     boot_pid: Option<u32>,
     /// Process whose crash the footer announced.
     told_pid: u32,
+    /// Hotkeys another switched-on mod also uses: (mod, section, key) lowercase -> tooltip.
+    key_fields: HashMap<(String, String, String), &'static str>,
+    /// Mods with such a hotkey: mod lowercase -> tooltip of its first one.
+    key_mods: HashMap<String, &'static str>,
+    /// What the hotkeys were last worked out from: each mod's on / off and INI time and size.
+    key_sig: Vec<(bool, Option<(std::time::SystemTime, u64)>)>,
 }
 
 /// Tooltips are `&'static str`: each distinct text is kept once.
@@ -125,13 +135,87 @@ impl ModManager {
         }
         let c = self.guard.report.clashes.iter().find(|c| {
             (c.first.eq_ignore_ascii_case(&m.name) && self.mod_on(&c.second)) || (c.second.eq_ignore_ascii_case(&m.name) && self.mod_on(&c.first))
-        })?;
-        let tip = if c.first.eq_ignore_ascii_case(&m.name) {
-            format!("{} overwrites game code this mod changed. Turn one of them off.", self.title_of(&c.second))
-        } else {
-            format!("Overwrites game code {} changed. Turn one of them off.", self.title_of(&c.first))
-        };
-        Some(("CLASH", intern(tip)))
+        });
+        if let Some(c) = c {
+            let tip = if c.first.eq_ignore_ascii_case(&m.name) {
+                format!("{} overwrites game code this mod changed. Turn one of them off.", self.title_of(&c.second))
+            } else {
+                format!("Overwrites game code {} changed. Turn one of them off.", self.title_of(&c.first))
+            };
+            return Some(("CLASH", intern(tip)));
+        }
+        self.guard.key_mods.get(&m.name.to_ascii_lowercase()).map(|t| ("KEYS", *t))
+    }
+
+    /// Finds hotkeys bound in two switched-on mods. Reads the INIs: call it when the fingerprint
+    /// changes, never while drawing.
+    pub(super) fn refresh_key_clashes(&mut self) {
+        // key -> (mod, section, ini key, setting name)
+        let mut binds: HashMap<String, Vec<(usize, String, String, String)>> = HashMap::new();
+        for (mi, m) in self.mods.iter().enumerate() {
+            if !m.on() {
+                continue;
+            }
+            let Some(f) = m.ini.as_ref().and_then(|p| IniFile::load(p).ok()) else { continue };
+            for (i, r) in schema::rows(&m.name, &f) {
+                let e = &f.entries[i];
+                if r.ctl != Ctl::Key {
+                    continue;
+                }
+                if let Some(k) = keys::canon(&e.value) {
+                    binds.entry(k).or_default().push((mi, e.section.to_ascii_lowercase(), e.key.to_ascii_lowercase(), schema::label(&r, e)));
+                }
+            }
+        }
+        let (mut fields, mut mods) = (HashMap::new(), HashMap::new());
+        for (k, list) in &binds {
+            for a in list {
+                let Some(b) = list.iter().find(|b| b.0 != a.0) else { continue };
+                let tip = intern(format!("{} is also {} in {}. Change one of them.", keys::label(k), b.3, self.mods[b.0].title));
+                let name = self.mods[a.0].name.to_ascii_lowercase();
+                fields.insert((name.clone(), a.1.clone(), a.2.clone()), tip);
+                mods.entry(name).or_insert(tip);
+            }
+        }
+        self.guard.key_fields = fields;
+        self.guard.key_mods = mods;
+    }
+
+    /// Re-reads the hotkeys if a mod was switched or an INI changed (file metadata only otherwise).
+    /// True if they were re-read.
+    pub(super) fn key_clashes_tick(&mut self) -> bool {
+        let sig: Vec<_> = self
+            .mods
+            .iter()
+            .map(|m| {
+                let meta = m.ini.as_ref().and_then(|p| std::fs::metadata(p).ok());
+                (m.on(), meta.and_then(|x| Some((x.modified().ok()?, x.len()))))
+            })
+            .collect();
+        if sig == self.guard.key_sig {
+            return false;
+        }
+        self.guard.key_sig = sig;
+        self.refresh_key_clashes();
+        true
+    }
+
+    /// A settings row's tooltip: the clash for a hotkey another mod also uses, else the setting's.
+    pub(super) fn row_tip(&self, id: usize, rule: &schema::Rule) -> &'static str {
+        if rule.ctl == Ctl::Key {
+            if let Some(t) = self.key_clash(id) {
+                return t;
+            }
+        }
+        rule.tip
+    }
+
+    /// Tooltip if key setting `id` is also bound in another switched-on mod.
+    pub(super) fn key_clash(&self, id: usize) -> Option<&'static str> {
+        let m = &self.mods[self.mod_of(id)?];
+        let e = self.file(id)?.entries.get(super::live::split(id).1)?;
+        let k = (m.name.to_ascii_lowercase(), e.section.to_ascii_lowercase(), e.key.to_ascii_lowercase());
+        self.guard.key_fields.get(&k).copied()
     }
 
     pub(super) fn guard_tag(&self, i: usize, cx: &mut Context<Self>) -> Option<AnyElement> {

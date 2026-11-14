@@ -64,6 +64,16 @@ pub fn name(vk: u8) -> Option<String> {
     }
 }
 
+/// A stored key value in one spelling, for comparing bindings (None when unbound).
+pub fn canon(value: &str) -> Option<String> {
+    let v = value.trim();
+    if v.is_empty() || v == "0" || v.eq_ignore_ascii_case("none") {
+        return None;
+    }
+    let v = ALIASES.iter().find(|(a, _)| a.eq_ignore_ascii_case(v)).map(|(_, n)| *n).unwrap_or(v);
+    Some(v.to_ascii_lowercase())
+}
+
 /// How a stored key value reads on screen.
 pub fn label(value: &str) -> String {
     let v = value.trim();

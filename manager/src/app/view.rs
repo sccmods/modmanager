@@ -695,10 +695,12 @@ impl ModManager {
             )
             .child(svg().path("cross.svg").size(px(14.)).text_color(c(MUTED)));
         let clear = Self::tipped(SharedString::from(format!("unbind-{idx}")), "Unbind this key.", clear, cx);
+        let clash = if waiting || unbound { None } else { self.key_clash(idx) };
         let field = Self::field_box(("key", idx), waiting)
             .group(group)
             .relative()
             .cursor_pointer()
+            .when(clash.is_some(), |d| d.border_color(c(ERROR)))
             .when(!waiting && self.kb_is(&format!("k:{idx}")), |d| d.border_color(c(LINE)))
             .when(!waiting, |d| d.hover(|s| s.border_color(c(MUTED))))
             .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, cx| this.start_capture(idx, cx)))
@@ -895,7 +897,7 @@ impl ModManager {
                     .child(self.row_wide(idx))
                     .child(label)
                     .child(div().flex_1().min_w(px(0.)).flex().child(value));
-                panel = panel.child(Self::tipped(SharedString::from(format!("row-{idx}")), rule.tip, row, cx));
+                panel = panel.child(Self::tipped(SharedString::from(format!("row-{idx}")), self.row_tip(idx, &rule), row, cx));
                 if let (Ctl::Choice(opts), true) = (rule.ctl, self.open_choice == Some(idx)) {
                     panel = panel.child(self.option_list(idx, opts, &e.value, cx));
                 }

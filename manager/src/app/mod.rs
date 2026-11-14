@@ -351,7 +351,9 @@ impl ModManager {
     /// Recomputes the setup fingerprint. Returns true if it changed.
     fn refresh_fingerprint(&mut self) -> bool {
         let new = self.fp.compute(&self.scripts);
-        std::mem::replace(&mut self.fp_text, new) != self.fp_text
+        let changed = std::mem::replace(&mut self.fp_text, new) != self.fp_text;
+        // Key bindings aren't in the fingerprint: their own check.
+        self.key_clashes_tick() || changed
     }
 
     fn set_status(&mut self, s: impl Into<String>) {
@@ -563,6 +565,9 @@ impl ModManager {
         let cur = self.mod_of(id)?;
         let idx = live::split(id).1;
         for (mi, m) in self.mods.iter().enumerate() {
+            if mi != cur && !m.on() {
+                continue;
+            }
             let loaded;
             let ini = if mi == cur {
                 let Some(f) = self.file(id) else { continue };
