@@ -224,7 +224,10 @@ impl ModManager {
         let user_ini = p.and_then(|p| p.user_ini.as_ref()).filter(|f| f.is_file());
         let pick = self.action_button("saves-pick", "CHANGE".into(), true, false, cx, |this, _, cx| this.pick_save_folder(cx));
         let pick = Self::tipped("saves-pick", "Choose the folder that holds your saves (1.save, 2.save ...) if the one found is wrong or none was found.", pick, cx);
+        let game = self.action_button("game-pick", "CHANGE".into(), !self.running && !self.busy, false, cx, |this, _, cx| this.pick_game(cx));
+        let game = Self::tipped("game-pick", "Choose another Splinter Cell Conviction folder, or its src\\system folder (where Conviction_game.exe is).", game, cx);
         panel = panel
+            .child(Self::path_line("GAME FOLDER", Some(&self.system_dir), "").child(game))
             .child(Self::path_line("SAVE FOLDER", p.and_then(|p| p.saves.as_ref()), looking).child(pick))
             .child(Self::path_line("GAME SETTINGS", user_ini, if p.is_none() { "LOOKING..." } else { "NOT FOUND" }))
             .child(self.laa_line(cx))

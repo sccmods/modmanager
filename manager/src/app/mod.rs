@@ -278,6 +278,7 @@ impl ModManager {
     /// button can show how many updates there are).
     fn start(&mut self, cx: &mut Context<Self>) {
         self.need_game = false;
+        self.selected = None;
         self.scripts = self.system_dir.join("scripts");
         self.dl = picker::Downloads::new(&self.system_dir);
         self.mods = mods::scan(&self.scripts);
@@ -292,14 +293,20 @@ impl ModManager {
         }
     }
 
-    /// First run without the game found: a folder dialog; the game root, `src` or `src\system`
+    /// Folder dialog (first run, or CHANGE under SAVES); the game root, `src` or `src\system`
     /// is accepted and kept in SCCModManager.ini ([Game] SystemDir).
-    fn pick_game(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn pick_game(&mut self, cx: &mut Context<Self>) {
+        if self.running || self.busy {
+            return;
+        }
         let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(picked))) = rx.await else { return };
             let Some(dir) = picked.into_iter().next() else { return };
             this.update(cx, |this, cx| {
+                if this.running || this.busy {
+                    return;
+                }
                 match game::find_system(&dir) {
                     None => this.set_error(format!("NO {} IN THAT FOLDER", game::GAME_EXE.to_uppercase())),
                     Some(sys) => {
