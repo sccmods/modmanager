@@ -132,9 +132,9 @@ impl Fades {
     }
 }
 
-/// `rgb` solid on the left going to fully transparent on the right. The window is drawn into an
-/// 8-bit buffer, where a plain gradient this long shows bands, so the alpha is worked out in
-/// floating point and dithered (triangular noise, ~10-bit smoothness).
+/// `rgb` solid on the left fading to the window's black on the right, baked opaque. A dark grey
+/// spans only ~24 levels over the row, so the final colour (not the alpha, whose noise would round
+/// away when blended) is worked out in floating point and dithered (triangular noise).
 fn fade(rgb: u32, w: f32, h: f32, scale: f32) -> Arc<RenderImage> {
     let w = (w * scale).round().max(1.) as u32;
     let h = (h * scale).round().max(1.) as u32;
@@ -151,11 +151,11 @@ fn fade(rgb: u32, w: f32, h: f32, scale: f32) -> Arc<RenderImage> {
     for y in 0..h {
         for x in 0..w {
             let t = (x as f32 + 0.5) / w as f32;
-            let a = (1. - t) * 255.;
             let i = y.wrapping_mul(0x9E37_79B9) ^ x.wrapping_mul(0x85EB_CA6B);
             let noise = hash(i) + hash(i ^ 0x68E3_1DA4) - 1.;
-            let a = if a <= 0. { 0. } else { (a + noise).round().clamp(0., 255.) };
-            px.extend_from_slice(&[b, g, r, a as u8]); // gpui images are BGRA, straight alpha
+            // Same noise on every channel: no colour speckle. Zero channels stay zero.
+            let ch = |v: u8| if v == 0 { 0 } else { (v as f32 * (1. - t) + noise).round().clamp(0., 255.) as u8 };
+            px.extend_from_slice(&[ch(b), ch(g), ch(r), 255]); // gpui images are BGRA
         }
     }
     let buf = image::RgbaImage::from_raw(w, h, px).expect("fade image size");
