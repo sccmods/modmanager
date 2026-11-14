@@ -135,6 +135,34 @@ impl Fingerprint {
     }
 }
 
+/// Name, size and modified time of every file in `scripts\` and `scripts\Loose`, hashed: if it
+/// is the same as last time, nothing the fingerprint, hotkeys or settings pages read has changed.
+/// Folders (logs, sync) are left out, so a running game doesn't change it every second.
+pub fn disk_stamp(scripts: &Path) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut add = |name: &std::ffi::OsStr, m: &fs::Metadata| {
+        name.hash(&mut h);
+        m.len().hash(&mut h);
+        m.modified().ok().hash(&mut h);
+    };
+    for e in fs::read_dir(scripts).into_iter().flatten().flatten() {
+        if let Ok(m) = e.metadata() {
+            if m.is_file() {
+                add(&e.file_name(), &m);
+            }
+        }
+    }
+    let mut loose = Vec::new();
+    loose_walk(&scripts.join("Loose"), "", 0, &mut loose);
+    for (key, path) in &loose {
+        if let Ok(m) = fs::metadata(path) {
+            add(std::ffi::OsStr::new(key), &m);
+        }
+    }
+    h.finish()
+}
+
 const LOOSE_MAX_DEPTH: usize = 16;
 const LOOSE_MAX_KEY: usize = 400;
 /// Extensions ConvictionLoose treats as local (art, menus, fonts, video).

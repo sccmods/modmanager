@@ -41,8 +41,8 @@ pub(super) const ERROR: u32 = 0xff5555;
 pub(super) const TIP_DELAY: Duration = Duration::from_millis(500);
 /// Moving from one tip to the next within this shows the next one at once.
 pub(super) const TIP_WARM: Duration = Duration::from_millis(400);
-/// Length of the ease-out after each wheel step.
-pub(super) const SCROLL_TIME: Duration = Duration::from_millis(220);
+/// Scroll glide time constant: 89% of the way after 110 ms, settled by about 250 ms.
+pub(super) const SCROLL_TAU: Duration = Duration::from_millis(50);
 /// Length of the small UI animations (switches, ticks, folds, fades).
 pub(super) const FX: Duration = Duration::from_millis(160);
 
@@ -166,53 +166,74 @@ fn fade(rgb: u32, w: f32, h: f32, scale: f32) -> Arc<RenderImage> {
 // Smooth scrolling
 // ---------------------------------------------------------------------------------------------
 
-/// Wheel scrolling with an ease-out. Each wheel step drops whatever motion is left and starts a
-/// new ease from where the list is now.
+/// Wheel scrolling that glides to where the wheel has sent it. Each frame closes the same share
+/// of the distance left per unit of screen time, so speed never jumps when a notch lands mid-glide.
+/// Frames are timed by the vblank they show at (`frame::Frame`), and the offset is a whole number
+/// of device pixels: GPUI snaps text and icons to pixels but not boxes, so a fractional offset
+/// makes text twitch against its row.
 #[derive(Default)]
 pub(super) struct Smooth {
     pub(super) handle: ScrollHandle,
-    from: f32,
+    /// Exact position (the handle gets it rounded).
+    y: f32,
     to: f32,
-    start: Option<Instant>,
+    moving: bool,
+    /// Screen time of the last frame drawn while moving.
+    last: Option<Instant>,
 }
 
 impl Smooth {
-    pub(super) fn wheel(&mut self, ev: &ScrollWheelEvent, window: &Window) {
-        let dy = f32::from(ev.delta.pixel_delta(window.line_height()).y);
-        let max = f32::from(self.handle.max_offset().height).max(0.);
-        let cur = f32::from(self.handle.offset().y);
-        // A fast wheel spin sends notches faster than the animation runs: add to the target.
-        let base = if self.start.is_some() { self.to } else { cur };
-        self.from = cur;
-        self.to = (base + dy).clamp(-max, 0.);
-        self.start = Some(Instant::now());
+    fn max(&self) -> f32 {
+        f32::from(self.handle.max_offset().height).max(0.)
     }
 
-    /// Eases to offset `y` (clamped).
+    /// Picks up from where the list is unless a glide is already running.
+    fn aim(&mut self, to: impl FnOnce(f32) -> f32) {
+        if !self.moving {
+            self.y = f32::from(self.handle.offset().y);
+            self.to = self.y;
+            self.last = None;
+        }
+        self.to = to(self.to).clamp(-self.max(), 0.);
+        self.moving = true;
+    }
+
+    pub(super) fn wheel(&mut self, ev: &ScrollWheelEvent, window: &Window) {
+        let dy = f32::from(ev.delta.pixel_delta(window.line_height()).y);
+        // A fast wheel spin sends notches faster than the glide: they add to the target.
+        self.aim(|to| to + dy);
+    }
+
+    /// Glides to offset `y` (clamped).
     pub(super) fn ease_to(&mut self, y: f32) {
-        let max = f32::from(self.handle.max_offset().height).max(0.);
-        self.from = f32::from(self.handle.offset().y);
-        self.to = y.clamp(-max, 0.);
-        self.start = Some(Instant::now());
+        self.aim(|_| y);
     }
 
     pub(super) fn reset(&mut self) {
-        self.start = None;
+        (self.y, self.to, self.moving, self.last) = (0., 0., false, None);
         self.handle.set_offset(point(px(0.), px(0.)));
     }
 
-    /// Moves one frame along; true while still moving.
-    pub(super) fn tick(&mut self) -> bool {
-        let Some(start) = self.start else { return false };
-        let t = if super::nav::still() { 1. } else { (start.elapsed().as_secs_f32() / SCROLL_TIME.as_secs_f32()).min(1.) };
-        let e = 1. - (1. - t).powi(3);
-        let y = self.from + (self.to - self.from) * e;
-        let x = self.handle.offset().x;
-        self.handle.set_offset(point(x, px(y)));
-        if t >= 1. {
-            self.start = None;
+    /// Moves to where frame `f` should show; true while still moving.
+    pub(super) fn tick(&mut self, f: super::frame::Frame) -> bool {
+        if !self.moving {
+            return false;
         }
-        self.start.is_some()
+        self.to = self.to.clamp(-self.max(), 0.);
+        let dt = self.last.map_or(f.period, |l| f.at.saturating_duration_since(l));
+        self.last = Some(f.at);
+        if super::nav::still() {
+            self.y = self.to;
+        } else {
+            self.y += (self.to - self.y) * (1. - (-dt.as_secs_f32() / SCROLL_TAU.as_secs_f32()).exp());
+        }
+        let scale = f.scale.max(1.);
+        if (self.to - self.y).abs() * scale < 0.25 {
+            (self.y, self.moving, self.last) = (self.to, false, None);
+        }
+        let x = self.handle.offset().x;
+        self.handle.set_offset(point(x, px((self.y * scale).round() / scale)));
+        self.moving
     }
 }
 
@@ -1124,8 +1145,10 @@ impl Render for ModManager {
         if self.fades.as_ref().is_none_or(|f| f.scale != scale) {
             self.fades = Some(super::view::Fades::new(scale));
         }
-        // Scrolling eases at the display's refresh rate.
-        let moving = self.list_scroll.tick() | self.page_scroll.tick() | self.dl.list_scroll.tick() | self.dl.page_scroll.tick();
+        // Scrolling moves once per refresh, placed at the vblank this frame shows at.
+        let built = Instant::now();
+        let f = super::frame::Frame::next(scale);
+        let moving = self.list_scroll.tick(f) | self.page_scroll.tick(f) | self.dl.list_scroll.tick(f) | self.dl.page_scroll.tick(f);
         if moving {
             self.nav.rescan = 2;
             window.request_animation_frame();
@@ -1137,7 +1160,7 @@ impl Render for ModManager {
         } else {
             div().flex().flex_1().min_h(px(0.)).py(px(14.)).child(self.render_list(cx)).child(self.render_page(cx))
         };
-        div()
+        let root = div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
@@ -1199,6 +1222,8 @@ impl Render for ModManager {
             .child(Self::hline())
             .child(self.render_footer(cx))
             .children(menu)
-            .children(tip)
+            .children(tip);
+        self.frame_stats.record(f, moving, built.elapsed());
+        root
     }
 }

@@ -20,6 +20,7 @@ use crate::{fingerprint, game, keys, saves};
 
 mod backups;
 mod coop;
+mod frame;
 mod guard;
 mod live;
 mod nav;
@@ -133,6 +134,10 @@ struct ModManager {
     /// what the exe has (None until looked at).
     laa_want: bool,
     laa: Option<crate::laa::State>,
+    /// `fingerprint::disk_stamp` at the last poll; dirty until the change has been read.
+    disk_stamp: Option<u64>,
+    disk_dirty: bool,
+    frame_stats: frame::Stats,
 }
 
 impl ModManager {
@@ -140,23 +145,40 @@ impl ModManager {
         let scripts = system_dir.join("scripts");
         let poll = cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_millis(1000)).await;
-            let Ok(d) = this.update(cx, |this, _| this.system_dir.clone()) else { break };
-            let (running, status, report) = cx
+            let Ok((d, frames)) = this.update(cx, |this, _| (this.system_dir.clone(), this.frame_stats.take_line())) else { break };
+            // File checks run here, not on the UI thread, where they cost a frame every second.
+            let (running, status, report, stamp) = cx
                 .background_executor()
                 .spawn(async move {
                     let pids = game::running_pids(&d);
                     let scripts = d.join("scripts");
-                    (!pids.is_empty(), live::SyncStatus::read(&scripts, &pids), crate::guard::read(&scripts))
+                    if let Some(line) = frames {
+                        frame::append_log(&scripts, &line);
+                    }
+                    let stamp = fingerprint::disk_stamp(&scripts);
+                    (!pids.is_empty(), live::SyncStatus::read(&scripts, &pids), crate::guard::read(&scripts), stamp)
                 })
                 .await;
             let alive = this.update(cx, |this, cx| {
-                // Also picks up files changed outside the manager (cheap: metadata only unless changed).
-                let fp_changed = this.refresh_fingerprint();
+                // Picks up files changed outside the manager, only when something in scripts\ did.
+                if this.disk_stamp != Some(stamp) {
+                    this.disk_stamp = Some(stamp);
+                    this.disk_dirty = true;
+                }
+                let mut fp_changed = false;
+                let mut page_changed = false;
+                if this.disk_dirty {
+                    fp_changed = this.refresh_fingerprint();
+                    // Not while typing or dragging: retried next second.
+                    if !this.live.open || (this.edit.is_none() && this.live.drag.is_none()) {
+                        page_changed = this.live.open && this.live_reload_if_changed();
+                        this.disk_dirty = false;
+                    }
+                }
                 this.continue_update_all(cx);
                 this.coop_tick(cx);
                 let st_changed = this.set_sync_status(status);
                 let guard_changed = this.set_guard(report, cx);
-                let page_changed = this.live.open && this.live_reload_if_changed();
                 let note_changed = this.age_status();
                 if this.running != running || fp_changed || st_changed || guard_changed || page_changed || note_changed {
                     if !this.busy {
@@ -236,6 +258,9 @@ impl ModManager {
             search: Default::default(),
             laa_want: backups::laa_wanted(),
             laa: None,
+            disk_stamp: None,
+            disk_dirty: true,
+            frame_stats: frame::Stats::new(frame::log_wanted()),
             system_dir,
             scripts,
         };
