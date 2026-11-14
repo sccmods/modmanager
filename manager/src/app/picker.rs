@@ -743,6 +743,7 @@ impl ModManager {
         let d = &self.dl;
         let mut list = div().w_full().flex().flex_col().gap(px(3.)).pr(px(6.)).on_scroll_wheel(cx.listener(
             |this, ev: &ScrollWheelEvent, window, cx| {
+                this.mouse_back();
                 this.dl.list_scroll.wheel(ev, window);
                 this.tips.clear();
                 cx.stop_propagation();
@@ -754,6 +755,7 @@ impl ModManager {
         }
 
         let mut detail = div().w_full().min_h_full().flex().flex_col().on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, window, cx| {
+            this.mouse_back();
             this.dl.page_scroll.wheel(ev, window);
             this.tips.clear();
             cx.stop_propagation();

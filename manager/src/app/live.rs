@@ -619,6 +619,7 @@ impl ModManager {
     pub(super) fn render_live(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut panel = div().w_full().min_h_full().flex().flex_col().on_scroll_wheel(cx.listener(
             |this, ev: &ScrollWheelEvent, window, cx| {
+                this.mouse_back();
                 this.page_scroll.wheel(ev, window);
                 this.tips.clear();
                 cx.stop_propagation();

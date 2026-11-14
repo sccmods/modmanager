@@ -218,6 +218,15 @@ impl ModManager {
         }
     }
 
+    /// The mouse is in use again: no keyboard highlight, and hover goes back to what is under the
+    /// pointer (`hovered` still points at the keyboard's row).
+    pub(super) fn mouse_back(&mut self) {
+        if self.nav.keyboard {
+            self.nav.keyboard = false;
+            self.nav.rescan = self.nav.rescan.max(2);
+        }
+    }
+
     // ---- keys
 
     fn acts_of(&self, key: &SharedString) -> Acts {

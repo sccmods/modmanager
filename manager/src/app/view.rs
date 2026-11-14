@@ -533,6 +533,7 @@ impl ModManager {
     fn render_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut content = div().w_full().flex().flex_col().gap(px(3.)).pr(px(6.)).on_scroll_wheel(cx.listener(
             |this, ev: &ScrollWheelEvent, window, cx| {
+                this.mouse_back();
                 this.list_scroll.wheel(ev, window);
                 this.tips.clear();
                 cx.stop_propagation();
@@ -906,6 +907,7 @@ impl ModManager {
     /// A page's scrolling column (wheel eases through `page_scroll`).
     pub(super) fn page(&self, id: &'static str, cx: &mut Context<Self>) -> (gpui::Stateful<gpui::Div>, gpui::Div) {
         let panel = div().w_full().min_h_full().flex().flex_col().on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, window, cx| {
+            this.mouse_back();
             this.page_scroll.wheel(ev, window);
             this.tips.clear();
             cx.stop_propagation();
@@ -1137,6 +1139,10 @@ impl Render for ModManager {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                if ev.position != this.mouse && this.nav.keyboard {
+                    this.mouse_back();
+                    cx.notify();
+                }
                 this.mouse = ev.position;
                 // Dragging a slider (anywhere in the window, until the button comes up).
                 if let Some(id) = this.live.drag.as_ref().map(|d| d.0) {
