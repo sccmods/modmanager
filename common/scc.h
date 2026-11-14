@@ -495,4 +495,108 @@ inline int ChainCall6(BYTE* site, const BYTE* orig, void* stub, void** next) {
     return WriteCodeAtomic(at, code, sizeof(code)) ? 1 : -1;
 }
 
+// Target of the "E8 rel32" at site, or 0 if the site is not a call or can't be read.
+inline DWORD CallTargetAt(DWORD site) {
+    __try {
+        auto p = reinterpret_cast<const BYTE*>(site);
+        return p[0] == 0xE8 ? site + 5 + *reinterpret_cast<const DWORD*>(p + 1) : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+// Hooks a 5-byte call site "E8 rel32" shared by several mods. The site calls orig (the game's
+// function), this stub already, or another mod's stub (any address outside the exe image) with the
+// same signature. *next gets what the site called (never null; call it from the stub), set before
+// the write. Never unhook a chained site (that would cut out the mods after you): gate inside the
+// stub instead. Returns 1 hooked, 2 already ours, 0 unexpected bytes (nothing written), -1 write failed.
+inline int ChainCall5(DWORD site, DWORD orig, void* stub, void** next) {
+    PatchLock lock;
+    DWORD me = reinterpret_cast<DWORD>(stub);
+    DWORD to = CallTargetAt(site);
+    if (!to) return 0;
+    if (to == me) return 2;
+    if (to != orig) {
+        HMODULE owner = nullptr;
+        if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                reinterpret_cast<LPCSTR>(to), &owner) ||
+            owner == GetModuleHandleA(nullptr))
+            return 0;
+    }
+    *next = reinterpret_cast<void*>(to);
+    BYTE code[5] = {0xE8};
+    *reinterpret_cast<DWORD*>(code + 1) = me - (site + 5);
+    return WriteCodeAtomic(site, code, sizeof(code)) ? 1 : -1;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Map loads
+// ---------------------------------------------------------------------------------------------
+// A process-wide counter bumped on every map load (LoadMap's call 0x7A186A, before the viewport
+// layout and the player spawn). Shared by all mods through a named mapping; the first mod to ask
+// installs the hook. Use it instead of comparing LevelInfo pointers: a new map's LevelInfo can land
+// at the old address.
+
+struct LevelShared {
+    volatile LONG gen;
+    volatile LONG hooked;
+};
+
+inline LevelShared* LevelBlock() {
+    static LevelShared* s = nullptr;
+    if (s) return s;
+    char name[64];
+    snprintf(name, sizeof(name), "Local\\SccLevel.%lu", GetCurrentProcessId());
+    HANDLE h = CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(LevelShared), name);
+    if (!h) return nullptr;
+    s = static_cast<LevelShared*>(MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(LevelShared)));
+    return s;  // the handle stays open for the life of the process
+}
+
+inline void* g_levelNext = nullptr;
+
+inline void __fastcall LevelLoadStub(void* engine, void* edx, float f) {
+    if (LevelShared* s = LevelBlock()) InterlockedIncrement(&s->gen);
+    reinterpret_cast<void(__fastcall*)(void*, void*, float)>(g_levelNext)(engine, edx, f);
+}
+
+// Call from DllMain (retail 1.04 only). Safe to call from every mod; one hook is installed.
+inline bool InstallLevelGen() {
+    LevelShared* s = LevelBlock();
+    if (!s) return false;
+    if (s->hooked) return true;
+    PatchLock lock;
+    if (s->hooked) return true;
+    int r = ChainCall5(0x007A186A, 0x00795364, reinterpret_cast<void*>(&LevelLoadStub), &g_levelNext);
+    if (r > 0) s->hooked = 1;
+    return r > 0;
+}
+
+// Number of map loads so far (0 before the first, or if the hook could not be installed).
+inline DWORD LevelGen() {
+    LevelShared* s = LevelBlock();
+    if (!s) return 0;
+    if (!s->hooked) InstallLevelGen();
+    return static_cast<DWORD>(s->gen);
+}
+
+// Per-cache "start over" test: true on the first call, after every map load, when the LevelInfo
+// changes, and when the level time goes back (checkpoint or save load). Call it before using a cache
+// keyed by actor pointers, with the current LevelInfo and its TimeSeconds.
+struct LevelWatch {
+    DWORD gen = 0;
+    const void* li = nullptr;
+    float t = 0.f;
+    bool primed = false;
+    bool Changed(const void* curLi, float curT) {
+        DWORD g = LevelGen();
+        bool ch = !primed || g != gen || curLi != li || curT + 0.05f < t;
+        primed = true;
+        gen = g;
+        li = curLi;
+        t = curT;
+        return ch;
+    }
+};
+
 }  // namespace scc
