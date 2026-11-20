@@ -120,11 +120,20 @@ pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
     if let Some(d) = path.parent() {
         fs::create_dir_all(d).map_err(|e| format!("CAN'T CREATE {}: {e}", d.display()))?;
     }
-    let tmp = path.with_extension("sccmm-tmp");
-    fs::write(&tmp, data).map_err(|e| format!("CAN'T WRITE {}: {e}", path.display()))?;
+    // A short name: a suffix on a long legal name could pass the 255-character limit.
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let tmp = path.with_file_name(format!("~sccmm{:x}-{}.tmp", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    fs::write(&tmp, data).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("CAN'T WRITE {}: {e}", path.display())
+    })?;
     fs::rename(&tmp, path).map_err(|e| {
         let _ = fs::remove_file(&tmp);
-        format!("CAN'T REPLACE {} ({e}): IS THE GAME RUNNING?", path.display())
+        match fs::metadata(path) {
+            Ok(m) if m.is_dir() => format!("CAN'T REPLACE {} ({e}): A FOLDER IS IN THE WAY", path.display()),
+            Ok(m) if m.permissions().readonly() => format!("CAN'T REPLACE {} ({e}): IT IS READ-ONLY", path.display()),
+            _ => format!("CAN'T REPLACE {} ({e}): IS THE GAME RUNNING?", path.display()),
+        }
     })
 }
 
@@ -508,6 +517,30 @@ mod tests {
         put(&sys, &b, "v1", &[("ConvictionB.asi", b"MZ"), ("shared.dll", b"FROM B")]).unwrap();
         put(&sys, &a, "v2", &[("ConvictionA.asi", b"MZ")]).unwrap();
         assert_eq!(read(&sys, "scripts/shared.dll").as_deref(), Some("FROM B"));
+        let _ = fs::remove_dir_all(&sys);
+    }
+
+    #[test]
+    fn atomic_write_names_and_errors() {
+        let sys = tmp("atomic");
+        let long = sys.join(format!("{}.txt", "a".repeat(251)));
+        write_atomic(&long, b"x").unwrap();
+        assert_eq!(fs::read(&long).unwrap(), b"x");
+        fs::create_dir_all(sys.join("dir.ini/inner")).unwrap();
+        let e = write_atomic(&sys.join("dir.ini"), b"x").unwrap_err();
+        assert!(e.contains("FOLDER"), "{e}");
+        let ro = sys.join("ro.bin");
+        fs::write(&ro, b"old").unwrap();
+        let mut p = fs::metadata(&ro).unwrap().permissions();
+        p.set_readonly(true);
+        fs::set_permissions(&ro, p.clone()).unwrap();
+        let e = write_atomic(&ro, b"x").unwrap_err();
+        assert!(e.contains("READ-ONLY"), "{e}");
+        #[allow(clippy::permissions_set_readonly_false)]
+        p.set_readonly(false);
+        fs::set_permissions(&ro, p).unwrap();
+        let left: Vec<_> = fs::read_dir(&sys).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".tmp")).collect();
+        assert!(left.is_empty(), "temp files left");
         let _ = fs::remove_dir_all(&sys);
     }
 
