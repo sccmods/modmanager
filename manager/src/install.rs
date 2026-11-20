@@ -100,6 +100,11 @@ impl State {
     fn owner(&self, file: &str) -> Option<&str> {
         self.packages.iter().find(|(_, p)| p.files.iter().any(|f| same_file(f, file))).map(|(k, _)| k.as_str())
     }
+
+    /// A package other than `me` that also installed `file`.
+    fn other_owner(&self, file: &str, me: &str) -> Option<String> {
+        self.packages.iter().find(|(k, p)| *k != me && p.files.iter().any(|f| same_file(f, file))).map(|(k, _)| k.clone())
+    }
 }
 
 /// Whether `a` and `b` are one file, a mod's off switch (`X.asi.disabled`) aside.
@@ -276,7 +281,7 @@ pub fn install(system: &Path, item: &Item, release: &Release, asset: &Asset, byt
     }
     // Files the previous version had and this one doesn't.
     for old in &prev.files {
-        if !rec.files.iter().any(|f| f.eq_ignore_ascii_case(old)) && !old.to_ascii_lowercase().ends_with(".ini") {
+        if !rec.files.iter().any(|f| f.eq_ignore_ascii_case(old)) && !old.to_ascii_lowercase().ends_with(".ini") && state.other_owner(old, &item.id).is_none() {
             let _ = fs::remove_file(rel(system, old));
         }
     }
@@ -332,8 +337,9 @@ pub fn remove(system: &Path, item: &Item) -> Result<String, String> {
     let Some(rec) = state.packages.remove(&item.id) else {
         return Err(format!("{} WASN'T INSTALLED FROM HERE", item.title));
     };
+    // A file another package also installed stays, and that package takes over its backup.
     for f in &rec.files {
-        if item.keep.iter().any(|k| glob(k, f)) {
+        if item.keep.iter().any(|k| glob(k, f)) || state.other_owner(f, &item.id).is_some() {
             continue;
         }
         let p = rel(system, f);
@@ -349,6 +355,13 @@ pub fn remove(system: &Path, item: &Item) -> Result<String, String> {
     }
     let backup_root = system.join(STATE_DIR).join("backup");
     for b in &rec.backups {
+        if let Some(o) = state.other_owner(b, &item.id) {
+            let p = state.packages.get_mut(&o).unwrap();
+            if !p.backups.iter().any(|x| x.eq_ignore_ascii_case(b)) {
+                p.backups.push(b.clone());
+            }
+            continue;
+        }
         let from = rel(&backup_root, b);
         if from.exists() {
             let _ = fs::rename(&from, rel(system, b)).or_else(|_| fs::copy(&from, rel(system, b)).map(|_| ()));
@@ -471,6 +484,30 @@ mod tests {
             assert!(e.contains("TWICE"), "{e}");
             assert!(!sys.join("scripts/Dup.dll").exists() && !state_path(&sys).exists());
         }
+        let _ = fs::remove_dir_all(&sys);
+    }
+
+    #[test]
+    fn shared_file_survives_until_the_last_package_goes() {
+        let (a, b) = (mod_item("ConvictionA"), mod_item("ConvictionB"));
+        for a_first in [true, false] {
+            let sys = tmp(&format!("shared-{a_first}"));
+            fs::write(sys.join("scripts/shared.dll"), b"ORIGINAL").unwrap();
+            put(&sys, &a, "v1", &[("ConvictionA.asi", b"MZ"), ("shared.dll", b"FROM A")]).unwrap();
+            put(&sys, &b, "v1", &[("ConvictionB.asi", b"MZ"), ("shared.dll", b"FROM B")]).unwrap();
+            let (first, second) = if a_first { (&a, &b) } else { (&b, &a) };
+            remove(&sys, first).unwrap();
+            assert_eq!(read(&sys, "scripts/shared.dll").as_deref(), Some("FROM B"));
+            remove(&sys, second).unwrap();
+            assert_eq!(read(&sys, "scripts/shared.dll").as_deref(), Some("ORIGINAL"));
+            let _ = fs::remove_dir_all(&sys);
+        }
+        // An update that drops the file leaves it to the other package.
+        let sys = tmp("shared-drop");
+        put(&sys, &a, "v1", &[("ConvictionA.asi", b"MZ"), ("shared.dll", b"FROM A")]).unwrap();
+        put(&sys, &b, "v1", &[("ConvictionB.asi", b"MZ"), ("shared.dll", b"FROM B")]).unwrap();
+        put(&sys, &a, "v2", &[("ConvictionA.asi", b"MZ")]).unwrap();
+        assert_eq!(read(&sys, "scripts/shared.dll").as_deref(), Some("FROM B"));
         let _ = fs::remove_dir_all(&sys);
     }
 
