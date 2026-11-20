@@ -96,10 +96,19 @@ impl State {
         write_atomic(&p, &serde_json::to_vec_pretty(self).unwrap())
     }
 
-    /// The package that installed `file`, if any.
+    /// The package that installed `file` (switched on or off), if any.
     fn owner(&self, file: &str) -> Option<&str> {
-        self.packages.iter().find(|(_, p)| p.files.iter().any(|f| f.eq_ignore_ascii_case(file))).map(|(k, _)| k.as_str())
+        self.packages.iter().find(|(_, p)| p.files.iter().any(|f| same_file(f, file))).map(|(k, _)| k.as_str())
     }
+}
+
+/// Whether `a` and `b` are one file, a mod's off switch (`X.asi.disabled`) aside.
+fn same_file(a: &str, b: &str) -> bool {
+    let on = |s: &str| {
+        let l = s.to_ascii_lowercase();
+        l.strip_suffix(".disabled").map(str::to_string).unwrap_or(l)
+    };
+    on(a) == on(b)
 }
 
 pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
@@ -242,7 +251,7 @@ pub fn install(system: &Path, item: &Item, release: &Release, asset: &Asset, byt
                 if let Ok(old) = IniFile::load(&path) {
                     out = ini::merge(&out, &old);
                 }
-            } else if state.owner(&target).is_none_or(|o| o == item.id) && !prev.files.iter().any(|f| f.eq_ignore_ascii_case(&target)) {
+            } else if state.owner(&target).is_none_or(|o| o == item.id) && !prev.files.iter().any(|f| same_file(f, &target)) {
                 // Someone else's file (the game's own, or a manual install): keep it to put back later.
                 let b = rel(&system.join(STATE_DIR).join("backup"), &target);
                 if !b.exists() {
@@ -430,6 +439,22 @@ mod tests {
         assert!(e.contains("state.json.bad"), "{e}");
         assert!(!p.exists() && p.with_extension("json.bad").exists());
         assert_eq!(read(&sys, "scripts/ConvictionC.asi").as_deref(), Some("MZ v2"));
+        let _ = fs::remove_dir_all(&sys);
+    }
+
+    #[test]
+    fn switched_off_mod_is_not_foreign_on_update() {
+        let sys = tmp("toggle");
+        let item = mod_item("ConvictionX");
+        let (on, off) = ("scripts/ConvictionX.asi", "scripts/ConvictionX.asi.disabled");
+        for (n, v) in ["v1", "v2", "v3", "v4"].into_iter().enumerate() {
+            put(&sys, &item, v, &[("ConvictionX.asi", format!("MZ {v}").as_bytes())]).unwrap();
+            assert!(State::load(&sys).packages[&item.id].backups.is_empty(), "{v}");
+            let (from, to) = if n % 2 == 0 { (on, off) } else { (off, on) };
+            fs::rename(sys.join(from), sys.join(to)).unwrap();
+        }
+        remove(&sys, &item).unwrap();
+        assert!(!sys.join(on).exists() && !sys.join(off).exists());
         let _ = fs::remove_dir_all(&sys);
     }
 
