@@ -40,20 +40,30 @@ impl Mod {
         self.enabled && self.master != Some(false)
     }
 
-    /// Renames the ASI so the loader skips it (or loads it again). Never overwrites: if both
-    /// `X.asi` and `X.asi.disabled` exist, nothing is touched.
+    /// Renames the ASI so the loader skips it (or loads it again). Never deletes anything but an
+    /// identical copy: an old off copy (or a folder) in the way is kept as `<name>.old`.
     pub fn set_enabled(&mut self, on: bool) -> std::io::Result<()> {
         use std::io::{Error, ErrorKind};
         let (from, to) = if on { (self.disabled_path(), self.asi_path()) } else { (self.asi_path(), self.disabled_path()) };
-        if to.exists() {
-            if !from.exists() {
-                self.enabled = on; // already in that state
-                return Ok(());
-            }
-            return Err(Error::new(ErrorKind::AlreadyExists, "both the on and off files exist"));
+        // `X.asi` loads even with an off copy beside it.
+        if to.is_file() && (on || !from.is_file()) {
+            self.enabled = on;
+            return Ok(());
         }
         if !from.is_file() {
             return Err(Error::new(ErrorKind::NotFound, "mod file missing"));
+        }
+        if fs::symlink_metadata(&to).is_ok() {
+            if to.is_file() && fs::read(&from)? == fs::read(&to)? {
+                fs::remove_file(&from)?;
+                self.enabled = on;
+                return Ok(());
+            }
+            let old = (1..10)
+                .map(|n| PathBuf::from(format!("{}.old{}", to.display(), if n == 1 { String::new() } else { n.to_string() })))
+                .find(|p| fs::symlink_metadata(p).is_err())
+                .ok_or_else(|| Error::new(ErrorKind::AlreadyExists, "old copies in the way"))?;
+            fs::rename(&to, old)?;
         }
         fs::rename(&from, &to)?;
         self.enabled = on;
@@ -154,6 +164,7 @@ pub fn is_switch(e: &Entry) -> bool {
 fn scan_dir(dir: &Path, out: &mut Vec<Mod>) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     let mut found: Vec<(String, bool)> = Vec::new();
+    let mut seen: std::collections::HashMap<String, usize> = Default::default();
     for e in rd.flatten() {
         // Names that aren't valid Unicode can't be shown or renamed reliably: skip them.
         let Ok(file) = e.file_name().into_string() else { continue };
@@ -171,8 +182,14 @@ fn scan_dir(dir: &Path, out: &mut Vec<Mod>) {
         if stem.starts_with("ConvictionINI_") {
             continue;
         }
-        if !found.iter().any(|(s, _)| s.eq_ignore_ascii_case(stem)) {
-            found.push((stem.to_string(), on));
+        // On and off copies (any case): the `X.asi` is what loads.
+        match seen.get(&stem.to_ascii_lowercase()) {
+            Some(&i) if on && !found[i].1 => found[i] = (stem.to_string(), true),
+            Some(_) => {}
+            None => {
+                seen.insert(stem.to_ascii_lowercase(), found.len());
+                found.push((stem.to_string(), on));
+            }
         }
     }
     for (stem, on) in found {
@@ -285,6 +302,44 @@ mod tests {
         assert_eq!(names, ["ConvictionBig", "ConvictionEmpty", "ConvictionLocked", "ConvictionUtf16"]);
         let m = super::scan(&d).into_iter().find(|m| m.name == "ConvictionUtf16").unwrap();
         assert!(m.ini.is_some() && m.master.is_none() && m.on());
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// On and off copies side by side, case duplicates, folders with a mod's name.
+    #[test]
+    fn toggles_with_leftovers() {
+        let d = scratch("leftovers");
+        let w = |n: &str, b: &[u8]| std::fs::write(d.join(n), b).unwrap();
+        let r = |n: &str| std::fs::read(d.join(n)).ok();
+        for stem in ["ConvictionBoth", "ConvictionSame", "ConvictionCase", "ConvictionDirOff", "ConvictionDirOn"] {
+            w(&format!("{stem}.ini"), b"[A]\r\nK=1\r\n");
+        }
+        w("ConvictionBoth.asi", b"new");
+        w("ConvictionBoth.asi.disabled", b"old");
+        w("ConvictionSame.asi.disabled", b"same");
+        w("ConvictionSame.asi", b"same");
+        w("CONVICTIONCASE.asi.disabled", b"b");
+        w("ConvictionCase.asi", b"a");
+        w("ConvictionDirOff.asi", b"x");
+        std::fs::create_dir(d.join("ConvictionDirOff.asi.disabled")).unwrap();
+        std::fs::create_dir(d.join("ConvictionDirOn.asi")).unwrap();
+        w("ConvictionDirOn.asi.disabled", b"y");
+        let mut list = super::scan(&d);
+        let state: Vec<(&str, bool)> = list.iter().map(|m| (m.name.as_str(), m.enabled)).collect();
+        assert_eq!(
+            state,
+            [("ConvictionBoth", true), ("ConvictionCase", true), ("ConvictionDirOff", true), ("ConvictionDirOn", false), ("ConvictionSame", true)]
+        );
+        for m in list.iter_mut() {
+            let was = m.enabled;
+            m.set_enabled(!was).unwrap_or_else(|e| panic!("{}: {e}", m.name));
+            m.set_enabled(was).unwrap_or_else(|e| panic!("{}: {e}", m.name));
+        }
+        assert_eq!((r("ConvictionBoth.asi"), r("ConvictionBoth.asi.disabled"), r("ConvictionBoth.asi.disabled.old")), (Some(b"new".to_vec()), None, Some(b"old".to_vec())));
+        assert_eq!((r("ConvictionSame.asi"), r("ConvictionSame.asi.disabled")), (Some(b"same".to_vec()), None));
+        assert_eq!((r("ConvictionCase.asi"), r("ConvictionCase.asi.disabled.old")), (Some(b"a".to_vec()), Some(b"b".to_vec())));
+        assert!(d.join("ConvictionDirOff.asi.disabled.old").is_dir() && d.join("ConvictionDirOff.asi").is_file());
+        assert!(d.join("ConvictionDirOn.asi.old").is_dir() && d.join("ConvictionDirOn.asi.disabled").is_file());
         std::fs::remove_dir_all(&d).ok();
     }
 
