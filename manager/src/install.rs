@@ -205,7 +205,7 @@ pub fn install(system: &Path, item: &Item, release: &Release, asset: &Asset, byt
         backups: prev.backups.clone(),
         sets: prev.sets.clone(),
     };
-    for (dest, data) in &mapped {
+    for (dest, data) in mapped {
         let mut target = dest.clone();
         // A mod switched off stays off.
         if matches!(item.kind, Kind::Mod { .. }) && dest.to_ascii_lowercase().ends_with(".asi") && rel(system, &format!("{dest}.disabled")).exists() {
@@ -216,11 +216,11 @@ pub fn install(system: &Path, item: &Item, release: &Release, asset: &Asset, byt
             continue; // the player's own file
         }
         let is_ini = target.to_ascii_lowercase().ends_with(".ini");
-        let mut out: Vec<u8> = data.clone();
+        let mut out = data;
         if path.exists() {
             if is_ini {
                 if let Ok(old) = IniFile::load(&path) {
-                    out = ini::merge(data, &old);
+                    out = ini::merge(&out, &old);
                 }
             } else if state.owner(&target).is_none_or(|o| o == item.id) && !prev.files.iter().any(|f| f.eq_ignore_ascii_case(&target)) {
                 // Someone else's file (the game's own, or a manual install): keep it to put back later.
