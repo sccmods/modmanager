@@ -231,10 +231,30 @@ fn scan_dir(dir: &Path, out: &mut Vec<Mod>) {
     }
 }
 
+/// Title as it sorts: any case, Latin accents folded (`ÉCLAIR` next to `ECHO`, not after `Z`).
+fn sort_key(title: &str) -> String {
+    // U+00E0..=U+00FF after lower-casing; "" = keep the char.
+    const FOLD: [&str; 32] = [
+        "a", "a", "a", "a", "a", "a", "ae", "c", "e", "e", "e", "e", "i", "i", "i", "i", "d", "n", "o", "o", "o", "o", "o", "", "o", "u", "u", "u", "u", "y", "th", "y",
+    ];
+    let mut out = String::with_capacity(title.len());
+    for c in title.chars().flat_map(char::to_lowercase) {
+        match c {
+            'ß' => out.push_str("ss"),
+            'œ' => out.push_str("oe"),
+            'š' => out.push('s'),
+            'ž' => out.push('z'),
+            '\u{e0}'..='\u{ff}' if !FOLD[c as usize - 0xe0].is_empty() => out.push_str(FOLD[c as usize - 0xe0]),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 pub fn scan(scripts: &Path) -> Vec<Mod> {
     let mut mods = Vec::new();
     scan_dir(scripts, &mut mods);
-    mods.sort_by(|a, b| a.title.cmp(&b.title));
+    mods.sort_by_cached_key(|m| (sort_key(&m.title), m.title.clone(), m.name.clone()));
     // The ConvictionINI_* engine-config overrides in UMDMods are left out: they are raw game
     // tables, not player settings.
     mods
@@ -341,6 +361,13 @@ mod tests {
         assert!(d.join("ConvictionDirOff.asi.disabled.old").is_dir() && d.join("ConvictionDirOff.asi").is_file());
         assert!(d.join("ConvictionDirOn.asi.old").is_dir() && d.join("ConvictionDirOn.asi.disabled").is_file());
         std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn sorts_accents_with_their_letters() {
+        let mut t = vec!["ZOOM", "ÉCLAIR", "Echo", "ÄRGER", "BETA", "ÖL", "OMEGA", "STRASSE", "ßA", "日本"];
+        t.sort_by_key(|s| super::sort_key(s));
+        assert_eq!(t, ["ÄRGER", "BETA", "Echo", "ÉCLAIR", "ÖL", "OMEGA", "ßA", "STRASSE", "ZOOM", "日本"]);
     }
 
     #[test]
