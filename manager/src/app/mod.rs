@@ -679,6 +679,12 @@ impl ModManager {
     /// the mod and the mod re-reads its INI; the ASI change applies next start.
     fn toggle_mod(&mut self, i: usize) {
         self.commit_edit();
+        // Deleted or renamed elsewhere since the last read: the list catches up in a moment.
+        if !self.mods[i].asi_path().is_file() && !self.mods[i].disabled_path().is_file() {
+            self.set_error("COULDN'T SWITCH THIS MOD");
+            self.refresh_fingerprint();
+            return;
+        }
         let master = self.master_of(i);
         let lock = master.as_ref().filter(|_| self.mods[i].master.is_some()).and_then(|(f, e, _)| self.lock_reason_for(&self.mods[i], f, &f.entries[*e]));
         if let Some(why) = lock {
