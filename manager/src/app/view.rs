@@ -250,26 +250,58 @@ impl Smooth {
 /// is drawn as an empty box of that height, so the content's height and scroll range stay the same.
 #[derive(Default)]
 pub(super) struct Cull {
-    /// Key -> (top in window coordinates at offset 0, height).
-    seen: Rc<std::cell::RefCell<std::collections::HashMap<SharedString, (f32, f32)>>>,
+    /// Key -> (top in window coordinates at offset 0, height, layout it was measured in).
+    seen: Rc<std::cell::RefCell<std::collections::HashMap<SharedString, (f32, f32, u64)>>>,
+    /// Blocks never measured that were built this frame (`block_est`).
+    fresh: std::cell::Cell<usize>,
 }
 
+/// Never-measured blocks built per frame; the rest start as boxes of their estimated height.
+const FRESH: usize = 4;
+
 impl Cull {
+    /// Start of a frame.
+    pub(super) fn frame(&self) {
+        self.fresh.set(0);
+    }
+
     /// `keep`: always drawn (e.g. the selected row, which other code may focus this frame).
     pub(super) fn block(&self, s: &Smooth, key: SharedString, keep: bool, build: impl FnOnce() -> AnyElement) -> AnyElement {
+        self.place(s, key, 0, None, keep, build)
+    }
+
+    /// `block` for long pages: measurements from another `layout` are not used, and past the
+    /// first few never-measured blocks of a frame the rest are boxes `est` high until they come
+    /// into view (a page of thousands of rows would otherwise all be built once).
+    pub(super) fn block_est(&self, s: &Smooth, key: SharedString, layout: u64, est: f32, keep: bool, build: impl FnOnce() -> AnyElement) -> AnyElement {
+        self.place(s, key, layout, Some(est), keep, build)
+    }
+
+    fn place(&self, s: &Smooth, key: SharedString, layout: u64, est: Option<f32>, keep: bool, build: impl FnOnce() -> AnyElement) -> AnyElement {
         let y = f32::from(s.handle.offset().y);
         let vb = s.handle.bounds();
-        let known = self.seen.borrow().get(&key).copied();
-        let off = known.filter(|_| !keep && vb.size.height > px(0.)).and_then(|(top, h)| {
-            let (vt, vh) = (f32::from(vb.origin.y), f32::from(vb.size.height));
-            let margin = 150.;
-            let t = top + y;
-            (t > vt + vh + margin || t + h < vt - margin).then_some(h)
-        });
+        let known = self.seen.borrow().get(&key).copied().filter(|k| k.2 == layout);
+        let off = match known {
+            Some((top, h, _)) if !keep && vb.size.height > px(0.) => {
+                let (vt, vh) = (f32::from(vb.origin.y), f32::from(vb.size.height));
+                let margin = 150.;
+                let t = top + y;
+                (t > vt + vh + margin || t + h < vt - margin).then_some(h)
+            }
+            Some(_) => None,
+            None => match est {
+                Some(e) if !keep && self.fresh.get() >= FRESH => Some(e),
+                Some(_) => {
+                    self.fresh.set(self.fresh.get() + 1);
+                    None
+                }
+                None => None,
+            },
+        };
         let seen = self.seen.clone();
         let probe = canvas(
             move |b, _, _| {
-                seen.borrow_mut().insert(key, (f32::from(b.origin.y) - y, f32::from(b.size.height)));
+                seen.borrow_mut().insert(key, (f32::from(b.origin.y) - y, f32::from(b.size.height), layout));
             },
             |_, _, _, _| {},
         )
@@ -940,42 +972,64 @@ impl ModManager {
         }
     }
 
-    /// Adds `rows` to `panel` in file order, with section headers when they span more than one.
-    fn add_rows(&self, mut panel: gpui::Div, rows: &[(usize, Rule)], headers: bool, cx: &mut Context<Self>) -> gpui::Div {
+    /// Adds `rows` (grouped by section, see `schema::rows`) to `panel`, with section headers when
+    /// `headers`. Drawn in culled blocks of a few rows: only what is near the view is built.
+    fn add_rows(&self, mut panel: gpui::Div, rows: &[&(usize, Rule)], headers: bool, part: &str, cx: &mut Context<Self>) -> gpui::Div {
+        const CHUNK: usize = 16;
         let Some(ini) = &self.ini else { return panel };
         let stem = self.selected.map(|i| self.mods[i].name.as_str()).unwrap_or("");
-        let shown = match self.selected {
-            Some(mi) => self.rows_shown(mi, ini, rows),
-            None => rows.to_vec(),
+        // Where rows sit changes with the mod and the search.
+        let layout = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (stem, &self.search.words).hash(&mut h);
+            h.finish()
         };
-        let rows = &shown[..];
-        for (si, sec) in sections(ini, rows).into_iter().enumerate() {
-            if headers {
-                panel = panel.child(Self::section_header(schema::section_title(stem, ini, sec), si == 0));
-            }
-            for (idx, rule) in rows.iter().filter(|(i, _)| ini.entries[*i].section == sec) {
-                let (idx, rule) = (*idx, *rule);
-                let e = &ini.entries[idx];
-                let value = self.value_control(idx, &rule, &e.value, cx);
-                let label = div().w(relative(0.42)).flex_shrink_0().min_w_0().truncate().text_size(px(19.)).child(schema::label(&rule, e));
-                let row = div()
-                    .id(("row", idx))
-                    .relative()
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap(px(14.))
-                    .px(px(10.))
-                    .py(px(6.))
-                    .mb(px(3.))
-                    .child(self.row_wide(idx))
-                    .child(label)
-                    .child(div().flex_1().min_w(px(0.)).flex().child(value));
-                panel = panel.child(Self::tipped(SharedString::from(format!("row-{idx}")), self.row_tip(idx, &rule), row, cx));
-                if let (Ctl::Choice(opts), true) = (rule.ctl, self.open_choice == Some(idx)) {
-                    panel = panel.child(self.option_list(idx, opts, &e.value, cx));
+        // (row, starts a section: is it the first one)
+        let mut items: Vec<(&(usize, Rule), Option<bool>)> = Vec::with_capacity(rows.len());
+        let mut last: Option<&str> = None;
+        for &r in rows {
+            let sec = ini.entries[r.0].section.as_str();
+            let head = (headers && last != Some(sec)).then_some(last.is_none());
+            last = Some(sec);
+            items.push((r, head));
+        }
+        for (n, chunk) in items.chunks(CHUNK).enumerate() {
+            let busy = |i: usize| {
+                self.kb_row(i) || self.open_choice == Some(i) || self.edit.as_ref().is_some_and(|e| e.idx == i) || self.capture.as_ref().is_some_and(|k| k.idx == i)
+            };
+            let keep = chunk.iter().any(|((i, _), _)| busy(*i));
+            let est: f32 = chunk.iter().map(|(_, h)| if h.is_some() { 115. } else { 47. }).sum();
+            let key = SharedString::from(format!("set-{part}{n}"));
+            panel = panel.child(self.cull.block_est(&self.page_scroll, key, layout, est, keep, || {
+                let mut block = div().flex().flex_col();
+                for &(&(idx, rule), head) in chunk {
+                    let e = &ini.entries[idx];
+                    if let Some(first) = head {
+                        block = block.child(Self::section_header(schema::section_title(stem, ini, &e.section), first));
+                    }
+                    let value = self.value_control(idx, &rule, &e.value, cx);
+                    let label = div().w(relative(0.42)).flex_shrink_0().min_w_0().truncate().text_size(px(19.)).child(schema::label(&rule, e));
+                    let row = div()
+                        .id(("row", idx))
+                        .relative()
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap(px(14.))
+                        .px(px(10.))
+                        .py(px(6.))
+                        .mb(px(3.))
+                        .child(self.row_wide(idx))
+                        .child(label)
+                        .child(div().flex_1().min_w(px(0.)).flex().child(value));
+                    block = block.child(Self::tipped(SharedString::from(format!("row-{idx}")), self.row_tip(idx, &rule), row, cx));
+                    if let (Ctl::Choice(opts), true) = (rule.ctl, self.open_choice == Some(idx)) {
+                        block = block.child(self.option_list(idx, opts, &e.value, cx));
+                    }
                 }
-            }
+                block.into_any_element()
+            }));
         }
         panel
     }
@@ -1012,16 +1066,23 @@ impl ModManager {
         if let Some(row) = self.preset_row(cx) {
             panel = panel.child(row);
         }
-        let (basic, advanced): (Vec<_>, Vec<_>) = self.rows.iter().copied().partition(|(_, r)| r.vis != Vis::Advanced);
-        let headers = |rows: &[(usize, Rule)]| self.ini.as_ref().is_some_and(|ini| sections(ini, rows).len() > 1);
+        let (basic, advanced): (Vec<&(usize, Rule)>, Vec<_>) = self.rows.iter().partition(|(_, r)| r.vis != Vis::Advanced);
+        // More than one section (rows come grouped by section).
+        let headers = |rows: &[&(usize, Rule)]| {
+            self.ini.as_ref().is_some_and(|ini| rows.windows(2).any(|w| ini.entries[w[0].0].section != ini.entries[w[1].0].section))
+        };
         if self.rows.is_empty() {
             panel = panel.child(div().text_size(px(18.)).text_color(c(MUTED)).child("NO OTHER SETTINGS"));
         } else if basic.is_empty() || self.searching() {
             // Nothing but advanced settings, or a search: no point hiding them behind a fold.
-            let all: Vec<(usize, Rule)> = if basic.is_empty() { advanced.clone() } else { self.rows.clone() };
-            panel = self.add_rows(panel, &all, headers(&all), cx);
+            let found = match (self.selected, &self.ini) {
+                (Some(mi), Some(ini)) if self.searching() => self.rows_shown(mi, ini, &self.rows),
+                _ => Vec::new(),
+            };
+            let all: Vec<&(usize, Rule)> = if self.searching() { found.iter().collect() } else { self.rows.iter().collect() };
+            panel = self.add_rows(panel, &all, headers(&all), "all", cx);
         } else {
-            panel = self.add_rows(panel, &basic, headers(&basic), cx);
+            panel = self.add_rows(panel, &basic, headers(&basic), "basic", cx);
             if !advanced.is_empty() {
                 let open = self.show_advanced;
                 let fold = div()
@@ -1048,7 +1109,7 @@ impl ModManager {
                 });
                 panel = panel.child(Self::tipped("advanced", "Fine-tuning. Most players can leave these alone.", fold, cx));
                 if open {
-                    let rows = self.add_rows(div().flex().flex_col().pt(px(8.)), &advanced, headers(&advanced), cx);
+                    let rows = self.add_rows(div().flex().flex_col().pt(px(8.)), &advanced, headers(&advanced), "adv", cx);
                     panel = panel.child(self.fade_in("adv", rows));
                 }
             }
@@ -1187,21 +1248,10 @@ impl ModManager {
     }
 }
 
-/// The sections `rows` come from, in file order.
-fn sections<'a>(ini: &'a crate::ini::IniFile, rows: &[(usize, Rule)]) -> Vec<&'a str> {
-    let mut out: Vec<&str> = Vec::new();
-    for (i, _) in rows {
-        let s = ini.entries[*i].section.as_str();
-        if !out.contains(&s) {
-            out.push(s);
-        }
-    }
-    out
-}
-
 impl Render for ModManager {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let built = Instant::now();
+        self.cull.frame();
         self.nav_frame(window, cx);
         let scale = window.scale_factor();
         if self.fades.as_ref().is_none_or(|f| f.scale != scale) {
