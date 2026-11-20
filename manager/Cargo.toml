@@ -49,6 +49,7 @@ windows-sys = { version = "0.59", features = [
 # Smallest binary: whole-program optimisation for size, no unwinding tables, symbols stripped.
 [build-dependencies]
 embed-resource = "3"
+flate2 = "1"
 
 [profile.release]
 opt-level = "z"

@@ -10,6 +10,7 @@ mod fingerprint;
 mod game;
 mod github;
 mod guard;
+mod i18n;
 mod ini;
 mod install;
 mod keys;
