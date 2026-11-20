@@ -132,6 +132,10 @@ pub fn apply(system_dir: &Path, on: bool) -> Result<State, String> {
     }
     let backup = system_dir.join(BACKUP);
     let fail = |e: String| format!("CAN'T CHANGE THE GAME EXE: {e}");
+    // Replacing it would be refused like a file in use.
+    if fs::metadata(&path).is_ok_and(|m| m.permissions().readonly()) {
+        return Err(fail("IT IS READ-ONLY".into()));
+    }
     if on {
         if !backup.exists() {
             replace(&backup, &b).map_err(fail)?;
@@ -222,6 +226,30 @@ mod tests {
         fs::write(dir.join(BACKUP), &other).unwrap();
         assert_eq!(apply(&dir, false), Ok(State::Off));
         assert_eq!(fs::read(dir.join(game::GAME_EXE)).unwrap(), with_flag(&on, false).unwrap());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_only_exe_says_so() {
+        let dir = std::env::temp_dir().join(format!("sccmm-laa-ro-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join(game::GAME_EXE);
+        fs::write(&exe, fake(0x103)).unwrap();
+        let ro = |on: bool| {
+            let mut p = fs::metadata(&exe).unwrap().permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            p.set_readonly(on);
+            fs::set_permissions(&exe, p).unwrap();
+        };
+        ro(true);
+        let t = std::time::Instant::now();
+        let r = apply(&dir, true);
+        assert!(t.elapsed() < std::time::Duration::from_secs(1));
+        assert_eq!(r, Err("CAN'T CHANGE THE GAME EXE: IT IS READ-ONLY".into()));
+        assert_eq!(fs::read(&exe).unwrap(), fake(0x103));
+        assert!(!dir.join(BACKUP).exists() && !dir.join("Conviction_game.exe.tmp").exists());
+        ro(false);
         let _ = fs::remove_dir_all(&dir);
     }
 }
