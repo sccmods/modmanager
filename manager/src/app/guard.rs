@@ -12,6 +12,7 @@ use gpui::{div, prelude::*, px, AnyElement, Context};
 use super::view::*;
 use super::ModManager;
 use crate::guard::{self, Crash, Report, Why};
+use crate::i18n::{tr, trf};
 use crate::ini::IniFile;
 use crate::keys;
 use crate::schema::{self, Ctl};
@@ -109,10 +110,10 @@ impl ModManager {
         }
         self.guard.told_pid = c.pid;
         let msg = match &c.culprit {
-            Some((m, Why::Own)) => format!("The game crashed in {}.", self.title_of(m)),
-            Some((m, Why::Patch)) => format!("The game crashed in game code {} changed.", self.title_of(m)),
-            Some((m, Why::Stack)) => format!("The game crashed while {} was running.", self.title_of(m)),
-            None => "The game crashed.".to_string(),
+            Some((m, Why::Own)) => trf("The game crashed in {0}.", &[&self.title_of(m)]),
+            Some((m, Why::Patch)) => trf("The game crashed in game code {0} changed.", &[&self.title_of(m)]),
+            Some((m, Why::Stack)) => trf("The game crashed while {0} was running.", &[&self.title_of(m)]),
+            None => tr("The game crashed.").to_string(),
         };
         self.set_error(msg);
     }
@@ -126,11 +127,11 @@ impl ModManager {
         if let Some((who, why)) = self.guard_crash().and_then(|c| c.culprit.as_ref()) {
             if who.eq_ignore_ascii_case(&m.name) {
                 let tip = match why {
-                    Why::Own => "The game crashed in this mod last time.",
-                    Why::Patch => "The game crashed in game code this mod changed, last time.",
-                    Why::Stack => "This mod was running when the game crashed last time.",
+                    Why::Own => tr("The game crashed in this mod last time."),
+                    Why::Patch => tr("The game crashed in game code this mod changed, last time."),
+                    Why::Stack => tr("This mod was running when the game crashed last time."),
                 };
-                return Some(("CRASH", tip));
+                return Some((tr("CRASH"), tip));
             }
         }
         let c = self.guard.report.clashes.iter().find(|c| {
@@ -138,13 +139,13 @@ impl ModManager {
         });
         if let Some(c) = c {
             let tip = if c.first.eq_ignore_ascii_case(&m.name) {
-                format!("{} overwrites game code this mod changed. Turn one of them off.", self.title_of(&c.second))
+                trf("{0} overwrites game code this mod changed. Turn one of them off.", &[&self.title_of(&c.second)])
             } else {
-                format!("Overwrites game code {} changed. Turn one of them off.", self.title_of(&c.first))
+                trf("Overwrites game code {0} changed. Turn one of them off.", &[&self.title_of(&c.first)])
             };
-            return Some(("CLASH", intern(tip)));
+            return Some((tr("CLASH"), intern(tip)));
         }
-        self.guard.key_mods.get(&m.name.to_ascii_lowercase()).map(|t| ("KEYS", *t))
+        self.guard.key_mods.get(&m.name.to_ascii_lowercase()).map(|t| (tr("KEYS"), *t))
     }
 
     /// Finds hotkeys bound in two switched-on mods. Reads the INIs: call it when the fingerprint
@@ -171,7 +172,7 @@ impl ModManager {
         for (k, list) in &binds {
             for a in list {
                 let Some(b) = list.iter().find(|b| b.0 != a.0) else { continue };
-                let tip = intern(format!("{} is also {} in {}. Change one of them.", keys::label(k), b.3, self.mods[b.0].title));
+                let tip = intern(trf("{0} is also {1} in {2}. Change one of them.", &[&keys::label(k), &b.3, &self.mods[b.0].title]));
                 let name = self.mods[a.0].name.to_ascii_lowercase();
                 fields.insert((name.clone(), a.1.clone(), a.2.clone()), tip);
                 mods.entry(name).or_insert(tip);

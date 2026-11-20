@@ -115,9 +115,9 @@ pub enum ApiError {
 impl ApiError {
     pub fn text(&self) -> String {
         match self {
-            ApiError::Down => "ZEROTIER ISN'T ANSWERING: IS ITS SERVICE RUNNING?".into(),
-            ApiError::Denied => "ZEROTIER REFUSED THE MANAGER: PRESS FINISH SETUP".into(),
-            ApiError::NotFound => "ZEROTIER: NOT FOUND".into(),
+            ApiError::Down => crate::i18n::tr("ZEROTIER ISN'T ANSWERING: IS ITS SERVICE RUNNING?").into(),
+            ApiError::Denied => crate::i18n::tr("ZEROTIER REFUSED THE MANAGER: PRESS FINISH SETUP").into(),
+            ApiError::NotFound => crate::i18n::tr("ZEROTIER: NOT FOUND").into(),
             ApiError::Other(e) => format!("ZEROTIER: {e}"),
         }
     }
@@ -195,7 +195,7 @@ impl Api {
             200 => serde_json::from_slice(&r.body).map_err(|e| ApiError::Other(e.to_string())),
             401 | 403 => Err(ApiError::Denied),
             404 => Err(ApiError::NotFound),
-            s => Err(ApiError::Other(format!("ERROR {s}"))),
+            s => Err(ApiError::Other(crate::i18n::trf("ERROR {0}", &[&s]))),
         }
     }
 
@@ -203,7 +203,7 @@ impl Api {
         let v = self.call("GET", "/status", None)?;
         let a = str_of(&v, "address");
         if !valid_node(&a) {
-            return Err(ApiError::Other("NO NODE ADDRESS".into()));
+            return Err(ApiError::Other(crate::i18n::tr("NO NODE ADDRESS").into()));
         }
         Ok((a, v.get("online").and_then(Value::as_bool).unwrap_or(false)))
     }
@@ -235,7 +235,7 @@ impl Api {
         }
         let v = self.call("POST", &format!("/controller/network/{node}______"), Some(&network_body()))?;
         let id = [str_of(&v, "id"), str_of(&v, "nwid")].into_iter().find_map(|s| clean_network_id(&s));
-        id.ok_or_else(|| ApiError::Other("THE CONTROLLER DIDN'T MAKE A NETWORK".into()))
+        id.ok_or_else(|| ApiError::Other(crate::i18n::tr("THE CONTROLLER DIDN'T MAKE A NETWORK").into()))
     }
 
     /// Members of a hosted network; unauthorized ones are let in first. Returns them and how many
@@ -290,7 +290,7 @@ pub fn write_my_ip(system: &Path, ip: &str) -> Result<bool, String> {
     if std::fs::read_to_string(&p).is_ok_and(|s| s.lines().next().map(str::trim) == Some(ip)) {
         return Ok(false);
     }
-    std::fs::write(&p, format!("{ip}\r\n")).map(|_| true).map_err(|e| format!("CAN'T WRITE {MY_IP}: {e}"))
+    std::fs::write(&p, format!("{ip}\r\n")).map(|_| true).map_err(|e| crate::i18n::trf("CAN'T WRITE {0}: {1}", &[&MY_IP, &e]))
 }
 
 /// Removes `my_ip.txt` if it still holds `ip` (a file the player wrote is left alone).
@@ -323,12 +323,12 @@ pub fn signer(path: &Path) -> Result<String, String> {
         let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
         let r = WinVerifyTrust(null_mut(), &mut action, &mut wd as *mut _ as *mut c_void);
         let out = if r != 0 {
-            Err(format!("NOT VALIDLY SIGNED (0x{:08X})", r as u32))
+            Err(crate::i18n::trf("NOT VALIDLY SIGNED ({0})", &[&format!("0x{:08X}", r as u32)]))
         } else {
             let pd = WTHelperProvDataFromStateData(wd.hWVTStateData);
             let sg = if pd.is_null() { null_mut() } else { WTHelperGetProvSignerFromChain(pd, 0, 0, 0) };
             if sg.is_null() || (*sg).csCertChain == 0 || (*sg).pasCertChain.is_null() {
-                Err("NO SIGNER CERTIFICATE".to_string())
+                Err(crate::i18n::tr("NO SIGNER CERTIFICATE").to_string())
             } else {
                 let cert = (*(*sg).pasCertChain).pCert;
                 let mut buf = [0u16; 256];
@@ -348,7 +348,7 @@ pub fn check_installer(path: &Path) -> Result<(), String> {
     if org.eq_ignore_ascii_case(SIGNER) {
         Ok(())
     } else {
-        Err(format!("SIGNED BY \"{org}\", NOT {}: NOT INSTALLED", SIGNER.to_uppercase()))
+        Err(crate::i18n::trf("SIGNED BY \"{0}\", NOT {1}: NOT INSTALLED", &[&org, &SIGNER.to_uppercase()]))
     }
 }
 
@@ -356,12 +356,12 @@ pub fn check_installer(path: &Path) -> Result<(), String> {
 pub fn download_installer(progress: &mut dyn FnMut(u64, Option<u64>) -> bool) -> Result<PathBuf, String> {
     let r = net::get(MSI_URL, &[], progress)?;
     if r.status != 200 {
-        return Err(format!("ZEROTIER DOWNLOAD FAILED ({})", r.status));
+        return Err(crate::i18n::trf("ZEROTIER DOWNLOAD FAILED ({0})", &[&r.status]));
     }
     let dir = std::env::temp_dir().join("sccmodmanager-zerotier");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let p = dir.join("ZeroTierOne.msi");
-    std::fs::write(&p, &r.body).map_err(|e| format!("CAN'T SAVE THE INSTALLER: {e}"))?;
+    std::fs::write(&p, &r.body).map_err(|e| crate::i18n::trf("CAN'T SAVE THE INSTALLER: {0}", &[&e]))?;
     if let Err(e) = check_installer(&p) {
         let _ = std::fs::remove_file(&p);
         return Err(e);
@@ -400,7 +400,7 @@ pub fn run_setup(system: &Path, msi: Option<&Path>) -> Result<(), String> {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
     use windows_sys::Win32::UI::Shell::*;
-    let user = user_dir().ok_or("NO LOCALAPPDATA FOLDER")?;
+    let user = user_dir().ok_or(crate::i18n::tr("NO LOCALAPPDATA FOLDER"))?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let (file, params, verb) = (wide(&exe.to_string_lossy()), wide(&setup_args(system, &user, msi)), wide("runas"));
     let code = unsafe {
@@ -413,10 +413,10 @@ pub fn run_setup(system: &Path, msi: Option<&Path>) -> Result<(), String> {
         sei.nShow = 1; // SW_SHOWNORMAL: msiexec /qb shows its progress window
         if ShellExecuteExW(&mut sei) == 0 {
             let e = std::io::Error::last_os_error();
-            return Err(if e.raw_os_error() == Some(ERROR_CANCELLED) { "CANCELLED AT THE WINDOWS PROMPT".into() } else { format!("CAN'T GET ADMIN RIGHTS: {e}") });
+            return Err(if e.raw_os_error() == Some(ERROR_CANCELLED) { crate::i18n::tr("CANCELLED AT THE WINDOWS PROMPT").into() } else { crate::i18n::trf("CAN'T GET ADMIN RIGHTS: {0}", &[&e]) });
         }
         if sei.hProcess.is_null() {
-            return Err("THE SETUP DIDN'T START".into());
+            return Err(crate::i18n::tr("THE SETUP DIDN'T START").into());
         }
         WaitForSingleObject(sei.hProcess, INFINITE);
         let mut code = 0u32;
@@ -426,11 +426,11 @@ pub fn run_setup(system: &Path, msi: Option<&Path>) -> Result<(), String> {
     };
     match code {
         0 => Ok(()),
-        EXIT_SIGNATURE => Err("THE INSTALLER ISN'T SIGNED BY ZEROTIER: NOT INSTALLED".into()),
-        EXIT_MSI => Err("THE ZEROTIER INSTALLER FAILED OR WAS CANCELLED".into()),
-        EXIT_TOKEN => Err("ZEROTIER HASN'T MADE ITS TOKEN YET: TRY FINISH SETUP AGAIN".into()),
-        EXIT_FIREWALL => Err("COULDN'T ADD THE FIREWALL RULES".into()),
-        c => Err(format!("SETUP FAILED ({c})")),
+        EXIT_SIGNATURE => Err(crate::i18n::tr("THE INSTALLER ISN'T SIGNED BY ZEROTIER: NOT INSTALLED").into()),
+        EXIT_MSI => Err(crate::i18n::tr("THE ZEROTIER INSTALLER FAILED OR WAS CANCELLED").into()),
+        EXIT_TOKEN => Err(crate::i18n::tr("ZEROTIER HASN'T MADE ITS TOKEN YET: TRY FINISH SETUP AGAIN").into()),
+        EXIT_FIREWALL => Err(crate::i18n::tr("COULDN'T ADD THE FIREWALL RULES").into()),
+        c => Err(crate::i18n::trf("SETUP FAILED ({0})", &[&c])),
     }
 }
 

@@ -104,9 +104,9 @@ pub fn wait_stopped(system_dir: &Path, timeout_ms: u64) -> bool {
 pub fn launch(system_dir: &Path) -> Result<(), String> {
     let exe = exe_path(system_dir);
     if !std::fs::metadata(&exe).is_ok_and(|m| m.is_file()) {
-        return Err("GAME NOT FOUND".to_string());
+        return Err(crate::i18n::tr("GAME NOT FOUND").to_string());
     }
-    Command::new(&exe).current_dir(system_dir).spawn().map(|_| ()).map_err(|e| format!("LAUNCH FAILED: {e}"))
+    Command::new(&exe).current_dir(system_dir).spawn().map(|_| ()).map_err(|e| crate::i18n::trf("LAUNCH FAILED: {0}", &[&e]))
 }
 
 /// The system folder for a folder the player picked: the game root, `src`, or `src\system` itself.

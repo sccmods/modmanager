@@ -7,6 +7,7 @@ use gpui::{div, prelude::*, px, relative, AnyElement, Context, MouseButton, Shar
 
 use super::view::*;
 use super::ModManager;
+use crate::i18n::tr;
 use crate::schema::{self, Ctl, Preset};
 
 impl ModManager {
@@ -25,7 +26,7 @@ impl ModManager {
         let presets = schema::presets(ini);
         let Some(pr) = presets.get(p) else { return };
         if self.preset_lock(pr).is_some() {
-            self.set_error("LOCKED RIGHT NOW: HOVER THE LOCK TO SEE WHY");
+            self.set_error(tr("LOCKED RIGHT NOW: HOVER THE LOCK TO SEE WHY"));
             return;
         }
         let was = schema::active_preset(ini, &presets);
@@ -41,7 +42,7 @@ impl ModManager {
         }
         if ini.save().is_err() {
             self.load_selected();
-            self.set_error("SAVE FAILED");
+            self.set_error(tr("SAVE FAILED"));
             return;
         }
         let ini = self.ini.as_ref().unwrap();
@@ -62,7 +63,7 @@ impl ModManager {
             self.kick(format!("preset{w}"));
         }
         if later {
-            self.set_status("APPLIES NEXT START");
+            self.set_status(tr("APPLIES NEXT START"));
         }
         self.refresh_fingerprint();
     }
@@ -119,7 +120,7 @@ impl ModManager {
                     .border_1()
                     .border_color(c(RED))
                     .text_size(px(14.))
-                    .child("LOCKED");
+                    .child(tr("LOCKED"));
                 div()
                     .flex_1()
                     .min_w(px(0.))
@@ -138,7 +139,7 @@ impl ModManager {
                 chips.into_any_element()
             }
         };
-        let label = div().w(relative(0.42)).flex_shrink_0().min_w_0().truncate().text_size(px(19.)).child("PRESET");
+        let label = div().w(relative(0.42)).flex_shrink_0().min_w_0().truncate().text_size(px(19.)).child(tr("PRESET"));
         Some(
             div()
                 .relative()

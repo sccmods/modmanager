@@ -12,6 +12,7 @@ use gpui::{canvas, div, prelude::*, px, svg, App, Bounds, Context, Div, FocusHan
 
 use super::view::{c, FIELD, FIELD_BORDER, LINE, MUTED, RED, TAB_H};
 use super::ModManager;
+use crate::i18n::tr;
 use crate::ini::IniFile;
 use crate::schema::{self, Rule};
 use crate::text::TextEdit;
@@ -360,7 +361,8 @@ impl ModManager {
             "down" => self.step(true, window, cx),
             "up" => self.step(false, window, cx),
             "left" | "right" => {
-                let dir = if ks.key == "left" { -1 } else { 1 };
+                // Right-to-left: the layout is mirrored, so are the arrows.
+                let dir = if (ks.key == "left") != crate::i18n::rtl() { -1 } else { 1 };
                 match &acts.adjust {
                     Some(f) => {
                         self.nav.keyboard = true;
@@ -521,7 +523,7 @@ impl ModManager {
             }
             field = field.when(!after.is_empty(), |d| d.child(seg(after)));
         } else if text.is_empty() {
-            field = field.child(div().text_color(c(MUTED)).child("SEARCH"));
+            field = field.child(div().text_color(c(MUTED)).child(tr("SEARCH")));
         } else {
             field = field.child(div().flex_1().min_w_0().truncate().child(text.clone()));
         }
@@ -541,7 +543,7 @@ impl ModManager {
             field = field.child(clear);
         }
         let field = self.nav("search", field, cx, |this, window, cx| this.open_search(window, cx));
-        Self::tipped("search", "Find mods and settings. From anywhere: / or Ctrl+F.", field, cx)
+        Self::tipped("search", tr("Find mods and settings. From anywhere: / or Ctrl+F."), field, cx)
     }
 }
 

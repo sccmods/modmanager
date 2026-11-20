@@ -14,6 +14,7 @@ use gpui::{
 };
 
 use super::{EditMenu, ModManager};
+use crate::i18n::tr;
 use crate::keys;
 use crate::schema::{self, Ctl, Rule, Vis};
 
@@ -112,6 +113,8 @@ const WIDE_H: f32 = 44.;
 
 pub(super) struct Fades {
     pub scale: f32,
+    /// Fading to the left (right-to-left layout).
+    pub rtl: bool,
     pub red: Arc<RenderImage>,
     pub grey: Arc<RenderImage>,
     pub hover: Arc<RenderImage>,
@@ -120,22 +123,36 @@ pub(super) struct Fades {
 }
 
 impl Fades {
-    pub(super) fn new(scale: f32) -> Self {
+    pub(super) fn new(scale: f32, rtl: bool) -> Self {
         Fades {
             scale,
-            red: fade(RED, TAB_W, TAB_H, scale),
-            grey: fade(ROW, TAB_W, TAB_H, scale),
-            hover: fade(ROW_HOVER, TAB_W, TAB_H, scale),
-            wide: fade(ROW, WIDE_W, WIDE_H, scale),
-            wide_hover: fade(ROW_HOVER, WIDE_W, WIDE_H, scale),
+            rtl,
+            red: fade(RED, TAB_W, TAB_H, scale, rtl),
+            grey: fade(ROW, TAB_W, TAB_H, scale, rtl),
+            hover: fade(ROW_HOVER, TAB_W, TAB_H, scale, rtl),
+            wide: fade(ROW, WIDE_W, WIDE_H, scale, rtl),
+            wide_hover: fade(ROW_HOVER, WIDE_W, WIDE_H, scale, rtl),
         }
     }
 }
 
+/// Right-to-left layout (Arabic): a row's children run from the right.
+pub(super) trait Mirror: Styled + Sized {
+    fn mirror(self) -> Self {
+        if crate::i18n::rtl() {
+            self.flex_row_reverse()
+        } else {
+            self
+        }
+    }
+}
+impl<T: Styled> Mirror for T {}
+
 /// `rgb` solid on the left fading to the window's black on the right, baked opaque. A dark grey
 /// spans only ~24 levels over the row, so the final colour (not the alpha, whose noise would round
-/// away when blended) is worked out in floating point and dithered (triangular noise).
-fn fade(rgb: u32, w: f32, h: f32, scale: f32) -> Arc<RenderImage> {
+/// away when blended) is worked out in floating point and dithered (triangular noise). `rtl`: solid
+/// on the right.
+fn fade(rgb: u32, w: f32, h: f32, scale: f32, rtl: bool) -> Arc<RenderImage> {
     let w = (w * scale).round().max(1.) as u32;
     let h = (h * scale).round().max(1.) as u32;
     let (r, g, b) = ((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
@@ -151,6 +168,7 @@ fn fade(rgb: u32, w: f32, h: f32, scale: f32) -> Arc<RenderImage> {
     for y in 0..h {
         for x in 0..w {
             let t = (x as f32 + 0.5) / w as f32;
+            let t = if rtl { 1. - t } else { t };
             let i = y.wrapping_mul(0x9E37_79B9) ^ x.wrapping_mul(0x85EB_CA6B);
             let noise = hash(i) + hash(i ^ 0x68E3_1DA4) - 1.;
             // Same noise on every channel: no colour speckle. Zero channels stay zero.
@@ -437,8 +455,8 @@ impl ModManager {
             .text_size(px(11.))
             .line_height(px(15.))
             .text_color(c(MUTED))
-            .child("CO-OP");
-        Self::tipped(key, "Both players need this mod.", tag, cx)
+            .child(tr("CO-OP"));
+        Self::tipped(key, tr("Both players need this mod."), tag, cx)
     }
 
     pub(super) fn logo() -> impl IntoElement {
@@ -484,9 +502,9 @@ impl ModManager {
 
     fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (tip, color) = match (self.busy, self.running) {
-            (true, _) => ("Working...", MUTED),
-            (false, true) => ("The game is running.", GREEN),
-            (false, false) => ("The game isn't running.", DIM),
+            (true, _) => (tr("Working..."), MUTED),
+            (false, true) => (tr("The game is running."), GREEN),
+            (false, false) => (tr("The game isn't running."), DIM),
         };
         let dot = Self::tipped("game-dot", tip, div().id("game-dot").size(px(10.)).mr(px(14.)).rounded_full().bg(c(color)), cx);
         // A gentle pulse while the game runs (only while the window is in front: it redraws).
@@ -502,13 +520,13 @@ impl ModManager {
             dot.into_any_element()
         };
         let idle = !self.busy;
-        let mut buttons = div().flex().items_center().gap(px(6.));
+        let mut buttons = div().flex().mirror().items_center().gap(px(6.));
         if self.running {
             buttons = buttons
-                .child(self.icon_button("restart", "restart.svg", "Restart the game.", idle, false, cx, |t, _, cx| t.restart(cx)))
-                .child(self.icon_button("stop", "stop.svg", "Close the game.", idle, true, cx, |t, _, cx| t.stop(cx)));
+                .child(self.icon_button("restart", "restart.svg", tr("Restart the game."), idle, false, cx, |t, _, cx| t.restart(cx)))
+                .child(self.icon_button("stop", "stop.svg", tr("Close the game."), idle, true, cx, |t, _, cx| t.stop(cx)));
         } else {
-            buttons = buttons.child(self.icon_button("launch", "play.svg", "Launch the game.", idle, true, cx, |t, _, cx| t.launch(cx)));
+            buttons = buttons.child(self.icon_button("launch", "play.svg", tr("Launch the game."), idle, true, cx, |t, _, cx| t.launch(cx)));
         }
         let buttons = match self.fx("game") {
             Some(n) => buttons.with_animation(("swap", n), anim(), |d, t| d.opacity(t).relative().left(px(lerp(10., 0., t)))).into_any_element(),
@@ -516,6 +534,7 @@ impl ModManager {
         };
         div()
             .flex()
+            .mirror()
             .items_end()
             .justify_between()
             .pt(px(22.))
@@ -523,12 +542,13 @@ impl ModManager {
             .child(
                 div()
                     .flex()
+                    .mirror()
                     .items_center()
                     .gap(px(18.))
                     .child(Self::logo())
-                    .child(div().text_size(px(58.)).line_height(px(62.)).child("MOD MANAGER")),
+                    .child(div().text_size(px(58.)).line_height(px(62.)).child(tr("MOD MANAGER"))),
             )
-            .when(!self.need_game, |d| d.child(div().h(px(40.)).flex().items_center().child(dot).child(buttons)))
+            .when(!self.need_game, |d| d.child(div().h(px(40.)).flex().mirror().items_center().child(dot).child(buttons)))
     }
 
     /// The mod's on / off checkbox at the left of its row.
@@ -567,6 +587,7 @@ impl ModManager {
             .h_full()
             .pr(px(8.))
             .flex()
+            .mirror()
             .items_center()
             .gap(px(8.))
             .cursor_pointer()
@@ -581,6 +602,7 @@ impl ModManager {
             .relative()
             .h(px(TAB_H))
             .flex()
+            .mirror()
             .flex_shrink_0()
             .items_center()
             .text_size(px(20.))
@@ -619,7 +641,7 @@ impl ModManager {
             any = true;
         }
         if !any && self.searching() {
-            content = content.child(div().px(px(10.)).py(px(6.)).text_size(px(18.)).text_color(c(MUTED)).child("NO MATCH"));
+            content = content.child(div().px(px(10.)).py(px(6.)).text_size(px(18.)).text_color(c(MUTED)).child(tr("NO MATCH")));
         }
         let mut col = div().w(px(LIST_W)).flex_shrink_0().h_full().flex().flex_col();
         if !self.mods.is_empty() {
@@ -633,7 +655,7 @@ impl ModManager {
                 .child(div().h(px(2.)).my(px(8.)).mr(px(6.)).flex_shrink_0().bg(c(FIELD_BORDER)));
         }
         col.child(div().id("mod-list").flex_1().min_h(px(0.)).overflow_y_scroll().track_scroll(&self.list_scroll.handle).child(content))
-            .child(div().flex().gap(px(6.)).mt(px(8.)).pr(px(6.)).child(self.plus_row(cx)).child(self.saves_row(cx)))
+            .child(div().flex().mirror().gap(px(6.)).mt(px(8.)).pr(px(6.)).child(self.plus_row(cx)).child(self.saves_row(cx)).child(self.lang_row(cx)))
     }
 
     /// The common box behind text fields, key bindings and option pickers.
@@ -728,7 +750,7 @@ impl ModManager {
         let field = self.nav_keys(format!("v:{idx}"), field, cx, acts);
         // No unit after a word such as DEFAULT or NEVER.
         let unit = if word { "" } else { rule.unit };
-        div().flex_1().min_w(px(0.)).flex().items_center().gap(px(10.)).child(field).child(Self::unit_col(unit))
+        div().flex_1().min_w(px(0.)).flex().mirror().items_center().gap(px(10.)).child(field).child(Self::unit_col(unit))
     }
 
     /// Click to bind; a small x inside the field (on hover) unbinds.
@@ -737,9 +759,9 @@ impl ModManager {
         let v = value.trim();
         let unbound = v.is_empty() || v == "0" || v.eq_ignore_ascii_case("none");
         let (label, dim) = if waiting {
-            ("PRESS A KEY".to_string(), true)
+            (tr("PRESS A KEY").to_string(), true)
         } else if unbound {
-            ("UNBOUND".to_string(), true)
+            (tr("UNBOUND").to_string(), true)
         } else {
             (keys::label(v), false)
         };
@@ -768,7 +790,7 @@ impl ModManager {
                 }),
             )
             .child(svg().path("cross.svg").size(px(14.)).text_color(c(MUTED)));
-        let clear = Self::tipped(SharedString::from(format!("unbind-{idx}")), "Unbind this key.", clear, cx);
+        let clear = Self::tipped(SharedString::from(format!("unbind-{idx}")), tr("Unbind this key."), clear, cx);
         let clash = if waiting || unbound { None } else { self.key_clash(idx) };
         let field = Self::field_box(("key", idx), waiting)
             .group(group)
@@ -790,7 +812,7 @@ impl ModManager {
             ..Default::default()
         };
         let field = self.nav_keys(format!("k:{idx}"), field, cx, acts);
-        div().flex_1().min_w(px(0.)).flex().items_center().gap(px(10.)).child(field).child(Self::unit_col(""))
+        div().flex_1().min_w(px(0.)).flex().mirror().items_center().gap(px(10.)).child(field).child(Self::unit_col(""))
     }
 
     /// One option of a choice: the game's radio button and its label.
@@ -813,6 +835,7 @@ impl ModManager {
             .pr(px(18.))
             .h(px(32.))
             .flex()
+            .mirror()
             .flex_shrink_0()
             .items_center()
             .gap(px(10.))
@@ -846,7 +869,7 @@ impl ModManager {
     fn choice_field(&self, idx: usize, rule: &Rule, opts: &'static [(&'static str, &'static str)], value: &str, cx: &mut Context<Self>) -> AnyElement {
         let v = value.trim();
         if opts.len() <= 3 {
-            let mut row = div().flex_1().flex().flex_wrap();
+            let mut row = div().flex_1().flex().mirror().flex_wrap();
             for &(o, l) in opts {
                 row = row.child(self.option_chip(idx, o, l, o.eq_ignore_ascii_case(v), Some(opts), cx));
             }
@@ -858,6 +881,7 @@ impl ModManager {
             .flex_1()
             .min_w(px(0.))
             .flex()
+            .mirror()
             .items_center()
             .gap(px(10.))
             .child(
@@ -867,6 +891,7 @@ impl ModManager {
                         .cursor_pointer()
                         .when(!open && self.kb_is(&format!("c:{idx}")), |d| d.border_color(c(LINE)))
                         .when(!open, |d| d.hover(|s| s.border_color(c(MUTED))))
+                        .mirror()
                         .justify_between()
                         .child(div().min_w_0().truncate().child(text))
                         .child(self.chevron(&format!("choice{idx}"), open, 0., 180., 16., MUTED)),
@@ -886,7 +911,7 @@ impl ModManager {
     pub(super) fn option_list(&self, idx: usize, opts: &'static [(&'static str, &'static str)], value: &str, cx: &mut Context<Self>) -> impl IntoElement {
         let v = value.trim();
         // Same columns as the row above, so the options line up under the field.
-        let mut grid = div().relative().flex().gap(px(14.)).flex_shrink_0().px(px(10.)).pb(px(8.)).mb(px(3.)).child(self.wide_bg());
+        let mut grid = div().relative().flex().mirror().gap(px(14.)).flex_shrink_0().px(px(10.)).pb(px(8.)).mb(px(3.)).child(self.wide_bg());
         grid = grid.child(div().w(relative(0.42)).flex_shrink_0());
         let mut chips = div().flex_1().min_w(px(0.)).flex().flex_col();
         for &(o, l) in opts {
@@ -962,6 +987,7 @@ impl ModManager {
                     .id(("row", idx))
                     .relative()
                     .flex()
+                    .mirror()
                     .flex_shrink_0()
                     .items_center()
                     .gap(px(14.))
@@ -970,7 +996,7 @@ impl ModManager {
                     .mb(px(3.))
                     .child(self.row_wide(idx))
                     .child(label)
-                    .child(div().flex_1().min_w(px(0.)).flex().child(value));
+                    .child(div().flex_1().min_w(px(0.)).flex().mirror().child(value));
                 panel = panel.child(Self::tipped(SharedString::from(format!("row-{idx}")), self.row_tip(idx, &rule), row, cx));
                 if let (Ctl::Choice(opts), true) = (rule.ctl, self.open_choice == Some(idx)) {
                     panel = panel.child(self.option_list(idx, opts, &e.value, cx));
@@ -992,7 +1018,8 @@ impl ModManager {
                 cx.notify();
             }
         }));
-        let outer = div().id(id).flex_1().min_w(px(0.)).h_full().overflow_y_scroll().track_scroll(&self.page_scroll.handle).pl(px(18.));
+        let outer = div().id(id).flex_1().min_w(px(0.)).h_full().overflow_y_scroll().track_scroll(&self.page_scroll.handle);
+        let outer = if crate::i18n::rtl() { outer.pr(px(18.)) } else { outer.pl(px(18.)) };
         (outer, panel)
     }
 
@@ -1001,7 +1028,7 @@ impl ModManager {
     fn render_settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (outer, mut panel) = self.page("settings", cx);
         if self.mods.is_empty() {
-            return outer.child(panel.child(div().text_size(px(18.)).text_color(c(MUTED)).child("NO MODS YET: PRESS + TO DOWNLOAD SOME")));
+            return outer.child(panel.child(div().text_size(px(18.)).text_color(c(MUTED)).child(tr("NO MODS YET: PRESS + TO DOWNLOAD SOME"))));
         }
         if self.selected.is_none() {
             return outer.child(panel);
@@ -1015,7 +1042,7 @@ impl ModManager {
         let (basic, advanced): (Vec<_>, Vec<_>) = self.rows.iter().copied().partition(|(_, r)| r.vis != Vis::Advanced);
         let headers = |rows: &[(usize, Rule)]| self.ini.as_ref().is_some_and(|ini| sections(ini, rows).len() > 1);
         if self.rows.is_empty() {
-            panel = panel.child(div().text_size(px(18.)).text_color(c(MUTED)).child("NO OTHER SETTINGS"));
+            panel = panel.child(div().text_size(px(18.)).text_color(c(MUTED)).child(tr("NO OTHER SETTINGS")));
         } else if basic.is_empty() || self.searching() {
             // Nothing but advanced settings, or a search: no point hiding them behind a fold.
             let all: Vec<(usize, Rule)> = if basic.is_empty() { advanced.clone() } else { self.rows.clone() };
@@ -1030,6 +1057,7 @@ impl ModManager {
                     .px(px(10.))
                     .h(px(36.))
                     .flex()
+                    .mirror()
                     .flex_shrink_0()
                     .items_center()
                     .justify_between()
@@ -1040,13 +1068,13 @@ impl ModManager {
                     .border_color(c(if open { LINE } else { FIELD_BORDER }))
                     .when(self.kb_is("advanced"), |d| d.text_color(c(TEXT)))
                     .hover(|s| s.text_color(c(TEXT)))
-                    .child("ADVANCED")
+                    .child(tr("ADVANCED"))
                     .child(self.chevron("adv", open, -90., 0., 18., if open { TEXT } else { MUTED }));
                 let fold = self.nav("advanced", fold, cx, |this, _, _| {
                     this.show_advanced = !this.show_advanced;
                     this.kick("adv");
                 });
-                panel = panel.child(Self::tipped("advanced", "Fine-tuning. Most players can leave these alone.", fold, cx));
+                panel = panel.child(Self::tipped("advanced", tr("Fine-tuning. Most players can leave these alone."), fold, cx));
                 if open {
                     let rows = self.add_rows(div().flex().flex_col().pt(px(8.)), &advanced, headers(&advanced), cx);
                     panel = panel.child(self.fade_in("adv", rows));
@@ -1058,7 +1086,7 @@ impl ModManager {
 
     /// First run: the game isn't where it was expected.
     fn render_find_game(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let pick = self.action_button("pick-game", "PICK FOLDER".into(), true, true, cx, |this, _, cx| this.pick_game(cx));
+        let pick = self.action_button("pick-game", tr("PICK FOLDER").into(), true, true, cx, |this, _, cx| this.pick_game(cx));
         div()
             .flex_1()
             .flex()
@@ -1066,18 +1094,19 @@ impl ModManager {
             .items_center()
             .justify_center()
             .gap(px(18.))
-            .child(div().text_size(px(38.)).child("WHERE IS THE GAME?"))
-            .child(Self::tipped("pick-game", "The Splinter Cell Conviction folder, or its src\\system folder (where Conviction_game.exe is).", pick, cx))
+            .child(div().text_size(px(38.)).child(tr("WHERE IS THE GAME?")))
+            .child(Self::tipped("pick-game", tr("The Splinter Cell Conviction folder, or its src\\system folder (where Conviction_game.exe is)."), pick, cx))
     }
 
     fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let fp = div()
             .id("fingerprint")
             .flex()
+            .mirror()
             .flex_shrink_0()
             .items_center()
             .gap(px(8.))
-            .child(div().text_size(px(12.)).text_color(c(DIM)).child("CO-OP CODE"))
+            .child(div().text_size(px(12.)).text_color(c(DIM)).child(tr("CO-OP CODE")))
             .child(div().font_family("Consolas").text_size(px(12.)).text_color(c(MUTED)).child(self.fp_text.clone()));
         let msg = div().text_size(px(16.)).text_color(c(if self.status_err { ERROR } else { MUTED })).child(self.status.clone());
         let msg = match (self.status_fading, self.fx("status-out"), self.fx("status")) {
@@ -1089,9 +1118,10 @@ impl ModManager {
         div()
             .h(px(36.))
             .flex()
+            .mirror()
             .items_center()
             .gap(px(16.))
-            .when(!self.need_game, |d| d.child(Self::tipped("fingerprint", "Same code on both PCs = same mods.", fp, cx)))
+            .when(!self.need_game, |d| d.child(Self::tipped("fingerprint", tr("Same code on both PCs = same mods."), fp, cx)))
             .children(msg)
     }
 
@@ -1101,9 +1131,9 @@ impl ModManager {
         let has_sel = e.t.selection().is_some();
         let can_paste = cx.read_from_clipboard().and_then(|c| c.text()).is_some_and(|t| !t.is_empty());
         let items: [(&'static str, bool, Press); 3] = [
-            ("CUT", has_sel, Box::new(|t, _, cx| t.cut(cx))),
-            ("COPY", has_sel, Box::new(|t, _, cx| t.copy(cx))),
-            ("PASTE", can_paste, Box::new(|t, _, cx| t.paste(cx))),
+            (tr("CUT"), has_sel, Box::new(|t, _, cx| t.cut(cx))),
+            (tr("COPY"), has_sel, Box::new(|t, _, cx| t.copy(cx))),
+            (tr("PASTE"), can_paste, Box::new(|t, _, cx| t.paste(cx))),
         ];
         let mut menu = div()
             .id("edit-menu")
@@ -1204,8 +1234,9 @@ impl Render for ModManager {
         let built = Instant::now();
         self.nav_frame(window, cx);
         let scale = window.scale_factor();
-        if self.fades.as_ref().is_none_or(|f| f.scale != scale) {
-            self.fades = Some(super::view::Fades::new(scale));
+        let rtl = crate::i18n::rtl();
+        if self.fades.as_ref().is_none_or(|f| f.scale != scale || f.rtl != rtl) {
+            self.fades = Some(super::view::Fades::new(scale, rtl));
         }
         // Scrolling moves on every `d`-th refresh (the pacer's), placed at the vblank it shows at.
         let f = super::frame::Frame::next(scale);
@@ -1215,11 +1246,12 @@ impl Render for ModManager {
             self.pace.next(window, cx.entity_id(), built, f.period);
         }
         let menu = self.render_menu(cx);
+        let lang_menu = self.render_lang_menu(cx);
         let tip = self.render_tip(window);
         let body = if self.need_game {
             div().flex().flex_1().min_h(px(0.)).child(self.render_find_game(cx))
         } else {
-            div().flex().flex_1().min_h(px(0.)).py(px(14.)).child(self.render_list(cx)).child(self.render_page(cx))
+            div().flex().mirror().flex_1().min_h(px(0.)).py(px(14.)).child(self.render_list(cx)).child(self.render_page(cx))
         };
         let root = div()
             .track_focus(&self.focus)
@@ -1259,6 +1291,7 @@ impl Render for ModManager {
                     this.tips.clear();
                     this.commit_edit();
                     this.open_choice = None;
+                    this.lang.open = false;
                     cx.notify();
                 }),
             )
@@ -1277,12 +1310,14 @@ impl Render for ModManager {
             .bg(c(BG))
             .text_color(c(TEXT))
             .font_family(self.font.clone())
+            .when(crate::i18n::rtl(), |d| d.text_right())
             .child(self.render_header(window, cx))
             .child(Self::hline())
             .child(body)
             .child(Self::hline())
             .child(self.render_footer(cx))
             .children(menu)
+            .children(lang_menu)
             .children(tip);
         self.frame_stats.record(f, moving, built.elapsed(), self.pace.d());
         root

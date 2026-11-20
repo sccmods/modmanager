@@ -13,6 +13,7 @@ use gpui::{div, prelude::*, px, AnyElement, ClipboardItem, Context, SharedString
 use super::picker::{save_setting, settings_path};
 use super::view::*;
 use super::ModManager;
+use crate::i18n::{tr, trf};
 use crate::ini::IniFile;
 use crate::zerotier::{self as zt, Api, ApiError, Snap};
 
@@ -102,13 +103,13 @@ impl Coop {
 
 fn status_text(s: &str) -> (&'static str, u32) {
     match s {
-        "OK" => ("CONNECTED", GREEN),
-        "REQUESTING_CONFIGURATION" => ("WAITING FOR THE HOST: THEIR CARD MUST BE OPEN", MUTED),
-        "ACCESS_DENIED" => ("THE HOST HASN'T LET YOU IN YET", RED_HOVER),
-        "NOT_FOUND" => ("NO SUCH NETWORK: CHECK THE ID", ERROR),
-        "PORT_ERROR" => ("ZEROTIER'S NETWORK DRIVER FAILED: RESTART THE PC", ERROR),
-        "CLIENT_TOO_OLD" => ("ZEROTIER IS TOO OLD FOR THIS NETWORK: UPDATE IT", ERROR),
-        _ => ("CONNECTING", MUTED),
+        "OK" => (tr("CONNECTED"), GREEN),
+        "REQUESTING_CONFIGURATION" => (tr("WAITING FOR THE HOST: THEIR CARD MUST BE OPEN"), MUTED),
+        "ACCESS_DENIED" => (tr("THE HOST HASN'T LET YOU IN YET"), RED_HOVER),
+        "NOT_FOUND" => (tr("NO SUCH NETWORK: CHECK THE ID"), ERROR),
+        "PORT_ERROR" => (tr("ZEROTIER'S NETWORK DRIVER FAILED: RESTART THE PC"), ERROR),
+        "CLIENT_TOO_OLD" => (tr("ZEROTIER IS TOO OLD FOR THIS NETWORK: UPDATE IT"), ERROR),
+        _ => (tr("CONNECTING"), MUTED),
     }
 }
 
@@ -258,25 +259,25 @@ impl ModManager {
             zt::run_setup(&system, Some(&msi))
         }, |this, _| {
             this.setup_done();
-            this.set_status("ZEROTIER INSTALLED");
+            this.set_status(tr("ZEROTIER INSTALLED"));
         });
     }
 
     fn finish_setup(&mut self, cx: &mut Context<Self>) {
         let system = self.system_dir.clone();
-        self.coop_job("WAITING FOR THE WINDOWS PROMPT...", cx, move |_| zt::run_setup(&system, None), |this, _| {
+        self.coop_job(tr("WAITING FOR THE WINDOWS PROMPT..."), cx, move |_| zt::run_setup(&system, None), |this, _| {
             this.setup_done();
-            this.set_status("CO-OP SETUP DONE");
+            this.set_status(tr("CO-OP SETUP DONE"));
         });
     }
 
     fn api() -> Result<Api, String> {
-        Api::local().ok_or_else(|| "CAN'T READ ZEROTIER'S TOKEN: PRESS FINISH SETUP".to_string())
+        Api::local().ok_or_else(|| tr("CAN'T READ ZEROTIER'S TOKEN: PRESS FINISH SETUP").to_string())
     }
 
     fn host(&mut self, cx: &mut Context<Self>) {
         let (hosted, joined) = (self.coop.hosted.clone(), self.coop.joined.clone());
-        self.coop_job("STARTING YOUR NETWORK...", cx, move |_| {
+        self.coop_job(tr("STARTING YOUR NETWORK..."), cx, move |_| {
             let api = Self::api()?;
             let (node, _) = api.node().map_err(|e| e.text())?;
             let id = api.host_network(&node, hosted.as_deref()).map_err(|e| e.text())?;
@@ -291,18 +292,18 @@ impl ModManager {
                 store("Joined", "");
             }
             this.coop.hosted = Some(id);
-            this.set_status("HOSTING: SEND YOUR FRIEND THE NETWORK ID");
+            this.set_status(tr("HOSTING: SEND YOUR FRIEND THE NETWORK ID"));
         });
     }
 
     fn join(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.coop.paste.clone() else {
-            self.set_error("PASTE YOUR FRIEND'S NETWORK ID FIRST");
+            self.set_error(tr("PASTE YOUR FRIEND'S NETWORK ID FIRST"));
             return;
         };
         let hosted = self.coop.hosted.clone();
         let in_hosted = self.coop.active().is_some_and(|(h, _)| h);
-        self.coop_job("JOINING...", cx, move |_| {
+        self.coop_job(tr("JOINING..."), cx, move |_| {
             let api = Self::api()?;
             if let Some(h) = hosted.filter(|h| in_hosted && *h != id) {
                 api.leave(&h).map_err(|e| e.text())?;
@@ -313,14 +314,14 @@ impl ModManager {
             store("Joined", &id);
             this.coop.joined = Some(id);
             this.coop.paste = None;
-            this.set_status("JOINED: WAIT FOR CONNECTED");
+            this.set_status(tr("JOINED: WAIT FOR CONNECTED"));
         });
     }
 
     fn leave(&mut self, cx: &mut Context<Self>) {
         let Some((host, n)) = self.coop.active() else { return };
         let (id, left) = (n.id.clone(), n.id.clone());
-        self.coop_job("LEAVING...", cx, move |_| Self::api()?.leave(&id).map_err(|e| e.text()), move |this, _| {
+        self.coop_job(tr("LEAVING..."), cx, move |_| Self::api()?.leave(&id).map_err(|e| e.text()), move |this, _| {
             if let Some(ip) = this.coop.my_ip.take() {
                 zt::remove_my_ip(&this.system_dir, &ip);
                 store("MyIp", "");
@@ -333,7 +334,7 @@ impl ModManager {
                 s.nets.retain(|n| n.id != left);
                 s.members.clear();
             }
-            this.set_status(if host { "STOPPED HOSTING" } else { "LEFT THE NETWORK" });
+            this.set_status(if host { tr("STOPPED HOSTING") } else { tr("LEFT THE NETWORK") });
         });
     }
 
@@ -344,13 +345,13 @@ impl ModManager {
                 self.coop.paste = Some(id);
                 self.set_status("");
             }
-            None => self.set_error("THE CLIPBOARD HAS NO NETWORK ID (16 LETTERS AND DIGITS)"),
+            None => self.set_error(tr("THE CLIPBOARD HAS NO NETWORK ID (16 LETTERS AND DIGITS)")),
         }
     }
 
     fn copy_text(&mut self, s: String, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(s));
-        self.set_status("COPIED");
+        self.set_status(tr("COPIED"));
     }
 
     fn toggle_coop(&mut self, cx: &mut Context<Self>) {
@@ -387,11 +388,12 @@ impl ModManager {
         let v = value.to_string();
         div()
             .flex()
+            .mirror()
             .items_center()
             .gap(px(14.))
             .child(div().w(px(190.)).flex_shrink_0().text_size(px(15.)).text_color(c(MUTED)).child(label))
             .child(div().font_family("Consolas").text_size(px(size)).child(value.to_string()))
-            .child(self.tip_button(id, "COPY", tip, true, false, cx, move |this, _, cx| this.copy_text(v.clone(), cx)))
+            .child(self.tip_button(id, tr("COPY"), tip, true, false, cx, move |this, _, cx| this.copy_text(v.clone(), cx)))
     }
 
     /// Short state for the header (none until ZeroTier is set up and in use).
@@ -401,18 +403,18 @@ impl ModManager {
             return None;
         }
         if c.needs_setup(&self.system_dir) {
-            return Some(("FINISH SETUP".into(), RED_HOVER));
+            return Some((tr("FINISH SETUP").into(), RED_HOVER));
         }
         if c.err.is_some() {
-            return Some(("ZEROTIER OFFLINE".into(), ERROR));
+            return Some((tr("ZEROTIER OFFLINE").into(), ERROR));
         }
         Some(match c.active() {
             Some((true, _)) => {
                 let n = c.friends().len();
-                (format!("HOSTING · {n} FRIEND{}", if n == 1 { "" } else { "S" }), GREEN)
+                (if n == 1 { trf("HOSTING · {0} FRIEND", &[&n]) } else { trf("HOSTING · {0} FRIENDS", &[&n]) }, GREEN)
             }
-            Some((false, n)) if n.status == "OK" => ("CONNECTED".into(), GREEN),
-            Some((false, _)) => ("JOINING".into(), MUTED),
+            Some((false, n)) if n.status == "OK" => (tr("CONNECTED").into(), GREEN),
+            Some((false, _)) => (tr("JOINING").into(), MUTED),
             None => return None,
         })
     }
@@ -425,18 +427,18 @@ impl ModManager {
             let text = match (j.what, j.stage.load(Ordering::Relaxed)) {
                 ("", STAGE_DOWNLOAD) => {
                     let (d, t) = (j.done.load(Ordering::Relaxed), j.total.load(Ordering::Relaxed));
-                    format!("DOWNLOADING ZEROTIER {:.1} / {:.1} MB", d as f64 / 1_048_576., t as f64 / 1_048_576.)
+                    trf("DOWNLOADING ZEROTIER {0} / {1} MB", &[&format!("{:.1}", d as f64 / 1_048_576.), &format!("{:.1}", t as f64 / 1_048_576.)])
                 }
-                ("", _) => "SIGNED BY ZEROTIER, INC. · INSTALLING: ANSWER THE WINDOWS PROMPT".into(),
+                ("", _) => tr("SIGNED BY ZEROTIER, INC. · INSTALLING: ANSWER THE WINDOWS PROMPT").into(),
                 (w, _) => w.into(),
             };
             body = body.child(Self::msg(text, TEXT));
         }
         if !co.installed {
-            return body.child(div().flex().child(self.tip_button(
+            return body.child(div().flex().mirror().child(self.tip_button(
                     "coop-install",
-                    "INSTALL ZEROTIER",
-                    "Both players need ZeroTier (free, no account): it links your two PCs like one LAN. Downloads ZeroTier One from zerotier.com and installs it only if it is signed by ZeroTier, Inc. It adds a network driver and needs admin rights: one Windows prompt. Also lets the game through Windows Firewall.",
+                    tr("INSTALL ZEROTIER"),
+                    tr("Both players need ZeroTier (free, no account): it links your two PCs like one LAN. Downloads ZeroTier One from zerotier.com and installs it only if it is signed by ZeroTier, Inc. It adds a network driver and needs admin rights: one Windows prompt. Also lets the game through Windows Firewall."),
                     true,
                     true,
                     cx,
@@ -445,10 +447,10 @@ impl ModManager {
         }
         if co.needs_setup(&self.system_dir) {
             return body.child(
-                div().flex().child(self.tip_button(
+                div().flex().mirror().child(self.tip_button(
                     "coop-setup",
-                    "FINISH SETUP",
-                    "One Windows prompt (admin): copies ZeroTier's access key to your user folder and allows Conviction_game.exe through Windows Firewall on all network types.",
+                    tr("FINISH SETUP"),
+                    tr("One Windows prompt (admin): copies ZeroTier's access key to your user folder and allows Conviction_game.exe through Windows Firewall on all network types."),
                     true,
                     true,
                     cx,
@@ -468,52 +470,53 @@ impl ModManager {
                     .hover(|s| s.border_color(c(LINE)))
                     .child(match &pasted {
                         Some(id) => div().font_family("Consolas").child(id.clone()),
-                        None => div().text_color(c(MUTED)).child("CLICK TO PASTE YOUR FRIEND'S NETWORK ID"),
+                        None => div().text_color(c(MUTED)).child(tr("CLICK TO PASTE YOUR FRIEND'S NETWORK ID")),
                     });
                 let field = self.nav("coop-paste", field, cx, |this, _, cx| this.paste_id(cx));
-                let field = Self::tipped("coop-paste", "Pastes the 16-character network id your friend copied from their card.", field, cx);
+                let field = Self::tipped("coop-paste", tr("Pastes the 16-character network id your friend copied from their card."), field, cx);
                 body = body
                     .child(
-                        div().flex().items_center().gap(px(12.)).child(self.tip_button(
+                        div().flex().mirror().items_center().gap(px(12.)).child(self.tip_button(
                             "coop-host",
-                            "HOST",
-                            "Makes a private network on this PC (the same one each time) and shows its id to send your friend. Friends who join are let in while this card is open.",
+                            tr("HOST"),
+                            tr("Makes a private network on this PC (the same one each time) and shows its id to send your friend. Friends who join are let in while this card is open."),
                             co.err.is_none(),
                             true,
                             cx,
                             |this, _, cx| this.host(cx),
                         ))
-                        .child(Self::msg("OR", DIM))
+                        .child(Self::msg(tr("OR"), DIM))
                         .child(div().flex_1().min_w(px(0.)).flex().child(field))
-                        .child(self.tip_button("coop-join", "JOIN", "Joins your friend's network. Their card must be open so they can let you in.", pasted.is_some() && co.err.is_none(), true, cx, |this, _, cx| this.join(cx))),
+                        .child(self.tip_button("coop-join", tr("JOIN"), tr("Joins your friend's network. Their card must be open so they can let you in."), pasted.is_some() && co.err.is_none(), true, cx, |this, _, cx| this.join(cx))),
                     );
             }
             Some((true, n)) => {
                 let stop = self.tip_button(
                     "coop-leave",
-                    "STOP HOSTING",
-                    "Takes this PC off your network. The network is kept, so the id stays the same next time.",
+                    tr("STOP HOSTING"),
+                    tr("Takes this PC off your network. The network is kept, so the id stays the same next time."),
                     true,
                     false,
                     cx,
                     |this, _, cx| this.leave(cx),
                 );
                 body = body
-                    .child(self.copy_row("coop-copy-id", "NETWORK ID", &n.id, 30., "Copy the network id to send your friend.", cx).child(div().flex_1()).child(stop))
-                    .child(Self::msg("KEEP THIS CARD OPEN SO YOUR FRIEND IS LET IN.", MUTED));
+                    .child(self.copy_row("coop-copy-id", tr("NETWORK ID"), &n.id, 30., tr("Copy the network id to send your friend."), cx).child(div().flex_1()).child(stop))
+                    .child(Self::msg(tr("KEEP THIS CARD OPEN SO YOUR FRIEND IS LET IN."), MUTED));
                 let friends = co.friends();
                 if friends.is_empty() {
-                    body = body.child(Self::msg("NO FRIEND HAS JOINED YET", DIM));
+                    body = body.child(Self::msg(tr("NO FRIEND HAS JOINED YET"), DIM));
                 }
                 for m in friends {
-                    let ip = m.ip.clone().unwrap_or_else(|| "GETTING AN ADDRESS...".into());
+                    let ip = m.ip.clone().unwrap_or_else(|| tr("GETTING AN ADDRESS...").into());
                     body = body.child(
                         div()
                             .flex()
+                            .mirror()
                             .items_center()
                             .gap(px(14.))
                             .text_size(px(16.))
-                            .child(div().w(px(190.)).flex_shrink_0().text_color(c(GREEN)).child("FRIEND JOINED"))
+                            .child(div().w(px(190.)).flex_shrink_0().text_color(c(GREEN)).child(tr("FRIEND JOINED")))
                             .child(div().font_family("Consolas").child(format!("{}   {ip}", m.id))),
                     );
                 }
@@ -524,18 +527,19 @@ impl ModManager {
                     .child(
                         div()
                             .flex()
+                            .mirror()
                             .items_center()
                             .gap(px(14.))
-                            .child(div().w(px(190.)).flex_shrink_0().text_size(px(15.)).text_color(c(MUTED)).child("FRIEND'S NETWORK"))
+                            .child(div().w(px(190.)).flex_shrink_0().text_size(px(15.)).text_color(c(MUTED)).child(tr("FRIEND'S NETWORK")))
                             .child(div().font_family("Consolas").text_size(px(22.)).child(n.id.clone()))
                             .child(Self::msg(st, col))
                             .child(div().flex_1())
-                            .child(self.tip_button("coop-leave", "LEAVE", "Leaves your friend's network.", true, false, cx, |this, _, cx| this.leave(cx))),
+                            .child(self.tip_button("coop-leave", tr("LEAVE"), tr("Leaves your friend's network."), true, false, cx, |this, _, cx| this.leave(cx))),
                     );
             }
         }
         if let Some(ip) = co.ip() {
-            body = body.child(self.copy_row("coop-copy-ip", "YOUR CO-OP ADDRESS", ip, 24., "Copy your address on the co-op network (what your friend's game connects to). Also saved in my_ip.txt for the LAN mods.", cx));
+            body = body.child(self.copy_row("coop-copy-ip", tr("YOUR CO-OP ADDRESS"), ip, 24., tr("Copy your address on the co-op network (what your friend's game connects to). Also saved in my_ip.txt for the LAN mods."), cx));
         }
         body
     }
@@ -547,6 +551,7 @@ impl ModManager {
         let head = div()
             .id("coop-head")
             .flex()
+            .mirror()
             .items_center()
             .justify_between()
             .gap(px(12.))
@@ -556,10 +561,10 @@ impl ModManager {
             .cursor_pointer()
             .when(self.kb_is("coop-head"), |d| d.text_color(c(LINE)))
             .hover(|s| s.text_color(c(LINE)))
-            .child(div().flex().items_center().gap(px(10.)).text_size(px(22.)).child(div().w(px(30.)).flex().justify_center().child(self.chevron("fold:coop", open, -90., 0., 16., MUTED))).child("PLAY WITH A FRIEND"))
+            .child(div().flex().mirror().items_center().gap(px(10.)).text_size(px(22.)).child(div().w(px(30.)).flex().justify_center().child(self.chevron("fold:coop", open, -90., 0., 16., MUTED))).child(tr("PLAY WITH A FRIEND")))
             .children(summary.map(|(t, col)| div().text_size(px(14.)).text_color(c(col)).child(t)));
         let head = self.nav("coop-head", head, cx, |this, _, cx| this.toggle_coop(cx));
-        let head = Self::tipped("coop-head", "Co-op over the internet without accounts: one player hosts and sends the network id, the other joins with it.", head, cx);
+        let head = Self::tipped("coop-head", tr("Co-op over the internet without accounts: one player hosts and sends the network id, the other joins with it."), head, cx);
         let mut card = div().flex().flex_col().flex_shrink_0().mb(px(18.)).child(head);
         if open {
             card = card.child(div().h(px(6.)).flex_shrink_0()).child(self.fade_in("fold:coop", self.coop_body(cx)));

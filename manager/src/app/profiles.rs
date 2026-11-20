@@ -7,6 +7,7 @@ use gpui::{div, prelude::*, px, svg, AnimationExt, Context, MouseButton, SharedS
 
 use super::view::*;
 use super::ModManager;
+use crate::i18n::tr;
 use crate::profiles::{self, Profile};
 use crate::text::TextEdit;
 
@@ -157,7 +158,7 @@ impl ModManager {
     /// The active profile, above MOD MENU.
     pub(super) fn profile_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let on = self.prof.open;
-        let name = self.prof.store.active.to_uppercase();
+        let name = if self.prof.store.active.eq_ignore_ascii_case(profiles::DEFAULT) { tr(profiles::DEFAULT).to_string() } else { self.prof.store.active.to_uppercase() };
         let el = div()
             .id("prof-open")
             .relative()
@@ -183,7 +184,7 @@ impl ModManager {
             ..Default::default()
         };
         let el = self.nav_keys("prof-open", el, cx, acts);
-        self.hov("prof-open", "Profiles: each keeps which mods are on and all their settings.", el, cx)
+        self.hov("prof-open", tr("Profiles: each keeps which mods are on and all their settings."), el, cx)
     }
 
     /// Text that fades in when `key` was just kicked.
@@ -215,7 +216,7 @@ impl ModManager {
                 }
                 None => {
                     let d = div().flex_1().min_w_0().truncate().text_size(px(19.)).text_color(c(if is_active { TEXT } else { MUTED }));
-                    let d = d.child(p.name.to_uppercase());
+                    let d = d.child(if p.name.eq_ignore_ascii_case(profiles::DEFAULT) { tr(profiles::DEFAULT).to_string() } else { p.name.to_uppercase() });
                     match self.fx(&format!("prof-{i}")) {
                         Some(n) => d.with_animation(("prof-row", n), anim(), |d, t| d.opacity(t)).into_any_element(),
                         None => d.into_any_element(),
@@ -234,20 +235,20 @@ impl ModManager {
                 .child(if is_active { self.row_bg("prof-active", true) } else { self.wide_bg() })
                 .child(name);
             if !is_active {
-                let use_ = self.action_button(format!("prof-use-{i}"), "USE".into(), can_switch, false, cx, move |this, _, _| this.use_profile(i));
-                let tip = if can_switch { "Switch to this profile. The current one keeps your changes." } else { "Close the game to switch profiles." };
+                let use_ = self.action_button(format!("prof-use-{i}"), tr("USE").into(), can_switch, false, cx, move |this, _, _| this.use_profile(i));
+                let tip = if can_switch { tr("Switch to this profile. The current one keeps your changes.") } else { tr("Close the game to switch profiles.") };
                 row = row.child(Self::tipped(SharedString::from(format!("prof-use-{i}")), tip, use_, cx));
             }
-            let ren = self.action_button(format!("prof-ren-{i}"), "RENAME".into(), true, false, cx, move |this, _, _| this.begin_rename(i));
+            let ren = self.action_button(format!("prof-ren-{i}"), tr("RENAME").into(), true, false, cx, move |this, _, _| this.begin_rename(i));
             row = row.child(ren);
             if !is_active {
-                let del = self.action_button(format!("prof-del-{i}"), "DELETE".into(), true, false, cx, move |this, _, _| this.delete_profile(i));
+                let del = self.action_button(format!("prof-del-{i}"), tr("DELETE").into(), true, false, cx, move |this, _, _| this.delete_profile(i));
                 row = row.child(del);
             }
             panel = panel.child(row);
         }
-        let new = self.action_button("prof-new", "NEW PROFILE".into(), true, true, cx, |this, _, _| this.new_profile());
-        let new = Self::tipped("prof-new", "A copy of your current mods and settings, made the active profile.", new, cx);
+        let new = self.action_button("prof-new", tr("NEW PROFILE").into(), true, true, cx, |this, _, _| this.new_profile());
+        let new = Self::tipped("prof-new", tr("A copy of your current mods and settings, made the active profile."), new, cx);
         panel = panel.child(div().mt(px(10.)).flex().child(new));
         outer.child(panel.child(div().h(px(24.)).flex_shrink_0()))
     }
