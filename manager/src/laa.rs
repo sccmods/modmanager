@@ -118,8 +118,8 @@ fn state(system_dir: &Path) -> State {
     fs::read(exe(system_dir)).map_or(State::Unknown, |b| state_of(&b))
 }
 
-/// Sets the flag to `on` if it isn't already. Turning it off puts the backup back when that is the
-/// same exe unpatched. Returns the state after.
+/// Sets the flag to `on` if it isn't already. Turning it off puts the backup back when that is this
+/// exe with the flag cleared, else clears it in place. Returns the state after.
 pub fn apply(system_dir: &Path, on: bool) -> Result<State, String> {
     let path = exe(system_dir);
     let b = fs::read(&path).map_err(|e| format!("CAN'T READ THE GAME EXE: {}", e.to_string().to_uppercase()))?;
@@ -139,11 +139,12 @@ pub fn apply(system_dir: &Path, on: bool) -> Result<State, String> {
         replace(&path, &with_flag(&b, true).ok_or("NOT THE RETAIL EXE")?).map_err(fail)?;
         return Ok(State::On);
     }
-    let orig = fs::read(&backup).ok().filter(|o| o.len() == b.len() && state_of(o) == State::Off);
-    let data = match orig {
-        Some(o) => o,
-        None => with_flag(&b, false).ok_or("NOT THE RETAIL EXE")?,
-    };
+    // The backup only if it is this exe with the flag cleared (its checksum may differ from ours):
+    // anything else is another file.
+    let cleared = with_flag(&b, false).ok_or("NOT THE RETAIL EXE")?;
+    let sum = pe(&b).map_or(0, |pe| pe + 0x58);
+    let same = |o: &Vec<u8>| o.len() == cleared.len() && o[..sum] == cleared[..sum] && o[sum + 4..] == cleared[sum + 4..];
+    let data = fs::read(&backup).ok().filter(same).unwrap_or(cleared);
     replace(&path, &data).map_err(fail)?;
     Ok(State::Off)
 }
@@ -212,6 +213,15 @@ mod tests {
         assert_eq!(apply(&dir, true), Ok(State::On));
         assert_eq!(apply(&dir, false), Ok(State::Off));
         assert_eq!(fs::read(dir.join(game::GAME_EXE)).unwrap(), orig);
+
+        // A backup that is another file of the same size and header: cleared in place instead.
+        assert_eq!(apply(&dir, true), Ok(State::On));
+        let on = fs::read(dir.join(game::GAME_EXE)).unwrap();
+        let mut other = orig.clone();
+        *other.last_mut().unwrap() ^= 0xFF;
+        fs::write(dir.join(BACKUP), &other).unwrap();
+        assert_eq!(apply(&dir, false), Ok(State::Off));
+        assert_eq!(fs::read(dir.join(game::GAME_EXE)).unwrap(), with_flag(&on, false).unwrap());
         let _ = fs::remove_dir_all(&dir);
     }
 }
