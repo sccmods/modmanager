@@ -129,12 +129,120 @@ pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
     })?;
     fs::rename(&tmp, path).map_err(|e| {
         let _ = fs::remove_file(&tmp);
-        match fs::metadata(path) {
-            Ok(m) if m.is_dir() => format!("CAN'T REPLACE {} ({e}): A FOLDER IS IN THE WAY", path.display()),
-            Ok(m) if m.permissions().readonly() => format!("CAN'T REPLACE {} ({e}): IT IS READ-ONLY", path.display()),
-            _ => format!("CAN'T REPLACE {} ({e}): IS THE GAME RUNNING?", path.display()),
-        }
+        replace_error(path, &e)
     })
+}
+
+fn replace_error(path: &Path, e: &std::io::Error) -> String {
+    match fs::metadata(path) {
+        Ok(m) if m.is_dir() => format!("CAN'T REPLACE {} ({e}): A FOLDER IS IN THE WAY", path.display()),
+        Ok(m) if m.permissions().readonly() => format!("CAN'T REPLACE {} ({e}): IT IS READ-ONLY", path.display()),
+        _ => format!("CAN'T REPLACE {} ({e}): IS THE GAME RUNNING?", path.display()),
+    }
+}
+
+/// Fails, with the reason, when the existing `path` can't be replaced. A read-only file a package
+/// installed loses the flag first.
+fn check_replace(path: &Path, ours: bool) -> Result<(), String> {
+    let Ok(m) = fs::metadata(path) else { return Ok(()) };
+    if ours && m.is_file() && m.permissions().readonly() {
+        let mut p = m.permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        p.set_readonly(false);
+        let _ = fs::set_permissions(path, p);
+    }
+    fs::OpenOptions::new().write(true).open(path).map(drop).map_err(|e| replace_error(path, &e))
+}
+
+/// Removes the folders above `path` left empty, never the system folder or its top folders.
+fn prune(system: &Path, path: &Path) {
+    let mut d = path.parent();
+    while let Some(dir) = d {
+        if !dir.starts_with(system) || dir == system || dir.parent() == Some(system) || fs::remove_dir(dir).is_err() {
+            break;
+        }
+        d = dir.parent();
+    }
+}
+
+/// What an install changed so far, put back if a later step fails.
+struct Undo {
+    system: PathBuf,
+    dir: PathBuf,
+    steps: Vec<Step>,
+}
+
+enum Step {
+    /// `.0` was written; what it held before is at `.1`.
+    Wrote(PathBuf, Option<PathBuf>),
+    Moved(PathBuf, PathBuf),
+    /// A backup made.
+    Copied(PathBuf),
+}
+
+impl Undo {
+    fn new(system: &Path) -> Undo {
+        let dir = system.join(STATE_DIR).join("undo");
+        let _ = fs::remove_dir_all(&dir);
+        Undo { system: system.to_path_buf(), dir, steps: Vec::new() }
+    }
+
+    /// Keeps a copy of `path` (if it exists) before it is changed.
+    fn keep(&mut self, path: &Path) -> Result<(), String> {
+        let mut was = None;
+        if path.is_file() {
+            fs::create_dir_all(&self.dir).map_err(|e| format!("CAN'T WRITE {STATE_DIR}: {e}"))?;
+            let s = self.dir.join(self.steps.len().to_string());
+            fs::copy(path, &s).map_err(|e| format!("CAN'T BACK UP {}: {e}", path.display()))?;
+            was = Some(s);
+        }
+        self.steps.push(Step::Wrote(path.to_path_buf(), was));
+        Ok(())
+    }
+
+    fn write(&mut self, path: &Path, data: &[u8]) -> Result<(), String> {
+        self.keep(path)?;
+        write_atomic(path, data)
+    }
+
+    fn rename(&mut self, from: &Path, to: &Path) -> std::io::Result<()> {
+        fs::rename(from, to)?;
+        self.steps.push(Step::Moved(from.to_path_buf(), to.to_path_buf()));
+        Ok(())
+    }
+
+    /// Puts everything back; returns the new files (relative) that couldn't be deleted.
+    fn rollback(self) -> Vec<String> {
+        let mut left = Vec::new();
+        for s in self.steps.into_iter().rev() {
+            match s {
+                Step::Wrote(p, Some(was)) => {
+                    let _ = fs::rename(&was, &p);
+                }
+                Step::Copied(p) => {
+                    let _ = fs::remove_file(&p);
+                    prune(&self.system, &p);
+                }
+                Step::Wrote(p, None) => match fs::remove_file(&p) {
+                    Err(_) if fs::symlink_metadata(&p).is_ok() => {
+                        if let Ok(r) = p.strip_prefix(&self.system) {
+                            left.push(r.iter().map(|c| c.to_string_lossy()).collect::<Vec<_>>().join("/"));
+                        }
+                    }
+                    _ => prune(&self.system, &p),
+                },
+                Step::Moved(from, to) => {
+                    let _ = fs::rename(&to, &from);
+                }
+            }
+        }
+        let _ = fs::remove_dir_all(&self.dir);
+        left
+    }
+
+    fn done(self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
 }
 
 fn contains(hay: &[u8], needle: &str) -> bool {
@@ -227,22 +335,7 @@ pub fn install(system: &Path, item: &Item, release: &Release, asset: &Asset, byt
         return Err(format!("{}: {d} IS IN {} TWICE", item.title, asset.name));
     }
     let mut notes = Vec::new();
-
-    // Keep the loader out of other packages' way.
-    if let (false, Some(l)) = (is_loader_pkg, current_loader) {
-        if mapped.iter().any(|(d, _)| d.eq_ignore_ascii_case(l)) {
-            let alt = LOADER_NAMES.iter().find(|n| !n.eq_ignore_ascii_case(l) && !system.join(n).exists() && !mapped.iter().any(|(d, _)| d.eq_ignore_ascii_case(n)));
-            let Some(alt) = alt else { return Err(format!("{l} IS YOUR ASI LOADER AND {} NEEDS THAT NAME", item.title)) };
-            fs::rename(system.join(l), system.join(alt)).map_err(|e| format!("CAN'T MOVE THE ASI LOADER: {e}"))?;
-            if let Some(p) = state.packages.get_mut("asi-loader") {
-                for f in p.files.iter_mut().filter(|f| f.eq_ignore_ascii_case(l)) {
-                    *f = alt.to_string();
-                }
-            }
-            notes.push(format!("ASI LOADER MOVED TO {}", alt.to_uppercase()));
-        }
-    }
-
+    let before = state.clone();
     let prev = state.packages.get(&item.id).cloned().unwrap_or_default();
     let mut rec = Installed {
         version: release.tag.clone(),
@@ -252,63 +345,107 @@ pub fn install(system: &Path, item: &Item, release: &Release, asset: &Asset, byt
         backups: prev.backups.clone(),
         sets: prev.sets.clone(),
     };
-    for (dest, data) in mapped {
-        let mut target = dest.clone();
-        // A mod switched off stays off.
-        if matches!(item.kind, Kind::Mod { .. }) && dest.to_ascii_lowercase().ends_with(".asi") && rel(system, &format!("{dest}.disabled")).exists() {
-            target = format!("{dest}.disabled");
-        }
-        let path = rel(system, &target);
-        if path.exists() && item.keep.iter().any(|k| glob(k, &target)) {
-            continue; // the player's own file
-        }
-        let is_ini = target.to_ascii_lowercase().ends_with(".ini");
-        let mut out = data;
-        if path.exists() {
-            if is_ini {
-                if let Ok(old) = IniFile::load(&path) {
-                    out = ini::merge(&out, &old);
+    // A step that fails puts back everything this attempt changed.
+    let mut undo = Undo::new(system);
+    let res = (|| -> Result<(), String> {
+        // Keep the loader out of other packages' way.
+        if let (false, Some(l)) = (is_loader_pkg, current_loader) {
+            if mapped.iter().any(|(d, _)| d.eq_ignore_ascii_case(l)) {
+                let alt = LOADER_NAMES.iter().find(|n| !n.eq_ignore_ascii_case(l) && !system.join(n).exists() && !mapped.iter().any(|(d, _)| d.eq_ignore_ascii_case(n)));
+                let Some(alt) = alt else { return Err(format!("{l} IS YOUR ASI LOADER AND {} NEEDS THAT NAME", item.title)) };
+                undo.rename(&system.join(l), &system.join(alt)).map_err(|e| format!("CAN'T MOVE THE ASI LOADER: {e}"))?;
+                if let Some(p) = state.packages.get_mut("asi-loader") {
+                    for f in p.files.iter_mut().filter(|f| f.eq_ignore_ascii_case(l)) {
+                        *f = alt.to_string();
+                    }
                 }
-            } else if state.owner(&target).is_none_or(|o| o == item.id) && !prev.files.iter().any(|f| same_file(f, &target)) {
-                // Someone else's file (the game's own, or a manual install): keep it to put back later.
+                notes.push(format!("ASI LOADER MOVED TO {}", alt.to_uppercase()));
+            }
+        }
+
+        // Every target is checked before the first one is written.
+        let mut plan = Vec::new();
+        for (dest, data) in mapped {
+            let mut target = dest.clone();
+            // A mod switched off stays off.
+            if matches!(item.kind, Kind::Mod { .. }) && dest.to_ascii_lowercase().ends_with(".asi") && rel(system, &format!("{dest}.disabled")).exists() {
+                target = format!("{dest}.disabled");
+            }
+            let path = rel(system, &target);
+            if path.exists() && item.keep.iter().any(|k| glob(k, &target)) {
+                continue; // the player's own file
+            }
+            let is_ini = target.to_ascii_lowercase().ends_with(".ini");
+            let mut out = data;
+            // Someone else's file (the game's own, or a manual install) is kept to put back later.
+            let mut foreign = false;
+            if path.exists() {
+                let owned = state.owner(&target).is_some();
+                check_replace(&path, owned)?;
+                if is_ini {
+                    if let Ok(old) = IniFile::load(&path) {
+                        out = ini::merge(&out, &old);
+                    }
+                } else {
+                    foreign = !owned;
+                }
+            }
+            plan.push((target, path, out, foreign));
+        }
+        for (target, path, out, foreign) in plan {
+            if foreign {
                 let b = rel(&system.join(STATE_DIR).join("backup"), &target);
                 if !b.exists() {
                     fs::create_dir_all(b.parent().unwrap()).map_err(|e| e.to_string())?;
+                    undo.steps.push(Step::Copied(b.clone()));
                     fs::copy(&path, &b).map_err(|e| format!("CAN'T BACK UP {target}: {e}"))?;
                 }
                 if !rec.backups.iter().any(|f| f.eq_ignore_ascii_case(&target)) {
                     rec.backups.push(target.clone());
                 }
             }
+            undo.write(&path, &out)?;
+            rec.files.push(target);
         }
-        write_atomic(&path, &out)?;
-        rec.files.push(target);
+        let retired = retire(system, &item.obsolete, &mut undo)?;
+        if retired > 0 {
+            notes.push(format!("{retired} OLD FILES RETIRED"));
+        }
+        for s in &item.set {
+            let path = rel(system, &s.file);
+            let Ok(mut f) = IniFile::load(&path) else { continue };
+            let Some(i) = f.entries.iter().position(|e| e.section.eq_ignore_ascii_case(&s.section) && e.key.eq_ignore_ascii_case(&s.key)) else { continue };
+            if f.entries[i].value.trim() != s.value {
+                let old = f.entries[i].value.clone();
+                f.set(i, &s.value);
+                undo.keep(&path)?;
+                f.save().map_err(|e| format!("CAN'T EDIT {}: {e}", s.file))?;
+                rec.sets.retain(|u| !(u.file == s.file && u.section == s.section && u.key == s.key));
+                rec.sets.push(SetUndo { file: s.file.clone(), section: s.section.clone(), key: s.key.clone(), old, new: s.value.clone() });
+                notes.push(format!("{} {} = {}", s.file.rsplit('/').next().unwrap_or(&s.file).to_uppercase(), s.key.to_uppercase(), s.value));
+            }
+        }
+        state.packages.insert(item.id.clone(), rec.clone());
+        state.save(system)
+    })();
+    if let Err(e) = res {
+        let left = undo.rollback();
+        if !left.is_empty() {
+            // New files that couldn't be deleted are this package's, not someone else's, next time.
+            let mut st = before;
+            let p = st.packages.entry(item.id.clone()).or_insert(prev);
+            p.files.extend(left.into_iter().filter(|f| !p.files.iter().any(|x| x.eq_ignore_ascii_case(f))).collect::<Vec<_>>());
+            let _ = st.save(system);
+        }
+        return Err(e);
     }
-    let retired = retire(system, &item.obsolete)?;
-    if retired > 0 {
-        notes.push(format!("{retired} OLD FILES RETIRED"));
-    }
+    undo.done();
     // Files the previous version had and this one doesn't.
     for old in &prev.files {
         if !rec.files.iter().any(|f| f.eq_ignore_ascii_case(old)) && !old.to_ascii_lowercase().ends_with(".ini") && state.other_owner(old, &item.id).is_none() {
             let _ = fs::remove_file(rel(system, old));
         }
     }
-    for s in &item.set {
-        let path = rel(system, &s.file);
-        let Ok(mut f) = IniFile::load(&path) else { continue };
-        let Some(i) = f.entries.iter().position(|e| e.section.eq_ignore_ascii_case(&s.section) && e.key.eq_ignore_ascii_case(&s.key)) else { continue };
-        if f.entries[i].value.trim() != s.value {
-            let old = f.entries[i].value.clone();
-            f.set(i, &s.value);
-            f.save().map_err(|e| format!("CAN'T EDIT {}: {e}", s.file))?;
-            rec.sets.retain(|u| !(u.file == s.file && u.section == s.section && u.key == s.key));
-            rec.sets.push(SetUndo { file: s.file.clone(), section: s.section.clone(), key: s.key.clone(), old, new: s.value.clone() });
-            notes.push(format!("{} {} = {}", s.file.rsplit('/').next().unwrap_or(&s.file).to_uppercase(), s.key.to_uppercase(), s.value));
-        }
-    }
-    state.packages.insert(item.id.clone(), rec);
-    state.save(system)?;
     let mut summary = format!("{} {} INSTALLED", item.title, release.tag.to_uppercase());
     for n in notes {
         summary.push_str(" · ");
@@ -318,7 +455,7 @@ pub fn install(system: &Path, item: &Item, release: &Release, asset: &Asset, byt
 }
 
 /// Moves files matching `globs` (relative to the system folder) to `.sccmodmanager\obsolete\`.
-fn retire(system: &Path, globs: &[String]) -> Result<usize, String> {
+fn retire(system: &Path, globs: &[String], undo: &mut Undo) -> Result<usize, String> {
     let mut n = 0;
     for g in globs {
         let (dir, pat) = g.rsplit_once('/').unwrap_or(("", g.as_str()));
@@ -332,7 +469,7 @@ fn retire(system: &Path, globs: &[String]) -> Result<usize, String> {
             let to = rel(&system.join(STATE_DIR).join("obsolete"), &r);
             fs::create_dir_all(to.parent().unwrap()).map_err(|e| e.to_string())?;
             let _ = fs::remove_file(&to);
-            fs::rename(e.path(), &to).map_err(|e| format!("CAN'T RETIRE {r} ({e}): IS THE GAME RUNNING?"))?;
+            undo.rename(&e.path(), &to).map_err(|e| format!("CAN'T RETIRE {r} ({e}): IS THE GAME RUNNING?"))?;
             n += 1;
         }
     }
@@ -541,6 +678,73 @@ mod tests {
         fs::set_permissions(&ro, p).unwrap();
         let left: Vec<_> = fs::read_dir(&sys).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".tmp")).collect();
         assert!(left.is_empty(), "temp files left");
+        let _ = fs::remove_dir_all(&sys);
+    }
+
+    fn set_ro(p: &Path, on: bool) {
+        let mut perm = fs::metadata(p).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        perm.set_readonly(on);
+        fs::set_permissions(p, perm).unwrap();
+    }
+
+    #[test]
+    fn failed_install_puts_everything_back() {
+        let item = mod_item("ConvictionK");
+        let long = format!("{}.bin", "b".repeat(300));
+        let sys = tmp("fail-dir");
+        fs::create_dir_all(sys.join("scripts/zz.bin/inner")).unwrap();
+        let e = put(&sys, &item, "v1", &[("ConvictionK.asi", b"MZ"), ("zz.bin", b"x")]).err().unwrap();
+        assert!(e.contains("FOLDER"), "{e}");
+        assert!(!sys.join("scripts/ConvictionK.asi").exists() && !state_path(&sys).exists());
+        // A read-only file: refused if someone else's, updated if the package's own.
+        fs::remove_dir_all(sys.join("scripts/zz.bin")).unwrap();
+        fs::write(sys.join("scripts/zz.bin"), b"foreign").unwrap();
+        set_ro(&sys.join("scripts/zz.bin"), true);
+        let e = put(&sys, &item, "v1", &[("ConvictionK.asi", b"MZ"), ("zz.bin", b"x")]).err().unwrap();
+        assert!(e.contains("READ-ONLY"), "{e}");
+        assert!(!sys.join("scripts/ConvictionK.asi").exists());
+        set_ro(&sys.join("scripts/zz.bin"), false);
+        put(&sys, &item, "v1", &[("ConvictionK.asi", b"MZ"), ("zz.bin", b"x")]).unwrap();
+        set_ro(&sys.join("scripts/zz.bin"), true);
+        put(&sys, &item, "v2", &[("ConvictionK.asi", b"MZ"), ("zz.bin", b"y")]).unwrap();
+        assert_eq!(read(&sys, "scripts/zz.bin").as_deref(), Some("y"));
+        remove(&sys, &item).unwrap();
+        assert_eq!(read(&sys, "scripts/zz.bin").as_deref(), Some("foreign"));
+        let _ = fs::remove_dir_all(&sys);
+
+        // An update failing on its last file leaves the old version as it was.
+        let sys = tmp("fail-update");
+        put(&sys, &item, "v1", &[("ConvictionK.asi", b"MZ v1"), ("data.bin", b"d1"), ("ConvictionK.ini", b"[K]\r\nA=1\r\n")]).unwrap();
+        let state1 = fs::read(state_path(&sys)).unwrap();
+        let v2: [(&str, &[u8]); 4] = [("ConvictionK.asi", b"MZ v2"), ("sub/new.bin", b"n"), ("ConvictionK.ini", b"[K]\r\nA=1\r\nB=2\r\n"), (&long, b"x")];
+        assert!(put(&sys, &item, "v2", &v2).is_err());
+        assert_eq!(read(&sys, "scripts/ConvictionK.asi").as_deref(), Some("MZ v1"));
+        assert_eq!(read(&sys, "scripts/data.bin").as_deref(), Some("d1"));
+        assert_eq!(read(&sys, "scripts/ConvictionK.ini").as_deref(), Some("[K]\r\nA=1\r\n"));
+        assert!(!sys.join("scripts/sub").exists());
+        assert_eq!(fs::read(state_path(&sys)).unwrap(), state1);
+        assert!(!sys.join(STATE_DIR).join("undo").exists() && !sys.join(STATE_DIR).join("backup").exists());
+        // A file the game holds open is found before anything is written.
+        let lock = {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::OpenOptions::new().read(true).share_mode(0).open(sys.join("scripts/data.bin")).unwrap()
+        };
+        let e = put(&sys, &item, "v2", &[("ConvictionK.asi", b"MZ v2"), ("data.bin", b"d2")]).err().unwrap();
+        assert!(e.contains("GAME RUNNING"), "{e}");
+        assert_eq!(read(&sys, "scripts/ConvictionK.asi").as_deref(), Some("MZ v1"));
+        drop(lock);
+        let _ = fs::remove_dir_all(&sys);
+
+        // A manual install is put back when the first install fails, and is not taken for the mod's.
+        let sys = tmp("fail-foreign");
+        fs::write(sys.join("scripts/ConvictionK.asi"), b"MANUAL").unwrap();
+        assert!(put(&sys, &item, "v1", &[("ConvictionK.asi", b"MZ"), (&long, b"x")]).is_err());
+        assert_eq!(read(&sys, "scripts/ConvictionK.asi").as_deref(), Some("MANUAL"));
+        assert!(!state_path(&sys).exists() && !sys.join(STATE_DIR).join("backup/scripts/ConvictionK.asi").exists());
+        put(&sys, &item, "v1", &[("ConvictionK.asi", b"MZ")]).unwrap();
+        remove(&sys, &item).unwrap();
+        assert_eq!(read(&sys, "scripts/ConvictionK.asi").as_deref(), Some("MANUAL"));
         let _ = fs::remove_dir_all(&sys);
     }
 
