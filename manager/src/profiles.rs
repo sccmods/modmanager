@@ -152,14 +152,17 @@ pub fn snapshot(scripts: &Path) -> BTreeMap<String, ModState> {
 }
 
 /// Puts `want` on disk: writes the values that differ and switches mods on or off. Mods that
-/// aren't in `want` (installed since) are left as they are.
+/// aren't in `want` (installed since) are left as they are. Values that can't go in an INI are
+/// left out (Err counts them, after everything else is done).
 pub fn apply(scripts: &Path, want: &BTreeMap<String, ModState>) -> Result<(), String> {
-    let mut failed = Vec::new();
+    let (mut failed, mut skipped) = (Vec::new(), 0);
     for mut m in mods::scan(scripts) {
         let Some(s) = want.get(&m.name) else { continue };
         if let Some(p) = m.ini.clone() {
             if let Ok(mut f) = IniFile::load(&p) {
-                if set_values(&mut f, &s.values) && f.save().is_err() {
+                let (changed, bad) = set_values(&mut f, &s.values);
+                skipped += bad;
+                if changed && f.save().is_err() {
                     failed.push(m.title.clone());
                     continue;
                 }
@@ -169,30 +172,40 @@ pub fn apply(scripts: &Path, want: &BTreeMap<String, ModState>) -> Result<(), St
             failed.push(m.title.clone());
         }
     }
-    if failed.is_empty() { Ok(()) } else { Err(format!("COULDN'T SWITCH {}", failed.join(", "))) }
+    let mut notes = Vec::new();
+    if !failed.is_empty() {
+        notes.push(format!("COULDN'T SWITCH {}", failed.join(", ")));
+    }
+    if skipped > 0 {
+        notes.push(format!("{skipped} VALUES LEFT OUT: THEY CAN'T GO IN AN INI"));
+    }
+    if notes.is_empty() { Ok(()) } else { Err(notes.join(" · ")) }
 }
 
-/// Sets each (section, key, value), matched by occurrence. True if anything changed.
-fn set_values(f: &mut IniFile, values: &[(String, String, String)]) -> bool {
+/// Sets each (section, key, value), matched by occurrence. Returns whether anything changed and
+/// how many values were left out as they can't be written to an INI.
+fn set_values(f: &mut IniFile, values: &[(String, String, String)]) -> (bool, usize) {
     let key = |s: &str, k: &str| (s.to_ascii_lowercase(), k.to_ascii_lowercase());
     // (section, key) -> its entries in file order, and how many values have used them.
     let mut at: HashMap<(String, String), (Vec<usize>, usize)> = HashMap::new();
     for (i, e) in f.entries.iter().enumerate() {
         at.entry(key(&e.section, &e.key)).or_default().0.push(i);
     }
-    let mut changed = false;
+    let (mut changed, mut skipped) = (false, 0);
     for (sec, k, v) in values {
         let Some((idx, n)) = at.get_mut(&key(sec, k)) else { continue };
         let i = idx.get(*n).copied();
         *n += 1;
-        if let Some(i) = i {
-            if f.entries[i].value != *v {
-                f.set(i, v);
-                changed = true;
-            }
+        let Some(i) = i.filter(|&i| f.entries[i].value != v.trim()) else { continue };
+        // Line breaks would add lines, other characters turn into `?`.
+        if !crate::text::valid_value(v) {
+            skipped += 1;
+            continue;
         }
+        f.set(i, v);
+        changed = true;
     }
-    changed
+    (changed, skipped)
 }
 
 #[cfg(test)]
@@ -216,6 +229,14 @@ mod tests {
         apply(&dir, &first).unwrap();
         assert!(dir.join("ConvictionA.asi").is_file());
         assert_eq!(std::fs::read_to_string(dir.join("ConvictionA.ini")).unwrap(), "[S]\r\n; tip\r\nX=1\r\nY=2\r\nZ=9\r\n");
+
+        // A bad value is left out, the rest still goes on, and Err says how many.
+        let mut bad = first.clone();
+        let vals = &mut bad.get_mut("ConvictionA").unwrap().values;
+        vals[0].2 = "3\nW=4".into();
+        vals[1].2 = "8".into();
+        assert_eq!(apply(&dir, &bad), Err("1 VALUES LEFT OUT: THEY CAN'T GO IN AN INI".into()));
+        assert_eq!(std::fs::read_to_string(dir.join("ConvictionA.ini")).unwrap(), "[S]\r\n; tip\r\nX=1\r\nY=8\r\nZ=9\r\n");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -228,16 +249,20 @@ mod tests {
         // Duplicate keys: the nth value goes to the nth entry; sections and keys any case.
         let mut f = ini("[S]\r\nA=1\r\nA=2\r\n[T]\r\nA=3\r\n");
         let v = |s: &str, k: &str, x: &str| (s.to_string(), k.to_string(), x.to_string());
-        assert!(set_values(&mut f, &[v("s", "a", "1"), v("S", "A", "9"), v("t", "A", "8"), v("S", "A", "7"), v("X", "A", "6")]));
+        assert_eq!(set_values(&mut f, &[v("s", "a", "1"), v("S", "A", "9"), v("t", "A", "8"), v("S", "A", "7"), v("X", "A", "6")]), (true, 0));
         assert_eq!(String::from_utf8(f.to_bytes()).unwrap(), "[S]\r\nA=1\r\nA=9\r\n[T]\r\nA=8\r\n");
-        assert!(!set_values(&mut f, &[v("S", "A", "1")]));
+        assert_eq!(set_values(&mut f, &[v("S", "A", "1")]), (false, 0));
+        // Values that would add lines or lose characters are left out and counted.
+        let bad = [v("S", "A", "1\r\n[Evil]\r\nB=2"), v("S", "A", "\u{65e5}"), v("T", "A", "ok")];
+        assert_eq!(set_values(&mut f, &bad), (true, 2));
+        assert_eq!(String::from_utf8(f.to_bytes()).unwrap(), "[S]\r\nA=1\r\nA=9\r\n[T]\r\nA=ok\r\n");
 
         let n = 20_000;
         let text: String = (0..n).map(|i| format!("[Section{}]\r\nKey{i}=0\r\n", i / 100)).collect();
         let mut f = ini(&text);
         let values: Vec<_> = (0..n).map(|i| (format!("SECTION{}", i / 100), format!("key{i}"), i.to_string())).collect();
         let t = std::time::Instant::now();
-        assert!(set_values(&mut f, &values));
+        assert_eq!(set_values(&mut f, &values), (true, 0));
         assert!(t.elapsed() < std::time::Duration::from_secs(1), "{:?}", t.elapsed());
         assert_eq!(f.entries[n - 1].value, (n - 1).to_string());
     }
