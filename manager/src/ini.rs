@@ -60,6 +60,10 @@ pub struct IniFile {
     pub preset_glued: Vec<usize>,
     /// Line numbers (1-based) of annotations that are not directly above what they describe.
     pub stray_meta: Vec<usize>,
+    /// Any `;@mod`, `;@section` or key annotation (worked out once: asked for every entry).
+    annotated: bool,
+    /// Section name -> index of the first section with that name.
+    by_name: std::collections::HashMap<String, usize>,
     lines: Vec<String>,
     /// Per line: ended in `\r\n` (else `\n`), so mixed line ends survive a save.
     crlf: Vec<bool>,
@@ -131,6 +135,8 @@ impl IniFile {
             preset_meta: Vec::new(),
             preset_glued: Vec::new(),
             stray_meta: Vec::new(),
+            annotated: false,
+            by_name: Default::default(),
             lines: Vec::new(),
             crlf,
             trailing_eol,
@@ -231,8 +237,22 @@ impl IniFile {
             pending.clear();
         }
         ini.stray_meta.extend(key_meta.drain(..).chain(sec_meta.drain(..)).map(|(n, _)| n + 1));
+        ini.annotated = !ini.mod_meta.is_empty() || ini.sections.iter().any(|s| !s.meta.is_empty()) || ini.entries.iter().any(|e| !e.meta.is_empty());
+        for (i, s) in ini.sections.iter().enumerate() {
+            ini.by_name.entry(s.name.clone()).or_insert(i);
+        }
         ini.lines = lines;
         ini
+    }
+
+    /// True if the file describes itself with `;@` lines.
+    pub fn annotated(&self) -> bool {
+        self.annotated
+    }
+
+    /// The first section named exactly `name`.
+    pub fn section(&self, name: &str) -> Option<&Section> {
+        self.by_name.get(name).map(|&i| &self.sections[i])
     }
 
     /// Sets a value, trimmed as the parser reads it back (`text::valid_value` rejects what can't

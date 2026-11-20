@@ -296,15 +296,11 @@ const FLAGS: &[&str] = &["switch", "field", "key", "adv", "hide", "master", "loc
 
 /// True if the file describes itself with `;@` lines (then the built-in rules are not used).
 pub fn annotated(ini: &IniFile) -> bool {
-    !ini.mod_meta.is_empty() || ini.sections.iter().any(|s| !s.meta.is_empty()) || ini.entries.iter().any(|e| !e.meta.is_empty())
+    ini.annotated()
 }
 
 fn section_words(ini: &IniFile, section: &str) -> Words {
-    ini.sections
-        .iter()
-        .find(|s| s.name == section)
-        .map(|s| read_words(&s.meta, SECTION_WORDS, &mut Vec::new(), ""))
-        .unwrap_or_default()
+    ini.section(section).map(|s| read_words(&s.meta, SECTION_WORDS, &mut Vec::new(), "")).unwrap_or_default()
 }
 
 fn mod_words(ini: &IniFile) -> Words {
@@ -942,6 +938,33 @@ F=1
         assert_eq!(section_title(FF, &ini, "MAIN"), "GENERAL");
         assert_eq!(mod_title(FF, Some(&ini)), "FUSION FIX");
         assert!(!mod_tip(FF, Some(&ini)).is_empty());
+    }
+
+    /// rows / master / synced / solo / check stay linear: big unannotated files and annotated
+    /// files with a section per key (both were quadratic).
+    #[test]
+    fn scales_to_big_files() {
+        let mut plain = String::new();
+        for k in 0..40_000 {
+            if k % 2_000 == 0 {
+                plain.push_str(&format!("[Section{}]\r\n", k / 2_000));
+            }
+            plain.push_str(&format!("; comment {k}\r\nKey{k}={}\r\n", k % 2));
+        }
+        let mut many = String::from(";@mod title=\"X\" tip=\"t\"\r\n\r\n");
+        for k in 0..20_000 {
+            many.push_str(&format!(";@section title=\"S{k}\"\r\n[S{k}]\r\n;@ label=\"K\" field tip=\"t\"\r\nK={k}\r\n"));
+        }
+        let t = std::time::Instant::now();
+        for (text, n) in [(plain, 40_000), (many, 20_000)] {
+            let ini = parse(&text);
+            assert_eq!(rows("X", &ini).len(), n);
+            assert!(master("X", &ini).is_none());
+            assert_eq!(ini.entries.iter().filter(|e| synced(&ini, e)).count(), n);
+            assert!(!ini.entries.iter().any(|e| solo(&ini, e)));
+            let _ = check(&ini);
+        }
+        assert!(t.elapsed() < std::time::Duration::from_secs(10), "{:?}", t.elapsed());
     }
 
     #[test]
