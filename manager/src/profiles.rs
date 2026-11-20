@@ -48,7 +48,7 @@ fn path(system: &Path) -> PathBuf {
 
 /// The file's JSON, after a UTF-8 BOM or as UTF-16 with a BOM (as some editors save it).
 fn parse(b: &[u8]) -> Option<Store> {
-    let wide = |be: bool| String::from_utf16(&b[2..].chunks_exact(2).map(|c| if be { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) }).collect::<Vec<_>>()).ok();
+    let wide = |be: bool| String::from_utf16(&b[2..].as_chunks().0.iter().map(|&c| if be { u16::from_be_bytes(c) } else { u16::from_le_bytes(c) }).collect::<Vec<_>>()).ok();
     let text = match b {
         [0xFF, 0xFE, ..] => wide(false)?,
         [0xFE, 0xFF, ..] => wide(true)?,
