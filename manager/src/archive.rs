@@ -16,7 +16,8 @@ fn u32le(b: &[u8], at: usize) -> Option<usize> {
     Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?) as usize)
 }
 
-/// Normalises an archive path, or None for anything unsafe (absolute, `..`, drive letters).
+/// Normalises an archive path, or None for anything unsafe (absolute, `..`, drive letters) or
+/// that Windows would write somewhere else (device names, trailing dots / blanks, control chars).
 pub fn clean_path(p: &str) -> Option<String> {
     let p = p.replace('\\', "/");
     let mut parts = Vec::new();
@@ -24,11 +25,22 @@ pub fn clean_path(p: &str) -> Option<String> {
         match seg {
             "" | "." => continue,
             ".." => return None,
-            s if s.contains(':') => return None,
+            s if !windows_name(s) => return None,
             s => parts.push(s),
         }
     }
     (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+fn windows_name(s: &str) -> bool {
+    const DEVICES: [&str; 22] = [
+        "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1",
+        "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+    ];
+    let stem = s.split('.').next().unwrap_or(s).trim_end().to_ascii_lowercase();
+    !s.ends_with(['.', ' '])
+        && !s.chars().any(|c| c < ' ' || matches!(c, ':' | '<' | '>' | '"' | '|' | '?' | '*'))
+        && !DEVICES.contains(&stem.as_str())
 }
 
 pub fn read(name: &str, bytes: &[u8]) -> Result<Vec<File>, String> {
@@ -166,6 +178,10 @@ mod tests {
         assert!(clean_path("../evil.dll").is_none());
         assert!(clean_path("C:/Windows/x.dll").is_none());
         assert!(clean_path("/").is_none());
+        for bad in ["CON", "scripts/NUL.asi", "scripts/x.asi.", "a/ /b", "...", "a\0b", "com1.txt", "a/b?.ini"] {
+            assert!(clean_path(bad).is_none(), "{bad:?}");
+        }
+        assert_eq!(clean_path("scripts/console.ini").as_deref(), Some("scripts/console.ini"));
     }
 
     #[test]
