@@ -151,8 +151,9 @@ pub fn is_switch(e: &Entry) -> bool {
     true
 }
 
-fn scan_dir(dir: &Path, out: &mut Vec<Mod>) {
-    let Ok(rd) = fs::read_dir(dir) else { return };
+/// (stem, switched on) of each mod file in `dir`: the first of each name, in listing order.
+pub fn files(dir: &Path) -> Vec<(String, bool)> {
+    let Ok(rd) = fs::read_dir(dir) else { return Vec::new() };
     let mut found: Vec<(String, bool)> = Vec::new();
     for e in rd.flatten() {
         // Names that aren't valid Unicode can't be shown or renamed reliably: skip them.
@@ -175,23 +176,31 @@ fn scan_dir(dir: &Path, out: &mut Vec<Mod>) {
             found.push((stem.to_string(), on));
         }
     }
-    for (stem, on) in found {
-        let ini = dir.join(format!("{stem}.ini"));
-        let Ok(file) = IniFile::load(&ini) else { continue };
-        let master = crate::schema::master(&stem, &file).map(|(i, _)| file.entries[i].value.trim() == "1");
-        if master.is_none() && crate::schema::rows(&stem, &file).is_empty() {
-            continue; // nothing to edit: leave it out of the list
-        }
-        out.push(Mod {
-            master,
-            title: crate::schema::mod_title(&stem, Some(&file)),
-            tip: crate::schema::mod_tip(&stem, Some(&file)),
-            server: crate::schema::mod_server(&file),
-            name: stem,
-            dir: dir.to_path_buf(),
-            enabled: on,
-            ini: ini.exists().then_some(ini),
-        });
+    found
+}
+
+/// Mod `stem` as listed, from its INI (`file`, read from `<dir>\<stem>.ini`). None: nothing to edit.
+pub fn from_ini(dir: &Path, stem: &str, on: bool, file: &IniFile) -> Option<Mod> {
+    let master = crate::schema::master(stem, file).map(|(i, _)| file.entries[i].value.trim() == "1");
+    if master.is_none() && crate::schema::rows(stem, file).is_empty() {
+        return None; // nothing to edit: leave it out of the list
+    }
+    Some(Mod {
+        master,
+        title: crate::schema::mod_title(stem, Some(file)),
+        tip: crate::schema::mod_tip(stem, Some(file)),
+        server: crate::schema::mod_server(file),
+        name: stem.to_string(),
+        dir: dir.to_path_buf(),
+        enabled: on,
+        ini: Some(file.path.clone()),
+    })
+}
+
+fn scan_dir(dir: &Path, out: &mut Vec<Mod>) {
+    for (stem, on) in files(dir) {
+        let Ok(file) = IniFile::load(&dir.join(format!("{stem}.ini"))) else { continue };
+        out.extend(from_ini(dir, &stem, on, &file));
     }
 }
 
