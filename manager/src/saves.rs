@@ -234,12 +234,11 @@ pub fn list(system: &Path) -> Vec<Backup> {
 /// Copies the saves and the user INI into a new backup, unless nothing changed since the newest
 /// one (or there is nothing to copy). Returns the new backup's name.
 pub fn backup(system: &Path, p: &Paths) -> Result<Option<String>, String> {
-    backup_keeping(system, p, None)
+    backup_of(system, p, &snapshot(p)?, None)
 }
 
-/// `backup`, never pruning the backup called `keep`.
-fn backup_keeping(system: &Path, p: &Paths, keep: Option<&str>) -> Result<Option<String>, String> {
-    let snap = snapshot(p)?;
+/// `backup` of `snap` (read from `p`), never pruning the backup called `keep`.
+fn backup_of(system: &Path, p: &Paths, snap: &Snapshot, keep: Option<&str>) -> Result<Option<String>, String> {
     if snap.saves.is_empty() && snap.user_ini.is_none() {
         return Ok(None);
     }
@@ -290,8 +289,35 @@ fn backup_keeping(system: &Path, p: &Paths, keep: Option<&str>) -> Result<Option
     Ok(Some(name))
 }
 
+/// `<path>.sccmm-restore`: a file written in full before it replaces `path`.
+fn staged(path: &Path) -> PathBuf {
+    let mut s = path.as_os_str().to_owned();
+    s.push(".sccmm-restore");
+    s.into()
+}
+
+/// Puts `before` (what the save folder `t` held) back after a restore failed halfway. False if
+/// some of it couldn't be.
+fn roll_back(t: &Path, before: &Snapshot) -> bool {
+    let mut ok = true;
+    for (f, d) in &before.saves {
+        if fs::read(t.join(f)).ok().as_ref() != Some(d) {
+            ok &= write_atomic(&t.join(f), d).is_ok();
+        }
+    }
+    for e in fs::read_dir(t).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().to_string();
+        if is_save_name(&n) && !before.saves.iter().any(|(f, _)| f.eq_ignore_ascii_case(&n)) {
+            ok &= fs::remove_file(e.path()).is_ok();
+        }
+    }
+    ok
+}
+
 /// Puts backup `name` back: the current saves are backed up first, then the backup's files are
-/// copied over them (saves made since then are removed: they are in the backup just made).
+/// copied over them (saves made since then are removed: they are in the backup just made). All or
+/// nothing: every file is written in full first, and if replacing one fails the ones already
+/// replaced are put back.
 pub fn restore(system: &Path, name: &str, p: &Paths) -> Result<String, String> {
     let dir = root(system).join(name);
     if !is_stamp(name) || !dir.is_dir() {
@@ -306,21 +332,64 @@ pub fn restore(system: &Path, name: &str, p: &Paths) -> Result<String, String> {
     if !saves.is_empty() && target.is_none() {
         return Err("NO SAVE FOLDER: PICK ONE FIRST".into());
     }
-    backup_keeping(system, p, Some(name)).map_err(|e| format!("NOT RESTORED: CAN'T BACK UP THE CURRENT SAVES FIRST ({e})"))?;
+    // The folder being overwritten is the one backed up (also when it came from backup.txt).
+    let cur = Paths { saves: target.clone(), user_ini: p.user_ini.clone() };
+    let not_backed = |e: String| format!("NOT RESTORED: CAN'T BACK UP THE CURRENT SAVES FIRST ({e})");
+    let before = snapshot(&cur).map_err(not_backed)?;
+    let safety = backup_of(system, &cur, &before, Some(name)).map_err(not_backed)?.or_else(|| list(system).first().map(|b| b.name.clone()));
+
+    // Files to write, the user INI last (a failure before it leaves it as it was).
+    let mut files: Vec<(PathBuf, &[u8])> = Vec::new();
     if let (Some(t), false) = (&target, saves.is_empty()) {
-        fs::create_dir_all(t).map_err(|e| format!("CAN'T CREATE {}: {e}", t.display()))?;
-        for (f, d) in &saves {
-            write_atomic(&t.join(f), d)?;
+        files.extend(saves.iter().map(|(f, d)| (t.join(f), d.as_slice())));
+    }
+    let n_saves = files.len();
+    if let (Some(d), Some(f)) = (&user_ini, &p.user_ini) {
+        files.push((f.clone(), d));
+    }
+    let clean = |from: usize| files[from..].iter().for_each(|(f, _)| drop(fs::remove_file(staged(f))));
+    let stage = || -> std::io::Result<()> {
+        if let (Some(t), true) = (&target, n_saves > 0) {
+            fs::create_dir_all(t)?;
         }
-        for e in fs::read_dir(t).into_iter().flatten().flatten() {
-            let n = e.file_name().to_string_lossy().to_string();
-            if is_save_name(&n) && !saves.iter().any(|(f, _)| f.eq_ignore_ascii_case(&n)) {
-                let _ = fs::remove_file(e.path());
+        files.iter().try_for_each(|(f, d)| fs::write(staged(f), d))
+    };
+    if let Err(e) = stage() {
+        clean(0);
+        return Err(format!("NOT RESTORED: CAN'T WRITE THE FILES ({e})"));
+    }
+    let put = |i: usize| {
+        let to = &files[i].0;
+        fs::rename(staged(to), to).map_err(|e| {
+            clean(i);
+            format!("CAN'T REPLACE {}: {e}", to.display())
+        })
+    };
+    let commit = || -> Result<(), String> {
+        (0..n_saves).try_for_each(put)?;
+        if let (Some(t), true) = (&target, n_saves > 0) {
+            for e in fs::read_dir(t).into_iter().flatten().flatten() {
+                let n = e.file_name().to_string_lossy().to_string();
+                if is_save_name(&n) && !saves.iter().any(|(f, _)| f.eq_ignore_ascii_case(&n)) {
+                    fs::remove_file(e.path()).map_err(|err| {
+                        clean(n_saves);
+                        format!("CAN'T REMOVE {}: {err}", e.path().display())
+                    })?;
+                }
             }
         }
-    }
-    if let (Some(d), Some(f)) = (&user_ini, &p.user_ini) {
-        write_atomic(f, d)?;
+        (n_saves..files.len()).try_for_each(put)
+    };
+    if let Err(e) = commit() {
+        let undone = match &target {
+            Some(t) if n_saves > 0 => roll_back(t, &before),
+            _ => true,
+        };
+        if undone {
+            return Err(format!("NOT RESTORED: {e}. NOTHING WAS CHANGED"));
+        }
+        let at = safety.map(|n| Backup { name: n, files: 0 }.date()).unwrap_or_default();
+        return Err(format!("RESTORED ONLY IN PART: {e}. THE SAVES FROM BEFORE ARE IN THE BACKUP OF {at}"));
     }
     let b = Backup { name: name.to_string(), files: 0 };
     Ok(format!("SAVES RESTORED FROM {}", b.date()))
@@ -636,6 +705,45 @@ mod tests {
         assert!(order("000001_2000-01-01_000000") > order("2099-01-01_000000-5"));
         assert!(order("10_2000-01-01_000000") > order("9_2099-01-01_000000"));
         assert!(order("2026-11-13_011530-10") > order("2026-11-13_011530-9"));
+    }
+
+    /// A save the game holds open can't be replaced: nothing changes, nothing is left behind.
+    #[test]
+    fn restore_is_all_or_nothing() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = tmp("locked");
+        let sys = d.join("system");
+        let saves = d.join("2");
+        fs::create_dir_all(&saves).unwrap();
+        let ini = d.join(USER_INI);
+        let p = Paths { saves: Some(saves.clone()), user_ini: Some(ini.clone()) };
+        for i in 1..=5 {
+            fs::write(saves.join(format!("{i}.save")), format!("old{i}")).unwrap();
+        }
+        fs::write(&ini, b"OLD").unwrap();
+        let first = backup(&sys, &p).unwrap().unwrap();
+        let now = |i: usize| fs::read_to_string(saves.join(format!("{i}.save"))).unwrap_or_default();
+        for i in 1..=6 {
+            fs::write(saves.join(format!("{i}.save")), format!("new{i}")).unwrap();
+        }
+        fs::write(&ini, b"NEW").unwrap();
+        // Shared for reading only, like a running game.
+        let h = fs::OpenOptions::new().read(true).share_mode(1).open(saves.join("3.save")).unwrap();
+        let e = restore(&sys, &first, &p).unwrap_err();
+        drop(h);
+        assert!(e.starts_with("NOT RESTORED") && e.contains("NOTHING WAS CHANGED"), "{e}");
+        assert_eq!((1..=6).map(now).collect::<Vec<_>>(), (1..=6).map(|i| format!("new{i}")).collect::<Vec<_>>());
+        assert_eq!(fs::read(&ini).unwrap(), b"NEW");
+        let left = |dir: &Path| fs::read_dir(dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".sccmm-restore"));
+        assert!(!left(&saves) && !left(&d));
+        // The current state was backed up before trying.
+        assert_eq!(fs::read(root(&sys).join(&list(&sys)[0].name).join("saves/6.save")).unwrap(), b"new6");
+        // Unlocked: it goes through.
+        restore(&sys, &first, &p).unwrap();
+        assert_eq!((1..=5).map(now).collect::<Vec<_>>(), (1..=5).map(|i| format!("old{i}")).collect::<Vec<_>>());
+        assert!(!saves.join("6.save").exists());
+        assert_eq!(fs::read(&ini).unwrap(), b"OLD");
+        let _ = fs::remove_dir_all(&d);
     }
 
     /// Old backups named by a clock that was ahead, or many in one second: the new one is still
