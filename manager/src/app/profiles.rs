@@ -28,7 +28,18 @@ impl ModManager {
         self.dl.open = false;
         self.saves_open = false;
         self.prof.open = true;
-        self.prof.store = profiles::Store::load(&self.system_dir);
+        self.load_profiles();
+    }
+
+    /// Reads the stored profiles; a damaged file was set aside, and the error says where.
+    pub(super) fn load_profiles(&mut self) {
+        match profiles::Store::try_load(&self.system_dir) {
+            Ok(s) => self.prof.store = s,
+            Err(e) => {
+                self.prof.store = Default::default();
+                self.set_error(e);
+            }
+        }
     }
 
     fn save_profiles(&mut self) -> bool {

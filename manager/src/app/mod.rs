@@ -294,7 +294,8 @@ impl ModManager {
         // Another folder's Guard report: its old crashes aren't news.
         self.guard = Default::default();
         self.scripts = self.system_dir.join("scripts");
-        self.prof = profiles::Profiles { store: crate::profiles::Store::load(&self.system_dir), ..Default::default() };
+        self.prof = Default::default();
+        self.load_profiles();
         self.dl = picker::Downloads::new(&self.system_dir);
         self.mods = mods::scan(&self.scripts);
         self.live.files.clear();
