@@ -11,9 +11,13 @@ pub fn allowed(c: char) -> bool {
     matches!(c, ' '..='~' | '\u{A0}'..='\u{FF}')
 }
 
-/// True if `s` can be written to an INI value as is.
+/// True if `s` can be written to an INI value and read back (trimmed): `//` at the start or
+/// after a blank would start a note.
 pub fn valid_value(s: &str) -> bool {
-    s.chars().count() <= MAX_LEN && s.chars().all(allowed)
+    let t = s.trim();
+    s.chars().count() <= MAX_LEN
+        && s.chars().all(allowed)
+        && !t.match_indices("//").any(|(i, _)| i == 0 || t[..i].ends_with([' ', '\t']))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

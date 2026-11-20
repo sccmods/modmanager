@@ -61,7 +61,8 @@ pub struct IniFile {
     /// Line numbers (1-based) of annotations that are not directly above what they describe.
     pub stray_meta: Vec<usize>,
     lines: Vec<String>,
-    eol: &'static str,
+    /// Per line: ended in `\r\n` (else `\n`), so mixed line ends survive a save.
+    crlf: Vec<bool>,
     trailing_eol: bool,
     /// Modified time and size when loaded / last saved, to notice edits made elsewhere.
     stamp: Option<(std::time::SystemTime, u64)>,
@@ -106,12 +107,16 @@ impl IniFile {
 
     /// Parses INI text (already decoded) as if it had been read from `path`.
     pub fn parse(path: PathBuf, text: &str, stamp: Option<(std::time::SystemTime, u64)>) -> Self {
-        let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
         let trailing_eol = text.ends_with('\n');
-        let mut lines: Vec<String> = text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l).to_string()).collect();
+        let mut raw: Vec<&str> = text.split('\n').collect();
         if trailing_eol {
-            lines.pop();
+            raw.pop();
         }
+        // A last line with no `\n` keeps its `\r` (it is not a line end).
+        let ends = |i: usize| i + 1 < raw.len() || trailing_eol;
+        let crlf: Vec<bool> = raw.iter().enumerate().map(|(i, l)| ends(i) && l.ends_with('\r')).collect();
+        let lines: Vec<String> =
+            raw.iter().zip(&crlf).map(|(l, &cr)| if cr { &l[..l.len() - 1] } else { l }.to_string()).collect();
 
         let mut ini = IniFile {
             path,
@@ -123,7 +128,7 @@ impl IniFile {
             preset_glued: Vec::new(),
             stray_meta: Vec::new(),
             lines: Vec::new(),
-            eol,
+            crlf,
             trailing_eol,
             stamp,
         };
@@ -181,7 +186,8 @@ impl IniFile {
                     continue;
                 }
             }
-            if let Some(eq) = line.find('=') {
+            // `[x=1` is a broken header, not a key (setting its value to `]` would close it).
+            if let Some(eq) = line.find('=').filter(|_| !t.starts_with('[')) {
                 let key = line[..eq].trim();
                 if key.is_empty() {
                     pending.clear();
@@ -196,7 +202,7 @@ impl IniFile {
                 let mut val_end = val_end.max(val_start);
                 // A trailing `// note` (after whitespace) is a comment, not part of the value.
                 let v = &line[val_start..val_end];
-                if let Some(c) = v.find("//").filter(|&c| c == 0 || v[..c].ends_with([' ', '\t'])) {
+                if let Some((c, _)) = v.match_indices("//").find(|&(c, _)| c == 0 || v[..c].ends_with([' ', '\t'])) {
                     val_end = val_start + v[..c].trim_end().len();
                 }
                 if ini.sections.is_empty() {
@@ -225,10 +231,16 @@ impl IniFile {
         ini
     }
 
+    /// Sets a value, trimmed as the parser reads it back (`text::valid_value` rejects what can't
+    /// be stored at all).
     pub fn set(&mut self, idx: usize, value: &str) {
+        let value = value.trim();
         let e = &mut self.entries[idx];
         let line = &self.lines[e.line];
-        let new_line = format!("{}{}{}", &line[..e.val_start], value, &line[e.val_end..]);
+        let rest = &line[e.val_end..];
+        // `Key= // note`: once there is a value it needs a blank before the note.
+        let gap = if !value.is_empty() && rest.starts_with("//") { " " } else { "" };
+        let new_line = format!("{}{}{}{}", &line[..e.val_start], value, gap, rest);
         e.val_end = e.val_start + value.len();
         e.value = value.to_string();
         self.lines[e.line] = new_line;
@@ -248,9 +260,12 @@ impl IniFile {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut text = self.lines.join(self.eol);
-        if self.trailing_eol {
-            text.push_str(self.eol);
+        let mut text = String::new();
+        for (i, (l, &cr)) in self.lines.iter().zip(&self.crlf).enumerate() {
+            text.push_str(l);
+            if i + 1 < self.lines.len() || self.trailing_eol {
+                text.push_str(if cr { "\r\n" } else { "\n" });
+            }
         }
         latin1_encode(&text)
     }
@@ -274,13 +289,16 @@ impl IniFile {
 pub fn merge(new_bytes: &[u8], old: &IniFile) -> Vec<u8> {
     let text = latin1_decode(new_bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(new_bytes));
     let mut f = IniFile::parse(old.path.clone(), &text, None);
-    let same = |a: &Entry, b: &Entry| a.section.eq_ignore_ascii_case(&b.section) && a.key.eq_ignore_ascii_case(&b.key);
+    // Old entries per (section, key), in file order: the nth new occurrence takes the nth old one.
+    let id = |e: &Entry| (e.section.to_ascii_lowercase(), e.key.to_ascii_lowercase());
+    let mut olds: std::collections::HashMap<_, std::collections::VecDeque<&Entry>> = Default::default();
+    for o in &old.entries {
+        olds.entry(id(o)).or_default().push_back(o);
+    }
     for i in 0..f.entries.len() {
-        let nth = f.entries[..i].iter().filter(|e| same(e, &f.entries[i])).count();
-        if let Some(o) = old.entries.iter().filter(|o| same(o, &f.entries[i])).nth(nth) {
+        if let Some(o) = olds.get_mut(&id(&f.entries[i])).and_then(|q| q.pop_front()) {
             if o.value != f.entries[i].value {
-                let v = o.value.clone();
-                f.set(i, &v);
+                f.set(i, &o.value);
             }
         }
     }
