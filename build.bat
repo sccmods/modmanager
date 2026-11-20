@@ -5,7 +5,8 @@ rem   build.bat                 every mods\<Mod>\ that has a src\ folder
 rem   build.bat Sights Taser    only these (mod folder names)
 rem
 rem Per mod: tools\check-ini.exe on its INI(s), compile into out\obj\<Mod>\, then
-rem   out\scripts\<Stem>.asi + <Stem>.ini   what goes into the game's scripts folder (install.bat)
+rem   out\scripts\<Stem>.asi + <Stem>.ini + <Stem>.lang (its ;@ text translated)
+rem                                          what goes into the game's scripts folder (install.bat)
 rem   out\release\<Stem>.zip                 the same files at the zip root
 rem Stops at the first failure with a non-zero exit code.
 rem
@@ -173,6 +174,10 @@ copy /y "%OBJ%\!C_name!.asi" "%PKG%\" >nul || goto :mod_fail
 for %%F in (!C_ini!) do (
     copy /y "%%F" "%PKG%\" >nul
     if errorlevel 1 goto :mod_fail
+    if exist "%%~dpnF.lang" (
+        copy /y "%%~dpnF.lang" "%PKG%\" >nul
+        if errorlevel 1 goto :mod_fail
+    )
 )
 if defined C_extra (
     call :copy_extras
