@@ -175,11 +175,15 @@ pub fn apply(scripts: &Path, want: &BTreeMap<String, ModState>) -> Result<(), St
 /// Sets each (section, key, value), matched by occurrence. True if anything changed.
 fn set_values(f: &mut IniFile, values: &[(String, String, String)]) -> bool {
     let key = |s: &str, k: &str| (s.to_ascii_lowercase(), k.to_ascii_lowercase());
-    let mut nth: HashMap<(String, String), usize> = HashMap::new();
+    // (section, key) -> its entries in file order, and how many values have used them.
+    let mut at: HashMap<(String, String), (Vec<usize>, usize)> = HashMap::new();
+    for (i, e) in f.entries.iter().enumerate() {
+        at.entry(key(&e.section, &e.key)).or_default().0.push(i);
+    }
     let mut changed = false;
     for (sec, k, v) in values {
-        let n = nth.entry(key(sec, k)).or_insert(0);
-        let i = f.entries.iter().enumerate().filter(|(_, e)| key(&e.section, &e.key) == key(sec, k)).map(|(i, _)| i).nth(*n);
+        let Some((idx, n)) = at.get_mut(&key(sec, k)) else { continue };
+        let i = idx.get(*n).copied();
         *n += 1;
         if let Some(i) = i {
             if f.entries[i].value != *v {
@@ -213,6 +217,29 @@ mod tests {
         assert!(dir.join("ConvictionA.asi").is_file());
         assert_eq!(std::fs::read_to_string(dir.join("ConvictionA.ini")).unwrap(), "[S]\r\n; tip\r\nX=1\r\nY=2\r\nZ=9\r\n");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn ini(text: &str) -> IniFile {
+        IniFile::parse(PathBuf::from("t.ini"), text, None)
+    }
+
+    #[test]
+    fn values_by_occurrence_at_scale() {
+        // Duplicate keys: the nth value goes to the nth entry; sections and keys any case.
+        let mut f = ini("[S]\r\nA=1\r\nA=2\r\n[T]\r\nA=3\r\n");
+        let v = |s: &str, k: &str, x: &str| (s.to_string(), k.to_string(), x.to_string());
+        assert!(set_values(&mut f, &[v("s", "a", "1"), v("S", "A", "9"), v("t", "A", "8"), v("S", "A", "7"), v("X", "A", "6")]));
+        assert_eq!(String::from_utf8(f.to_bytes()).unwrap(), "[S]\r\nA=1\r\nA=9\r\n[T]\r\nA=8\r\n");
+        assert!(!set_values(&mut f, &[v("S", "A", "1")]));
+
+        let n = 20_000;
+        let text: String = (0..n).map(|i| format!("[Section{}]\r\nKey{i}=0\r\n", i / 100)).collect();
+        let mut f = ini(&text);
+        let values: Vec<_> = (0..n).map(|i| (format!("SECTION{}", i / 100), format!("key{i}"), i.to_string())).collect();
+        let t = std::time::Instant::now();
+        assert!(set_values(&mut f, &values));
+        assert!(t.elapsed() < std::time::Duration::from_secs(1), "{:?}", t.elapsed());
+        assert_eq!(f.entries[n - 1].value, (n - 1).to_string());
     }
 
     #[test]
