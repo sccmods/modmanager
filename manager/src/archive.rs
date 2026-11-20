@@ -57,7 +57,7 @@ pub fn read(name: &str, bytes: &[u8]) -> Result<Vec<File>, String> {
     if lower.ends_with(".zip") {
         unzip(bytes)
     } else if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
-        untar_from(flate2::read::MultiGzDecoder::new(bytes))
+        untar(flate2::read::MultiGzDecoder::new(bytes))
     } else {
         // A bare file (e.g. a single DLL release asset).
         let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
@@ -153,12 +153,8 @@ fn cstr(field: &[u8]) -> String {
     String::from_utf8_lossy(&field[..end]).into_owned()
 }
 
-pub fn untar(b: &[u8]) -> Result<Vec<File>, String> {
-    untar_from(b)
-}
-
 /// Reads a tar stream entry by entry, so a `.tar.gz` is never unpacked whole in memory.
-fn untar_from(mut r: impl Read) -> Result<Vec<File>, String> {
+pub fn untar(mut r: impl Read) -> Result<Vec<File>, String> {
     let io = |e: std::io::Error| format!("bad gzip: {e}");
     let mut out = Vec::new();
     let mut total = 0usize;
@@ -363,7 +359,7 @@ pub(crate) mod tests {
         t[156] = b'0';
         t.extend_from_slice(b"abc");
         t.resize(1024 + 1024, 0);
-        let f = untar(&t).unwrap();
+        let f = untar(&t[..]).unwrap();
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].path, "x32/a.dll");
         assert_eq!(f[0].data, b"abc");
