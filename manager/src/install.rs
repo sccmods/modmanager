@@ -154,6 +154,13 @@ fn check_replace(path: &Path, ours: bool) -> Result<(), String> {
     fs::OpenOptions::new().write(true).open(path).map(drop).map_err(|e| replace_error(path, &e))
 }
 
+/// The INI at `path` if its values can be read back: not too big, not UTF-16, not CR-only lines.
+fn readable_ini(path: &Path) -> Option<IniFile> {
+    let f = IniFile::load(path).ok()?;
+    let b = fs::read(path).ok()?;
+    (!b.contains(&0) && (b.contains(&b'\n') || !b.contains(&b'\r'))).then_some(f)
+}
+
 /// Removes the folders above `path` left empty, never the system folder or its top folders.
 fn prune(system: &Path, path: &Path) {
     let mut d = path.parent();
@@ -381,14 +388,24 @@ pub fn install(system: &Path, item: &Item, release: &Release, asset: &Asset, byt
             let mut foreign = false;
             if path.exists() {
                 let owned = state.owner(&target).is_some();
-                check_replace(&path, owned)?;
                 if is_ini {
-                    if let Ok(old) = IniFile::load(&path) {
-                        out = ini::merge(&out, &old);
+                    match readable_ini(&path) {
+                        Some(old) if !out.is_empty() => out = ini::merge(&out, &old),
+                        // Settings that can't be read, or an empty INI in the release: the player's file stays.
+                        old => {
+                            if old.is_none() {
+                                notes.push(format!("{} KEPT AS IT WAS", target.rsplit('/').next().unwrap_or(&target).to_uppercase()));
+                            }
+                            if prev.files.iter().any(|f| same_file(f, &target)) {
+                                rec.files.push(target);
+                            }
+                            continue;
+                        }
                     }
                 } else {
                     foreign = !owned;
                 }
+                check_replace(&path, owned)?;
             }
             plan.push((target, path, out, foreign));
         }
@@ -746,6 +763,25 @@ mod tests {
         remove(&sys, &item).unwrap();
         assert_eq!(read(&sys, "scripts/ConvictionK.asi").as_deref(), Some("MANUAL"));
         let _ = fs::remove_dir_all(&sys);
+    }
+
+    #[test]
+    fn unreadable_or_empty_ini_is_not_overwritten() {
+        let item = mod_item("ConvictionE");
+        let utf16: Vec<u8> = [0xFF, 0xFE].into_iter().chain("[E]\r\nSpeed=9\r\n".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        let big = [b"[E]\r\nSpeed=9\r\n".to_vec(), vec![b';'; 5 << 20]].concat();
+        let cases: [(&[u8], &[u8]); 4] = [(&utf16, b"[E]\r\nSpeed=1\r\n"), (b"[E]\rSpeed=9\r", b"[E]\rSpeed=1\rNew=2\r"), (&big, b"[E]\r\nSpeed=1\r\n"), (b"[E]\r\nSpeed=9\r\n", b"")];
+        for (i, (old, new)) in cases.into_iter().enumerate() {
+            let sys = tmp(&format!("ini-keep-{i}"));
+            put(&sys, &item, "v1", &[("ConvictionE.asi", b"MZ"), ("ConvictionE.ini", b"[E]\r\nSpeed=1\r\n")]).unwrap();
+            fs::write(sys.join("scripts/ConvictionE.ini"), old).unwrap();
+            let out = put(&sys, &item, "v2", &[("ConvictionE.asi", b"MZ"), ("ConvictionE.ini", new)]).unwrap();
+            assert_eq!(fs::read(sys.join("scripts/ConvictionE.ini")).unwrap(), old, "case {i}");
+            assert_eq!(out.summary.contains("CONVICTIONE.INI KEPT"), !new.is_empty(), "case {i}: {}", out.summary);
+            remove(&sys, &item).unwrap();
+            assert!(!sys.join("scripts/ConvictionE.ini").exists(), "case {i}: still the mod's file");
+            let _ = fs::remove_dir_all(&sys);
+        }
     }
 
     #[test]
