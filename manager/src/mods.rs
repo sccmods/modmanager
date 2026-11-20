@@ -161,8 +161,9 @@ pub fn is_switch(e: &Entry) -> bool {
     true
 }
 
-fn scan_dir(dir: &Path, out: &mut Vec<Mod>) {
-    let Ok(rd) = fs::read_dir(dir) else { return };
+/// (stem, switched on) of each mod file in `dir`: the first of each name, in listing order.
+pub fn files(dir: &Path) -> Vec<(String, bool)> {
+    let Ok(rd) = fs::read_dir(dir) else { return Vec::new() };
     let mut found: Vec<(String, bool)> = Vec::new();
     let mut seen: std::collections::HashMap<String, usize> = Default::default();
     for e in rd.flatten() {
@@ -192,47 +193,56 @@ fn scan_dir(dir: &Path, out: &mut Vec<Mod>) {
             }
         }
     }
-    for (stem, on) in found {
+    found
+}
+
+/// A mod whose INI exists but can't be read (locked, too big, not text): still listed so it can be
+/// switched on / off; its page says the settings can't be read.
+pub fn unreadable(dir: &Path, stem: &str, on: bool) -> Mod {
+    Mod {
+        master: None,
+        title: crate::schema::mod_title(stem, None),
+        tip: "",
+        server: false,
+        name: stem.to_string(),
+        dir: dir.to_path_buf(),
+        enabled: on,
+        ini: Some(dir.join(format!("{stem}.ini"))),
+    }
+}
+
+/// Mod `stem` as listed, from its INI (`file`, read from `<dir>\<stem>.ini`). None: nothing to edit.
+pub fn from_ini(dir: &Path, stem: &str, on: bool, file: &IniFile) -> Option<Mod> {
+    let master = crate::schema::master(stem, file).map(|(i, _)| file.entries[i].value.trim() == "1");
+    // Nothing to edit (all hidden): leave it out. An empty file is still listed.
+    if master.is_none() && !file.entries.is_empty() && crate::schema::rows(stem, file).is_empty() {
+        return None;
+    }
+    Some(Mod {
+        master,
+        title: crate::schema::mod_title(stem, Some(file)),
+        tip: crate::schema::mod_tip(stem, Some(file)),
+        server: crate::schema::mod_server(file),
+        name: stem.to_string(),
+        dir: dir.to_path_buf(),
+        enabled: on,
+        ini: Some(file.path.clone()),
+    })
+}
+
+fn scan_dir(dir: &Path, out: &mut Vec<Mod>) {
+    for (stem, on) in files(dir) {
         let ini = dir.join(format!("{stem}.ini"));
-        let file = match IniFile::load(&ini) {
-            Ok(f) => f,
-            // Locked, too big, not text: still listed so it can be switched on / off (its page
-            // says the settings can't be read).
-            Err(_) if ini.is_file() => {
-                out.push(Mod {
-                    master: None,
-                    title: crate::schema::mod_title(&stem, None),
-                    tip: "",
-                    server: false,
-                    name: stem,
-                    dir: dir.to_path_buf(),
-                    enabled: on,
-                    ini: Some(ini),
-                });
-                continue;
-            }
-            Err(_) => continue,
-        };
-        let master = crate::schema::master(&stem, &file).map(|(i, _)| file.entries[i].value.trim() == "1");
-        // Nothing to edit (all hidden): leave it out. An empty file is still listed.
-        if master.is_none() && !file.entries.is_empty() && crate::schema::rows(&stem, &file).is_empty() {
-            continue;
+        match IniFile::load(&ini) {
+            Ok(file) => out.extend(from_ini(dir, &stem, on, &file)),
+            Err(_) if ini.is_file() => out.push(unreadable(dir, &stem, on)),
+            Err(_) => {}
         }
-        out.push(Mod {
-            master,
-            title: crate::schema::mod_title(&stem, Some(&file)),
-            tip: crate::schema::mod_tip(&stem, Some(&file)),
-            server: crate::schema::mod_server(&file),
-            name: stem,
-            dir: dir.to_path_buf(),
-            enabled: on,
-            ini: ini.exists().then_some(ini),
-        });
     }
 }
 
 /// Title as it sorts: any case, Latin accents folded (`ÉCLAIR` next to `ECHO`, not after `Z`).
-fn sort_key(title: &str) -> String {
+pub fn sort_key(title: &str) -> String {
     // U+00E0..=U+00FF after lower-casing; "" = keep the char.
     const FOLD: [&str; 32] = [
         "a", "a", "a", "a", "a", "a", "ae", "c", "e", "e", "e", "e", "i", "i", "i", "i", "d", "n", "o", "o", "o", "o", "o", "", "o", "u", "u", "u", "u", "y", "th", "y",

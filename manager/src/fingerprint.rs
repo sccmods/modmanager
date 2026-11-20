@@ -8,7 +8,7 @@
 //! changing them doesn't change the code: client-side mods (looks, sound, window, Discord),
 //! switched-off mods, key bindings and settings marked `local` (HUD, sounds, logging, FOV...), and
 //! the INI's comments, spacing and line order. Each file's hash is cached by modified time and
-//! size, so a refresh with nothing changed only reads file metadata.
+//! size, taken from the directory listing, so a refresh with nothing changed opens no file.
 
 use std::collections::HashMap;
 use std::fs;
@@ -20,6 +20,13 @@ use crate::ini::IniFile;
 /// Hex digits shown. 8 digits (32 bits) is plenty to tell setups apart by eye.
 pub const SHOWN: usize = 8;
 
+/// Modified time and size.
+type Stamp = Option<(SystemTime, u64)>;
+
+fn stamp(m: &fs::Metadata) -> Stamp {
+    Some((m.modified().ok()?, m.len()))
+}
+
 #[derive(Default)]
 pub struct Fingerprint {
     /// Per file: modified time, size, BLAKE3, and (for INIs) whether it has the server flag.
@@ -29,34 +36,35 @@ pub struct Fingerprint {
 impl Fingerprint {
     /// Fingerprint of the current setup, as `SHOWN` lower-case hex digits.
     pub fn compute(&mut self, scripts: &Path) -> String {
-        let mut asis: Vec<(String, PathBuf)> = fs::read_dir(scripts)
+        // Lower-case name -> (path, stamp), from the listing (on Windows that opens no file).
+        let files: HashMap<String, (PathBuf, Stamp)> = fs::read_dir(scripts)
             .into_iter()
             .flatten()
             .flatten()
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
             .filter_map(|e| {
+                let m = e.metadata().ok().filter(|m| m.is_file())?;
                 let name = e.file_name().into_string().ok()?;
-                let lower = name.to_ascii_lowercase();
-                lower.ends_with(".asi").then(|| (lower, e.path()))
+                Some((name.to_ascii_lowercase(), (e.path(), stamp(&m))))
             })
             .collect();
+        let mut asis: Vec<(&String, &PathBuf, Stamp)> = files.iter().filter(|(n, _)| n.ends_with(".asi")).map(|(n, (p, s))| (n, p, *s)).collect();
         // Sorted by lower-case name so the same setup gives the same hash on every PC.
         asis.sort();
 
         let mut all = blake3::Hasher::new();
         let mut seen = HashMap::new();
-        for (lower, asi) in &asis {
-            let ini = asi.with_extension("ini");
-            seen.insert(ini.clone(), ());
-            // No INI means no flag: a client-side mod.
-            let Some((ini_hash, true)) = ini.is_file().then(|| self.file_hash(&ini)) else { continue };
+        for &(lower, asi, asi_stamp) in &asis {
             let stem = &lower[..lower.len() - 4];
+            // No INI means no flag: a client-side mod.
+            let Some((ini, ini_stamp)) = files.get(&format!("{stem}.ini")) else { continue };
+            seen.insert(ini.clone(), ());
+            let (ini_hash, true) = self.file_hash(ini, *ini_stamp) else { continue };
             all.update(stem.as_bytes()).update(&[0]);
-            all.update(self.file_hash(asi).0.as_bytes());
+            all.update(self.file_hash(asi, asi_stamp).0.as_bytes());
             all.update(ini_hash.as_bytes());
             seen.insert(asi.clone(), ());
         }
-        if let Some(h) = self.loose_hash(scripts, &asis, &mut seen) {
+        if let Some(h) = self.loose_hash(scripts, asis.iter().map(|a| a.0), &mut seen) {
             all.update(h.as_bytes());
         }
         // Forget files that are gone or switched off.
@@ -66,8 +74,8 @@ impl Fingerprint {
 
     /// Gameplay files in `scripts\Loose` while ConvictionLoose is on (rule: notes\loose-files.md).
     /// None when there are none, so a setup without loose files keeps its code.
-    fn loose_hash(&mut self, scripts: &Path, asis: &[(String, PathBuf)], seen: &mut HashMap<PathBuf, ()>) -> Option<blake3::Hash> {
-        asis.iter().find(|(n, _)| n == "convictionloose.asi")?;
+    fn loose_hash<'a>(&mut self, scripts: &Path, mut asis: impl Iterator<Item = &'a String>, seen: &mut HashMap<PathBuf, ()>) -> Option<blake3::Hash> {
+        asis.find(|n| *n == "convictionloose.asi")?;
         let on = IniFile::load(&scripts.join("ConvictionLoose.ini"))
             .ok()
             .and_then(|i| i.get("Loose", "Enabled").map(|v| v.trim() != "0"))
@@ -79,23 +87,22 @@ impl Fingerprint {
         }
         let mut files = Vec::new();
         loose_walk(&root, "", 0, &mut files);
-        files.retain(|(k, _)| loose_synced(k));
+        files.retain(|(k, _, _)| loose_synced(k));
         if files.is_empty() {
             return None;
         }
         files.sort();
         let mut h = blake3::Hasher::new();
         h.update(b"loose\0");
-        for (key, path) in &files {
-            h.update(key.as_bytes()).update(&[0]).update(self.raw_hash(path).as_bytes());
+        for (key, path, st) in &files {
+            h.update(key.as_bytes()).update(&[0]).update(self.raw_hash(path, *st).as_bytes());
             seen.insert(path.clone(), ());
         }
         Some(h.finalize())
     }
 
     /// BLAKE3 of a file's bytes, cached by modified time and size.
-    fn raw_hash(&mut self, path: &Path) -> blake3::Hash {
-        let stamp = fs::metadata(path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+    fn raw_hash(&mut self, path: &Path, stamp: Stamp) -> blake3::Hash {
         if let (Some((t, n)), Some((ct, cn, h, _))) = (stamp, self.cache.get(path)) {
             if t == *ct && n == *cn {
                 return *h;
@@ -111,8 +118,7 @@ impl Fingerprint {
 
     /// For an ASI: BLAKE3 of its bytes. For an INI: BLAKE3 of its synced settings, and whether its
     /// `;@mod` line has the server flag.
-    fn file_hash(&mut self, path: &Path) -> (blake3::Hash, bool) {
-        let stamp = fs::metadata(path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+    fn file_hash(&mut self, path: &Path, stamp: Stamp) -> (blake3::Hash, bool) {
         if let (Some((t, n)), Some((ct, cn, h, srv))) = (stamp, self.cache.get(path)) {
             if t == *ct && n == *cn {
                 return (*h, *srv);
@@ -141,24 +147,19 @@ impl Fingerprint {
 pub fn disk_stamp(scripts: &Path) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    let mut add = |name: &std::ffi::OsStr, m: &fs::Metadata| {
-        name.hash(&mut h);
-        m.len().hash(&mut h);
-        m.modified().ok().hash(&mut h);
-    };
     for e in fs::read_dir(scripts).into_iter().flatten().flatten() {
         if let Ok(m) = e.metadata() {
             if m.is_file() {
-                add(&e.file_name(), &m);
+                e.file_name().hash(&mut h);
+                stamp(&m).hash(&mut h);
             }
         }
     }
     let mut loose = Vec::new();
     loose_walk(&scripts.join("Loose"), "", 0, &mut loose);
-    for (key, path) in &loose {
-        if let Ok(m) = fs::metadata(path) {
-            add(std::ffi::OsStr::new(key), &m);
-        }
+    for (key, _, st) in &loose {
+        key.hash(&mut h);
+        st.hash(&mut h);
     }
     h.finish()
 }
@@ -173,10 +174,11 @@ fn is_link(m: &fs::Metadata) -> bool {
     m.file_attributes() & 0x400 != 0 // FILE_ATTRIBUTE_REPARSE_POINT
 }
 
-/// Files below `dir` as (lower-case key with `\`, path), like the mod's own folder scan.
-fn loose_walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<(String, PathBuf)>) {
+/// Files below `dir` as (lower-case key with `\`, path, stamp), like the mod's own folder scan.
+/// An entry's metadata doesn't follow links (on Windows it comes from the listing).
+fn loose_walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<(String, PathBuf, Stamp)>) {
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {
-        let (Ok(m), Some(name)) = (fs::symlink_metadata(e.path()), e.file_name().to_str().map(str::to_owned)) else { continue };
+        let (Ok(m), Some(name)) = (e.metadata(), e.file_name().to_str().map(str::to_owned)) else { continue };
         if is_link(&m) {
             continue;
         }
@@ -191,7 +193,7 @@ fn loose_walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<(String, PathBu
         } else {
             let key = sub.to_ascii_lowercase();
             if loose_valid(&key) {
-                out.push((key, e.path()));
+                out.push((key, e.path(), stamp(&m)));
             }
         }
     }
