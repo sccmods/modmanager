@@ -144,14 +144,24 @@ fn replace_error(path: &Path, e: &std::io::Error) -> String {
 /// Fails, with the reason, when the existing `path` can't be replaced. A read-only file a package
 /// installed loses the flag first.
 fn check_replace(path: &Path, ours: bool) -> Result<(), String> {
-    let Ok(m) = fs::metadata(path) else { return Ok(()) };
-    if ours && m.is_file() && m.permissions().readonly() {
-        let mut p = m.permissions();
-        #[allow(clippy::permissions_set_readonly_false)]
-        p.set_readonly(false);
-        let _ = fs::set_permissions(path, p);
+    if ours {
+        clear_read_only(path);
+    }
+    if !path.exists() {
+        return Ok(());
     }
     fs::OpenOptions::new().write(true).open(path).map(drop).map_err(|e| replace_error(path, &e))
+}
+
+fn clear_read_only(path: &Path) {
+    if let Ok(m) = fs::metadata(path) {
+        if m.is_file() && m.permissions().readonly() {
+            let mut p = m.permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            p.set_readonly(false);
+            let _ = fs::set_permissions(path, p);
+        }
+    }
 }
 
 /// The INI at `path` if its values can be read back: not too big, not UTF-16, not CR-only lines.
@@ -460,7 +470,10 @@ pub fn install(system: &Path, item: &Item, release: &Release, asset: &Asset, byt
     // Files the previous version had and this one doesn't.
     for old in &prev.files {
         if !rec.files.iter().any(|f| f.eq_ignore_ascii_case(old)) && !old.to_ascii_lowercase().ends_with(".ini") && state.other_owner(old, &item.id).is_none() {
-            let _ = fs::remove_file(rel(system, old));
+            let p = rel(system, old);
+            if fs::remove_file(&p).is_ok() {
+                prune(system, &p);
+            }
         }
     }
     let mut summary = format!("{} {} INSTALLED", item.title, release.tag.to_uppercase());
@@ -500,21 +513,26 @@ pub fn remove(system: &Path, item: &Item) -> Result<String, String> {
     let Some(rec) = state.packages.remove(&item.id) else {
         return Err(format!("{} WASN'T INSTALLED FROM HERE", item.title));
     };
+    let mut emptied = Vec::new();
     // A file another package also installed stays, and that package takes over its backup.
     for f in &rec.files {
         if item.keep.iter().any(|k| glob(k, f)) || state.other_owner(f, &item.id).is_some() {
             continue;
         }
         let p = rel(system, f);
-        if p.exists() {
+        if p.is_file() {
+            clear_read_only(&p);
             fs::remove_file(&p).map_err(|e| format!("CAN'T REMOVE {f} ({e}): IS THE GAME RUNNING?"))?;
         }
         // The mod may have been switched on or off since.
         for alt in [f.strip_suffix(".disabled").map(str::to_string), Some(format!("{f}.disabled"))].into_iter().flatten() {
             if matches!(item.kind, Kind::Mod { .. }) && alt.to_ascii_lowercase().contains(".asi") {
-                let _ = fs::remove_file(rel(system, &alt));
+                let a = rel(system, &alt);
+                clear_read_only(&a);
+                let _ = fs::remove_file(a);
             }
         }
+        emptied.push(p);
     }
     let backup_root = system.join(STATE_DIR).join("backup");
     for b in &rec.backups {
@@ -528,7 +546,11 @@ pub fn remove(system: &Path, item: &Item) -> Result<String, String> {
         let from = rel(&backup_root, b);
         if from.exists() {
             let _ = fs::rename(&from, rel(system, b)).or_else(|_| fs::copy(&from, rel(system, b)).map(|_| ()));
+            emptied.push(from);
         }
+    }
+    for p in &emptied {
+        prune(system, p);
     }
     for u in &rec.sets {
         let path = rel(system, &u.file);
@@ -782,6 +804,22 @@ mod tests {
             assert!(!sys.join("scripts/ConvictionE.ini").exists(), "case {i}: still the mod's file");
             let _ = fs::remove_dir_all(&sys);
         }
+    }
+
+    #[test]
+    fn remove_takes_read_only_files_and_emptied_folders() {
+        let sys = tmp("prune");
+        let item = mod_item("ConvictionP");
+        fs::create_dir_all(sys.join("scripts/keep")).unwrap();
+        fs::write(sys.join("scripts/keep/mine.txt"), b"player").unwrap();
+        put(&sys, &item, "v1", &[("ConvictionP.asi", b"MZ"), ("a/b/c.bin", b"x"), ("old/x.bin", b"x"), ("keep/p.bin", b"x")]).unwrap();
+        put(&sys, &item, "v2", &[("ConvictionP.asi", b"MZ"), ("a/b/c.bin", b"x"), ("keep/p.bin", b"x")]).unwrap();
+        assert!(!sys.join("scripts/old").exists(), "dropped file's folder");
+        set_ro(&sys.join("scripts/a/b/c.bin"), true);
+        remove(&sys, &item).unwrap();
+        assert!(!sys.join("scripts/a").exists() && !sys.join("scripts/keep/p.bin").exists());
+        assert!(sys.join("scripts/keep/mine.txt").exists() && sys.join("scripts").is_dir());
+        let _ = fs::remove_dir_all(&sys);
     }
 
     #[test]
