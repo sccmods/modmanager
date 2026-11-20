@@ -321,7 +321,12 @@ impl Cull {
 // Rendering
 // ---------------------------------------------------------------------------------------------
 
-pub(super) type Press = Box<dyn Fn(&mut ModManager, &mut Window, &mut Context<ModManager>)>;
+thread_local! {
+    /// Width each mod list title had when last drawn (mod name -> px), to tell when it is cut.
+    static TITLE_W: std::cell::RefCell<std::collections::HashMap<String, f32>> = Default::default();
+}
+
+pub(super) type Press =Box<dyn Fn(&mut ModManager, &mut Window, &mut Context<ModManager>)>;
 
 impl ModManager {
     /// Mouse-down handler (acting on press, not release, feels immediate). It stops the event so
@@ -587,10 +592,40 @@ impl ModManager {
         Self::tipped(SharedString::from(format!("chk-{i}")), lock.unwrap_or(""), hit, cx)
     }
 
+    /// A list title, cut with an ellipsis when it doesn't fit (true if cut). GPUI's own
+    /// `truncate` measures a flex item before its width is known and keeps that, so the title is
+    /// cut here to the width its box had last frame (a guess the first time).
+    fn list_title(&self, name: &str, title: &str, server: bool, cx: &App) -> (AnyElement, bool) {
+        let guess = TAB_W - 52. - if server { 60. } else { 0. };
+        let w = TITLE_W.with(|t| t.borrow().get(name).copied()).unwrap_or(guess);
+        let font = gpui::font(self.font.clone());
+        let mut runs = vec![gpui::TextRun { len: title.len(), font: font.clone(), color: c(TEXT), background_color: None, underline: None, strikethrough: None }];
+        let shown = cx.text_system().line_wrapper(font, px(20.)).truncate_line(SharedString::from(title.to_string()), px(w), "\u{2026}", &mut runs);
+        let cut = shown != title;
+        let name = name.to_string();
+        let probe = canvas(
+            move |b, window, _| {
+                let now = f32::from(b.size.width);
+                let old = TITLE_W.with(|t| t.borrow_mut().insert(name, now));
+                if old.is_none_or(|o| (o - now).abs() > 0.5) {
+                    window.request_animation_frame();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        let el = div().relative().flex_1().min_w_0().h_full().flex().items_center().overflow_hidden().whitespace_nowrap().child(probe).child(shown);
+        (el.into_any_element(), cut)
+    }
+
     fn mod_row(&self, i: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let m = &self.mods[i];
         let selected = self.selected == Some(i) && !self.live.open && !self.dl.open && !self.saves_open && !self.prof.open;
         let key = SharedString::from(format!("mod-{i}"));
+        let (title, cut) = self.list_title(&m.name, &m.title, m.server, cx);
         let name = div()
             .id(("mod-name", i))
             .relative()
@@ -604,10 +639,16 @@ impl ModManager {
             .cursor_pointer()
             .when(!m.on(), |d| d.text_color(c(DIM)))
             .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, _| this.select(i)))
-            .child(div().flex_1().min_w_0().truncate().child(m.title.clone()))
+            .child(title)
             .children(self.guard_tag(i, cx))
             .when(m.server, |d| d.child(Self::coop_tag(("coop", i), cx)));
-        let name = Self::tipped(SharedString::from(format!("mod-name-{i}")), m.tip, name, cx);
+        // A title cut short shows in full in the tooltip.
+        let tip = match (cut, m.tip.is_empty()) {
+            (false, _) => m.tip,
+            (true, true) => schema::intern(&m.title),
+            (true, false) => schema::intern(&format!("{}\n{}", m.title, m.tip)),
+        };
+        let name = Self::tipped(SharedString::from(format!("mod-name-{i}")), tip, name, cx);
         let el = div()
             .id(("mod", i))
             .relative()
