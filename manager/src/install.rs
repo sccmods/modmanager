@@ -208,6 +208,10 @@ pub fn install(system: &Path, item: &Item, release: &Release, asset: &Asset, byt
     if mapped.is_empty() {
         return Err(format!("{}: NOTHING TO INSTALL IN {}", item.title, asset.name));
     }
+    let mut seen = std::collections::HashSet::new();
+    if let Some((d, _)) = mapped.iter().find(|(d, _)| !seen.insert(d.to_ascii_lowercase())) {
+        return Err(format!("{}: {d} IS IN {} TWICE", item.title, asset.name));
+    }
     let mut notes = Vec::new();
 
     // Keep the loader out of other packages' way.
@@ -455,6 +459,18 @@ mod tests {
         }
         remove(&sys, &item).unwrap();
         assert!(!sys.join(on).exists() && !sys.join(off).exists());
+        let _ = fs::remove_dir_all(&sys);
+    }
+
+    #[test]
+    fn duplicate_paths_are_refused() {
+        let sys = tmp("dup");
+        let item = mod_item("ConvictionD");
+        for second in ["Dup.dll", "dup.DLL"] {
+            let e = put(&sys, &item, "v1", &[("Dup.dll", b"first"), (second, b"second"), ("ConvictionD.asi", b"MZ")]).err().unwrap();
+            assert!(e.contains("TWICE"), "{e}");
+            assert!(!sys.join("scripts/Dup.dll").exists() && !state_path(&sys).exists());
+        }
         let _ = fs::remove_dir_all(&sys);
     }
 
