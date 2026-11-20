@@ -31,7 +31,8 @@ fn u32_at(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
 }
 
-/// The PE header offset of the retail exe.
+/// The PE header offset of the retail exe, if the file is whole: headers and every section's data
+/// within it (a cut-off copy has the right header too).
 fn pe(b: &[u8]) -> Option<usize> {
     if b.get(..2)? != b"MZ" {
         return None;
@@ -43,7 +44,22 @@ fn pe(b: &[u8]) -> Option<usize> {
         && u32_at(b, pe + 8)? == STAMP
         && u32_at(b, pe + 0x50)? == IMAGE_SIZE
         && b.len() >= pe + 0x5C;
-    ok.then_some(pe)
+    if !ok {
+        return None;
+    }
+    let sections = usize::from(u16_at(b, pe + 6)?);
+    let opt = usize::from(u16_at(b, pe + 0x14)?);
+    let table = pe + 0x18 + opt;
+    let whole = sections > 0
+        && opt >= 0x60
+        && u32_at(b, pe + 0x54)? as usize <= b.len() // SizeOfHeaders
+        && table + sections * 40 <= b.len()
+        && (0..sections).all(|i| {
+            let s = table + i * 40;
+            let (size, at) = (u32_at(b, s + 0x10).unwrap_or(0) as u64, u32_at(b, s + 0x14).unwrap_or(0) as u64);
+            size == 0 || at + size <= b.len() as u64
+        });
+    whole.then_some(pe)
 }
 
 pub fn state_of(b: &[u8]) -> State {
@@ -118,8 +134,8 @@ fn state(system_dir: &Path) -> State {
     fs::read(exe(system_dir)).map_or(State::Unknown, |b| state_of(&b))
 }
 
-/// Sets the flag to `on` if it isn't already. Turning it off puts the backup back when that is the
-/// same exe unpatched. Returns the state after.
+/// Sets the flag to `on` if it isn't already. Turning it off puts the backup back when that is this
+/// exe with the flag cleared, else clears it in place. Returns the state after.
 pub fn apply(system_dir: &Path, on: bool) -> Result<State, String> {
     let path = exe(system_dir);
     let b = fs::read(&path).map_err(|e| format!("CAN'T READ THE GAME EXE: {}", e.to_string().to_uppercase()))?;
@@ -132,6 +148,10 @@ pub fn apply(system_dir: &Path, on: bool) -> Result<State, String> {
     }
     let backup = system_dir.join(BACKUP);
     let fail = |e: String| format!("CAN'T CHANGE THE GAME EXE: {e}");
+    // Replacing it would be refused like a file in use.
+    if fs::metadata(&path).is_ok_and(|m| m.permissions().readonly()) {
+        return Err(fail("IT IS READ-ONLY".into()));
+    }
     if on {
         if !backup.exists() {
             replace(&backup, &b).map_err(fail)?;
@@ -139,11 +159,12 @@ pub fn apply(system_dir: &Path, on: bool) -> Result<State, String> {
         replace(&path, &with_flag(&b, true).ok_or("NOT THE RETAIL EXE")?).map_err(fail)?;
         return Ok(State::On);
     }
-    let orig = fs::read(&backup).ok().filter(|o| o.len() == b.len() && state_of(o) == State::Off);
-    let data = match orig {
-        Some(o) => o,
-        None => with_flag(&b, false).ok_or("NOT THE RETAIL EXE")?,
-    };
+    // The backup only if it is this exe with the flag cleared (its checksum may differ from ours):
+    // anything else is another file.
+    let cleared = with_flag(&b, false).ok_or("NOT THE RETAIL EXE")?;
+    let sum = pe(&b).map_or(0, |pe| pe + 0x58);
+    let same = |o: &Vec<u8>| o.len() == cleared.len() && o[..sum] == cleared[..sum] && o[sum + 4..] == cleared[sum + 4..];
+    let data = fs::read(&backup).ok().filter(same).unwrap_or(cleared);
     replace(&path, &data).map_err(fail)?;
     Ok(State::Off)
 }
@@ -152,16 +173,22 @@ pub fn apply(system_dir: &Path, on: bool) -> Result<State, String> {
 mod tests {
     use super::*;
 
-    /// A retail-looking header: MZ, e_lfanew 0x80, PE32 with the game's stamp and image size.
+    /// A retail-looking header: MZ, e_lfanew 0x80, PE32 with the game's stamp and image size, one
+    /// section with its data at 0x200..0x400.
     fn fake(ch: u16) -> Vec<u8> {
         let mut b = vec![0u8; 0x400];
         b[..2].copy_from_slice(b"MZ");
         b[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes());
         b[0x80..0x84].copy_from_slice(b"PE\0\0");
+        b[0x86..0x88].copy_from_slice(&1u16.to_le_bytes());
         b[0x88..0x8C].copy_from_slice(&STAMP.to_le_bytes());
+        b[0x94..0x96].copy_from_slice(&0xE0u16.to_le_bytes());
         b[0x96..0x98].copy_from_slice(&ch.to_le_bytes());
         b[0x98..0x9A].copy_from_slice(&0x10Bu16.to_le_bytes());
         b[0xD0..0xD4].copy_from_slice(&IMAGE_SIZE.to_le_bytes());
+        b[0xD4..0xD8].copy_from_slice(&0x200u32.to_le_bytes());
+        b[0x188..0x18C].copy_from_slice(&0x200u32.to_le_bytes());
+        b[0x18C..0x190].copy_from_slice(&0x200u32.to_le_bytes());
         for (i, x) in b[0x200..].iter_mut().enumerate() {
             *x = (i * 7) as u8;
         }
@@ -198,6 +225,26 @@ mod tests {
         assert_eq!(state_of(&b), State::Unknown);
         assert!(with_flag(&b, true).is_none());
         assert_eq!(state_of(b"MZ"), State::Unknown);
+        // Cut off: in the headers, in the section table, in the section data.
+        let b = fake(0x103);
+        for n in [0x100, 0x180, 0x200, 0x3FF] {
+            assert_eq!(state_of(&b[..n]), State::Unknown, "{n:x}");
+        }
+        let mut none = b.clone();
+        none[0x86] = 0;
+        assert_eq!(state_of(&none), State::Unknown);
+    }
+
+    #[test]
+    fn cut_off_exe_is_not_patched() {
+        let dir = std::env::temp_dir().join(format!("sccmm-laa-cut-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(game::GAME_EXE), &fake(0x103)[..0x200]).unwrap();
+        assert_eq!(apply(&dir, true), Ok(State::Unknown));
+        assert!(!dir.join(BACKUP).exists());
+        assert_eq!(fs::read(dir.join(game::GAME_EXE)).unwrap(), &fake(0x103)[..0x200]);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -212,6 +259,39 @@ mod tests {
         assert_eq!(apply(&dir, true), Ok(State::On));
         assert_eq!(apply(&dir, false), Ok(State::Off));
         assert_eq!(fs::read(dir.join(game::GAME_EXE)).unwrap(), orig);
+
+        // A backup that is another file of the same size and header: cleared in place instead.
+        assert_eq!(apply(&dir, true), Ok(State::On));
+        let on = fs::read(dir.join(game::GAME_EXE)).unwrap();
+        let mut other = orig.clone();
+        *other.last_mut().unwrap() ^= 0xFF;
+        fs::write(dir.join(BACKUP), &other).unwrap();
+        assert_eq!(apply(&dir, false), Ok(State::Off));
+        assert_eq!(fs::read(dir.join(game::GAME_EXE)).unwrap(), with_flag(&on, false).unwrap());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_only_exe_says_so() {
+        let dir = std::env::temp_dir().join(format!("sccmm-laa-ro-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join(game::GAME_EXE);
+        fs::write(&exe, fake(0x103)).unwrap();
+        let ro = |on: bool| {
+            let mut p = fs::metadata(&exe).unwrap().permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            p.set_readonly(on);
+            fs::set_permissions(&exe, p).unwrap();
+        };
+        ro(true);
+        let t = std::time::Instant::now();
+        let r = apply(&dir, true);
+        assert!(t.elapsed() < std::time::Duration::from_secs(1));
+        assert_eq!(r, Err("CAN'T CHANGE THE GAME EXE: IT IS READ-ONLY".into()));
+        assert_eq!(fs::read(&exe).unwrap(), fake(0x103));
+        assert!(!dir.join(BACKUP).exists() && !dir.join("Conviction_game.exe.tmp").exists());
+        ro(false);
         let _ = fs::remove_dir_all(&dir);
     }
 }
