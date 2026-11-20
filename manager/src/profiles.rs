@@ -46,20 +46,65 @@ fn path(system: &Path) -> PathBuf {
     system.join(crate::install::STATE_DIR).join("profiles.json")
 }
 
+/// The file's JSON, after a UTF-8 BOM or as UTF-16 with a BOM (as some editors save it).
+fn parse(b: &[u8]) -> Option<Store> {
+    let wide = |be: bool| String::from_utf16(&b[2..].chunks_exact(2).map(|c| if be { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) }).collect::<Vec<_>>()).ok();
+    let text = match b {
+        [0xFF, 0xFE, ..] => wide(false)?,
+        [0xFE, 0xFF, ..] => wide(true)?,
+        _ => String::from_utf8(b.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(b).to_vec()).ok()?,
+    };
+    serde_json::from_str(&text).ok()
+}
+
+/// Moves a profiles.json that can't be read to `profiles.json.bad` (`.bad2`... if that is taken),
+/// so the next save can't wipe the profiles in it.
+fn set_aside(p: &Path) -> Result<PathBuf, String> {
+    let name = p.file_name().unwrap_or_default().to_string_lossy();
+    let to = (1..100).map(|n| p.with_file_name(if n == 1 { format!("{name}.bad") } else { format!("{name}.bad{n}") })).find(|b| !b.exists());
+    let to = to.ok_or_else(|| format!("{} IS DAMAGED: DELETE THE OLD .BAD COPIES", p.display()))?;
+    std::fs::rename(p, &to).map_err(|e| format!("{} IS DAMAGED AND CAN'T BE MOVED ASIDE: {e}", p.display()))?;
+    Ok(to)
+}
+
 impl Store {
+    /// Like `try_load`, but empty when the file can't be read (it is set aside first, if damaged).
     pub fn load(system: &Path) -> Store {
-        let mut s: Store = std::fs::read(path(system)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        Store::try_load(system).unwrap_or_default()
+    }
+
+    /// The stored profiles (the default ones if there is no file). A damaged file is moved to
+    /// `profiles.json.bad` and Err says so.
+    pub fn try_load(system: &Path) -> Result<Store, String> {
+        let p = path(system);
+        let mut s = match std::fs::read(&p) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Store::default(),
+            Err(e) => return Err(format!("CAN'T READ {}: {e}", p.display())),
+            Ok(b) => match parse(&b) {
+                Some(s) => s,
+                None => return Err(format!("PROFILES WERE DAMAGED: KEPT AS {}", set_aside(&p)?.display())),
+            },
+        };
         if s.profiles.is_empty() {
             s = Store::default();
         }
         if s.find(&s.active).is_none() {
             s.active = s.profiles[0].name.clone();
         }
-        s
+        Ok(s)
     }
 
+    /// Never over a file that couldn't be read: a damaged one is set aside first.
     pub fn save(&self, system: &Path) -> Result<(), String> {
-        crate::install::write_atomic(&path(system), &serde_json::to_vec_pretty(self).unwrap())
+        let p = path(system);
+        match std::fs::read(&p) {
+            Ok(b) if parse(&b).is_none() => {
+                set_aside(&p)?;
+            }
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("CAN'T READ {}: {e}", p.display())),
+            _ => {}
+        }
+        crate::install::write_atomic(&p, &serde_json::to_vec_pretty(self).unwrap())
     }
 
     pub fn find(&self, name: &str) -> Option<usize> {
@@ -168,6 +213,43 @@ mod tests {
         assert!(dir.join("ConvictionA.asi").is_file());
         assert_eq!(std::fs::read_to_string(dir.join("ConvictionA.ini")).unwrap(), "[S]\r\n; tip\r\nX=1\r\nY=2\r\nZ=9\r\n");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn damaged_file_is_kept() {
+        let sys = std::env::temp_dir().join(format!("sccmm-prof-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&sys);
+        std::fs::create_dir_all(sys.join(crate::install::STATE_DIR)).unwrap();
+        let p = path(&sys);
+        let bad = p.with_file_name("profiles.json.bad");
+        // No file: the default, no error.
+        assert_eq!(Store::try_load(&sys).unwrap().profiles.len(), 1);
+        // BOM and UTF-16 read fine.
+        let json = r#"{"active":"MINE","profiles":[{"name":"DEFAULT"},{"name":"MINE"}]}"#;
+        for b in [[b"\xEF\xBB\xBF".as_slice(), json.as_bytes()].concat(), [vec![0xFF, 0xFE], json.encode_utf16().flat_map(u16::to_le_bytes).collect()].concat()] {
+            std::fs::write(&p, b).unwrap();
+            assert_eq!(Store::try_load(&sys).unwrap().active, "MINE");
+        }
+        // Truncated: set aside, Err, and the next save leaves the copy alone.
+        let cut = &json[..json.len() - 3];
+        std::fs::write(&p, cut).unwrap();
+        let e = Store::try_load(&sys).unwrap_err();
+        assert!(e.contains("profiles.json.bad"), "{e}");
+        assert_eq!(std::fs::read_to_string(&bad).unwrap(), cut);
+        Store::default().save(&sys).unwrap();
+        assert_eq!(std::fs::read_to_string(&bad).unwrap(), cut);
+        // Wrong type, and a .bad already there: a second copy; saving over a damaged file sets
+        // it aside too.
+        std::fs::write(&p, r#"{"active":1}"#).unwrap();
+        assert!(Store::try_load(&sys).is_err());
+        assert_eq!(std::fs::read_to_string(p.with_file_name("profiles.json.bad2")).unwrap(), r#"{"active":1}"#);
+        std::fs::write(&p, "[]").unwrap();
+        assert_eq!(Store::load(&sys).profiles.len(), 1);
+        std::fs::write(&p, "{").unwrap();
+        Store::default().save(&sys).unwrap();
+        assert_eq!(std::fs::read_to_string(p.with_file_name("profiles.json.bad4")).unwrap(), "{");
+        assert!(Store::try_load(&sys).is_ok());
+        std::fs::remove_dir_all(&sys).ok();
     }
 
     #[test]
