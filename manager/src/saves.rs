@@ -1,8 +1,8 @@
 //! Save backups and the controller-type fix.
 //!
 //! Before every PLAY (and every install, update or removal) the save folder and the game's
-//! `ConvictionUserPC.ini` are copied to `<system>\.sccmodmanager\saves\<YYYY-MM-DD_HHMMSS>\`, but only
-//! when something changed since the newest backup. Each backup holds the save folder's files under
+//! `ConvictionUserPC.ini` are copied to `<system>\.sccmodmanager\saves\<N>_<YYYY-MM-DD_HHMMSS>\`
+//! (N counts up, the time is only shown), but only when something changed since the newest backup. Each backup holds the save folder's files under
 //! `saves\`, the user INI next to them and `backup.txt` (a hash of all of it and where it came
 //! from). The newest `KEEP` are kept.
 //!
@@ -32,7 +32,7 @@ pub struct Paths {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Backup {
-    /// Folder name: `YYYY-MM-DD_HHMMSS`, plus `-N` when two are made in the same second.
+    /// Folder name: `<N>_YYYY-MM-DD_HHMMSS`, or `YYYY-MM-DD_HHMMSS[-N]` from older versions.
     pub name: String,
     pub files: usize,
 }
@@ -40,7 +40,7 @@ pub struct Backup {
 impl Backup {
     /// "2026-11-13 01:15:30".
     pub fn date(&self) -> String {
-        let n = &self.name;
+        let n = self.name.split_once('_').filter(|(s, _)| s.bytes().all(|c| c.is_ascii_digit())).map_or(self.name.as_str(), |(_, t)| t);
         format!("{} {}:{}:{}", &n[..10], &n[11..13], &n[13..15], &n[15..17])
     }
 }
@@ -127,21 +127,35 @@ fn root(system: &Path) -> PathBuf {
     system.join(STATE_DIR).join("saves")
 }
 
-/// `YYYY-MM-DD_HHMMSS`, optionally followed by `-N`.
-fn is_stamp(n: &str) -> bool {
-    let b = n.as_bytes();
-    if b.len() < 17 {
-        return false;
-    }
+/// `YYYY-MM-DD_HHMMSS`.
+fn is_time(t: &str) -> bool {
     let shape = b"dddd-dd-dd_dddddd";
-    let head = b[..17].iter().zip(shape).all(|(&c, &s)| if s == b'd' { c.is_ascii_digit() } else { c == s });
-    let tail = &n[17..];
-    head && (tail.is_empty() || tail.strip_prefix('-').is_some_and(|t| !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit())))
+    t.len() == 17 && t.bytes().zip(shape).all(|(c, &s)| if s == b'd' { c.is_ascii_digit() } else { c == s })
 }
 
-/// Sort key: the time, then the `-N` (so `-10` comes after `-9`).
-fn order(n: &str) -> (&str, u32) {
-    (&n[..17], n[17..].trim_start_matches('-').parse().unwrap_or(0))
+fn digits(s: &str, max: usize) -> bool {
+    !s.is_empty() && s.len() <= max && s.bytes().all(|c| c.is_ascii_digit())
+}
+
+/// Sort key of a backup folder name, None if it isn't one. `<N>_<time>` sorts by N, after every
+/// `<time>[-N]` (the naming before: by local time, then N), as the clock can't be trusted.
+fn order(n: &str) -> Option<(u64, &str, u32)> {
+    if let Some((seq, _)) = n.split_once('_').filter(|(s, t)| digits(s, 18) && is_time(t)) {
+        return Some((seq.parse::<u64>().ok()? + 1, "", 0));
+    }
+    let (t, tail) = (n.get(..17)?, n.get(17..)?);
+    if !is_time(t) {
+        return None;
+    }
+    match tail.strip_prefix('-') {
+        _ if tail.is_empty() => Some((0, t, 0)),
+        Some(k) if digits(k, 9) => Some((0, t, k.parse().ok()?)),
+        _ => None,
+    }
+}
+
+fn is_stamp(n: &str) -> bool {
+    order(n).is_some()
 }
 
 fn now_stamp() -> String {
@@ -235,19 +249,22 @@ fn backup_keeping(system: &Path, p: &Paths, keep: Option<&str>) -> Result<Option
         return Ok(None);
     }
     fs::create_dir_all(&root).map_err(|e| format!("CAN'T CREATE {}: {e}", root.display()))?;
-    // Written under a temporary name, so a half-written backup never shows up as one.
+    // Numbered above every backup there is, so it is the newest whatever the clock says. Written
+    // under a temporary name, so a half-written backup never shows up as one.
     let stamp = now_stamp();
-    let (mut name, mut n) = (stamp.clone(), 1);
-    let tmp = loop {
+    let mut seq = existing.iter().filter_map(|b| order(&b.name)).map(|k| k.0).max().unwrap_or(0).max(1);
+    let mut tries = 0;
+    let (name, tmp) = loop {
+        let name = format!("{seq:06}_{stamp}");
         let t = root.join(format!("{name}.tmp"));
         if !root.join(&name).exists() && fs::create_dir(&t).is_ok() {
-            break t;
+            break (name, t);
         }
-        n += 1;
-        if n > 99 {
+        seq += 1;
+        tries += 1;
+        if tries > 99 {
             return Err(format!("CAN'T CREATE A BACKUP IN {}", root.display()));
         }
-        name = format!("{stamp}-{n}");
     };
     let write = || -> std::io::Result<()> {
         if !snap.saves.is_empty() {
@@ -267,7 +284,7 @@ fn backup_keeping(system: &Path, p: &Paths, keep: Option<&str>) -> Result<Option
         let _ = fs::remove_dir_all(&tmp);
         return Err(format!("CAN'T WRITE THE BACKUP: {e}"));
     }
-    for old in list(system).iter().skip(KEEP).filter(|b| Some(b.name.as_str()) != keep) {
+    for old in list(system).iter().skip(KEEP).filter(|b| b.name != name && Some(b.name.as_str()) != keep) {
         let _ = fs::remove_dir_all(root.join(&old.name));
     }
     Ok(Some(name))
@@ -567,7 +584,7 @@ mod tests {
         let l = list(&sys);
         assert_eq!(l.len(), 1);
         assert_eq!(l[0].files, 2);
-        // Changed: a second one (same second gets a -N name), newest first.
+        // Changed: a second one (numbered above the first), newest first.
         fs::write(saves.join("2.save"), b"two").unwrap();
         let second = backup(&sys, &p).unwrap().expect("second backup");
         assert_ne!(first, second);
@@ -607,7 +624,60 @@ mod tests {
         assert!(!is_stamp("2026-11-13_011530.tmp"));
         assert!(!is_stamp("2026-11-13_01153"));
         assert!(!is_stamp("2026-11-13_011530-"));
+        assert!(!is_stamp("2026-11-13_011530-\u{e9}"));
+        assert!(!is_stamp("_2026-11-13_011530"));
+        assert!(!is_stamp("000012_2026-11-13_011530.tmp"));
+        assert!(!is_stamp("../2026-11-13_011530"));
+        assert!(is_stamp("000012_2026-11-13_011530"));
         assert!(is_stamp(&now_stamp()));
         assert_eq!(Backup { name: "2026-11-13_011530-2".into(), files: 0 }.date(), "2026-11-13 01:15:30");
+        assert_eq!(Backup { name: "000007_2026-11-13_011530".into(), files: 0 }.date(), "2026-11-13 01:15:30");
+        // Numbered ones come after every old one, whatever the times; -10 after -9.
+        assert!(order("000001_2000-01-01_000000") > order("2099-01-01_000000-5"));
+        assert!(order("10_2000-01-01_000000") > order("9_2099-01-01_000000"));
+        assert!(order("2026-11-13_011530-10") > order("2026-11-13_011530-9"));
+    }
+
+    /// Old backups named by a clock that was ahead, or many in one second: the new one is still
+    /// the newest and is kept; the oldest go.
+    #[test]
+    fn new_backups_survive_odd_clocks() {
+        let d = tmp("clock");
+        let sys = d.join("system");
+        let saves = d.join("2");
+        fs::create_dir_all(&saves).unwrap();
+        let p = Paths { saves: Some(saves.clone()), user_ini: None };
+        for i in 0..KEEP + 3 {
+            let b = root(&sys).join(format!("2099-01-01_0000{i:02}"));
+            fs::create_dir_all(b.join("saves")).unwrap();
+            fs::write(b.join("saves/1.save"), b"old").unwrap();
+        }
+        fs::write(saves.join("1.save"), b"a").unwrap();
+        let first = backup(&sys, &p).unwrap().unwrap();
+        let l = list(&sys);
+        assert_eq!(l.len(), KEEP);
+        assert_eq!(l[0].name, first);
+        assert!(!l.iter().any(|b| b.name == "2099-01-01_000000"));
+        // The safety backup restore makes first survives too.
+        fs::write(saves.join("1.save"), b"b").unwrap();
+        restore(&sys, "2099-01-01_000022", &p).unwrap();
+        let l = list(&sys);
+        assert_eq!(fs::read(root(&sys).join(&l[0].name).join("saves/1.save")).unwrap(), b"b");
+        assert_eq!(fs::read(saves.join("1.save")).unwrap(), b"old");
+        // Many in about a second: all distinct, the last is the newest.
+        let mut made = Vec::new();
+        for i in 0..60 {
+            fs::write(saves.join("1.save"), format!("s{i}")).unwrap();
+            made.push(backup(&sys, &p).unwrap().unwrap());
+        }
+        let last = made.last().unwrap().clone();
+        made.sort();
+        made.dedup();
+        assert_eq!(made.len(), 60);
+        let l = list(&sys);
+        assert_eq!(l.len(), KEEP);
+        assert_eq!(l[0].name, last);
+        assert_eq!(fs::read(root(&sys).join(&last).join("saves/1.save")).unwrap(), b"s59");
+        let _ = fs::remove_dir_all(&d);
     }
 }
