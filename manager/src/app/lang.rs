@@ -143,7 +143,7 @@ impl ModManager {
         for choice in rows {
             let (fl, name): (usize, SharedString) = match choice {
                 None => (system, tr("SAME AS WINDOWS").into()),
-                Some(l) if l == i18n::AR => (l, i18n::bidi::visual(i18n::NAMES[l]).into()),
+                Some(l) if i18n::is_rtl(l) => (l, i18n::bidi::visual(i18n::NAMES[l]).into()),
                 Some(l) => (l, i18n::NAMES[l].into()),
             };
             let on = chosen == choice;

@@ -12,23 +12,25 @@
 //! Every group has all of `CODES` but `en`. Text is looked up by its English, so the source keeps
 //! the English inline: `tr("NO MATCH")`, `trf("{0} MODS", &[&n])`. Missing text falls back to
 //! English. The picker's choice is kept in SCCModManager.ini [Manager] Language (none = Windows'
-//! UI language) and copied to `<system>\.sccmodmanager\language` for the mods. Arabic is turned
-//! into display order here (`bidi`), as the text renderer lays every run out left to right.
+//! UI language) and copied to `<system>\.sccmodmanager\language` for the mods. Right-to-left text
+//! is turned into display order here (`bidi`), as the text renderer lays every run out left to right.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-pub const COUNT: usize = 13;
-pub const CODES: [&str; COUNT] = ["en", "fr", "it", "de", "es", "nb", "nl", "sv", "da", "ru", "uk", "zh", "ar"];
+pub const COUNT: usize = 12;
+pub const CODES: [&str; COUNT] = ["en", "fr", "it", "de", "es", "nb", "nl", "sv", "da", "ru", "uk", "zh"];
 /// Each language in its own words, for the picker.
 pub const NAMES: [&str; COUNT] =
-    ["ENGLISH", "FRANÇAIS", "ITALIANO", "DEUTSCH", "ESPAÑOL", "NORSK", "NEDERLANDS", "SVENSKA", "DANSK", "РУССКИЙ", "УКРАЇНСЬКА", "简体中文", "العربية"];
-/// Flag files (`assets/flags/<name>.svg`): flag-icons, except panarab (drawn here).
-pub const FLAGS: [&str; COUNT] = ["us", "fr", "it", "de", "es", "no", "nl", "se", "dk", "ru", "ua", "cn", "panarab"];
+    ["ENGLISH", "FRANÇAIS", "ITALIANO", "DEUTSCH", "ESPAÑOL", "NORSK", "NEDERLANDS", "SVENSKA", "DANSK", "РУССКИЙ", "УКРАЇНСЬКА", "简体中文"];
+/// flag-icons file names (`assets/flags/<name>.svg`).
+pub const FLAGS: [&str; COUNT] = ["us", "fr", "it", "de", "es", "no", "nl", "se", "dk", "ru", "ua", "cn"];
 pub const EN: usize = 0;
-pub const AR: usize = 12;
+/// Languages laid out right to left. None is offered now; the mirroring and bidi code stays
+/// ready for one.
+const RTL: [&str; 0] = [];
 
 static CUR: AtomicUsize = AtomicUsize::new(EN);
 
@@ -40,9 +42,13 @@ pub fn set(lang: usize) {
     CUR.store(lang.min(COUNT - 1), Ordering::Relaxed);
 }
 
-/// Right-to-left layout (Arabic).
+pub fn is_rtl(lang: usize) -> bool {
+    RTL.contains(&CODES[lang])
+}
+
+/// Right-to-left layout.
 pub fn rtl() -> bool {
-    current() == AR
+    is_rtl(current())
 }
 
 pub fn from_code(code: &str) -> Option<usize> {
@@ -80,7 +86,6 @@ pub fn from_langid(id: u16) -> usize {
         0x19 => "ru",
         0x22 => "uk",
         0x04 if sub == 0x02 || sub == 0x04 => "zh", // PRC, Singapore: simplified script
-        0x01 => "ar",
         _ => "en",
     };
     from_code(code).unwrap_or(EN)
@@ -151,7 +156,7 @@ impl Table {
             let mut row = [""; COUNT];
             row[EN] = en;
             for (l, t) in g.tr {
-                row[l] = crate::schema::intern(&if l == AR { bidi::visual(&t) } else { t });
+                row[l] = crate::schema::intern(&if is_rtl(l) { bidi::visual(&t) } else { t });
             }
             map.entry(en).or_insert(row); // a repeat (a check problem) never hides the first
         }
@@ -454,7 +459,7 @@ mod tests {
         assert_eq!(CODES[from_langid(0x0814)], "nb"); // Nynorsk
         assert_eq!(CODES[from_langid(0x0804)], "zh");
         assert_eq!(CODES[from_langid(0x0404)], "en"); // Traditional Chinese: not offered
-        assert_eq!(CODES[from_langid(0x0c01)], "ar");
+        assert_eq!(CODES[from_langid(0x0c01)], "en"); // Arabic: not offered
         assert_eq!(CODES[from_langid(0x0415)], "en"); // Polish
     }
 

@@ -174,8 +174,8 @@ inline bool IsFile(const char* path) {
 // Same codes, order and rule as the mod manager (manager/src/i18n.rs): the language picked there
 // (<system>\.sccmodmanager\language), else Windows' UI language, else English. Text drawn by the
 // game itself uses the game's own localization instead, whose fonts cover its language.
-enum { kLangCount = 13 };
-inline const char* const kLangCodes[kLangCount] = {"en", "fr", "it", "de", "es", "nb", "nl", "sv", "da", "ru", "uk", "zh", "ar"};
+enum { kLangCount = 12 };
+inline const char* const kLangCodes[kLangCount] = {"en", "fr", "it", "de", "es", "nb", "nl", "sv", "da", "ru", "uk", "zh"};
 
 inline int LangFromId(LANGID id) {
     const WORD sub = id >> 10;
@@ -191,7 +191,6 @@ inline int LangFromId(LANGID id) {
     case 0x19: return 9;   // ru
     case 0x22: return 10;  // uk
     case 0x04: return sub == 0x02 || sub == 0x04 ? 11 : 0;  // simplified Chinese only
-    case 0x01: return 12;  // ar
     default: return 0;
     }
 }

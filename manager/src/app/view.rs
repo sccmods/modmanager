@@ -136,7 +136,7 @@ impl Fades {
     }
 }
 
-/// Right-to-left layout (Arabic): a row's children run from the right.
+/// Right-to-left layout: a row's children run from the right.
 pub(super) trait Mirror: Styled + Sized {
     fn mirror(self) -> Self {
         if crate::i18n::rtl() {

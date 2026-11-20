@@ -59,7 +59,7 @@ fn pick<'a>(title: &'a str, tip: &'a str, tr: &'a Tr) -> (String, &'static str) 
     let l = crate::i18n::current();
     match tr.get(crate::i18n::CODES[l]) {
         Some([t, p]) if l != crate::i18n::EN && !t.is_empty() => {
-            let v = |s: &str| if l == crate::i18n::AR { crate::i18n::bidi::visual(s) } else { s.to_string() };
+            let v = |s: &str| if crate::i18n::is_rtl(l) { crate::i18n::bidi::visual(s) } else { s.to_string() };
             (v(t), leak(&v(if p.is_empty() { tip } else { p })))
         }
         _ => (title.to_string(), leak(tip)),
