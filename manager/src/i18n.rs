@@ -25,8 +25,8 @@ pub const CODES: [&str; COUNT] = ["en", "fr", "it", "de", "es", "nb", "nl", "sv"
 /// Each language in its own words, for the picker.
 pub const NAMES: [&str; COUNT] =
     ["ENGLISH", "FRANÇAIS", "ITALIANO", "DEUTSCH", "ESPAÑOL", "NORSK", "NEDERLANDS", "SVENSKA", "DANSK", "РУССКИЙ", "УКРАЇНСЬКА", "简体中文", "العربية"];
-/// flag-icons file names (`assets/flags/<name>.svg`).
-pub const FLAGS: [&str; COUNT] = ["gb", "fr", "it", "de", "es", "no", "nl", "se", "dk", "ru", "ua", "cn", "arab"];
+/// Flag files (`assets/flags/<name>.svg`): flag-icons, except panarab (drawn here).
+pub const FLAGS: [&str; COUNT] = ["us", "fr", "it", "de", "es", "no", "nl", "se", "dk", "ru", "ua", "cn", "panarab"];
 pub const EN: usize = 0;
 pub const AR: usize = 12;
 
