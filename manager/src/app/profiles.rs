@@ -54,14 +54,7 @@ impl ModManager {
         let result = profiles::apply(&self.scripts, &want);
         self.prof.store.active = self.prof.store.profiles[i].name.clone();
         let saved = self.save_profiles();
-        self.mods = crate::mods::scan(&self.scripts);
-        if self.selected.is_some_and(|s| s >= self.mods.len()) {
-            self.selected = None;
-        }
-        self.load_selected();
-        if self.live.open {
-            self.refresh_live();
-        }
+        // The mod list, the selected mod's page and the MOD MENU follow in the background.
         self.refresh_fingerprint();
         self.kick(format!("prof-{i}"));
         self.kick("prof-name");
