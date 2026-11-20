@@ -69,6 +69,7 @@
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 
+use crate::i18n::{mark, mod_text, tr};
 use crate::ini::{Entry, IniFile};
 use crate::mods;
 
@@ -150,30 +151,30 @@ const RULES: &[Rule] = &[
     Rule::new("", "*", "LiveReload").hide(),
     // FusionFix (WindowedMode must stay on for the Windowed mod)
     Rule::new(FF, "*", "WindowedMode").hide(),
-    Rule::new(FF, "*", "SkipIntro").sw().t("Skips the logo videos at start-up."),
-    Rule::new(FF, "*", "DisableNegativeMouseAcceleration").sw().t("Mouse turns the same at any speed."),
-    Rule::new(FF, "*", "UltraWideSupport").sw().t("Correct picture on ultrawide screens."),
-    Rule::new(FF, "*", "DisableDOF").l("DISABLE DEPTH OF FIELD").sw().t("No blur on things far away or close up."),
-    Rule::new(FF, "*", "DisableBlackAndWhiteFilter").sw().t("No black-and-white screen when you're hidden."),
-    Rule::new(FF, "*", "DisableCharacterLighting").sw().t("Enemies aren't lit up, so they blend into the scene."),
-    Rule::new(FF, "*", "EnhancedSonarVision").sw().t("Better-looking sonar goggles."),
-    Rule::new(FF, "*", "BlacklistIndicators").sw().t("Screen glows only when you're in the dark."),
-    Rule::new(FF, "*", "BlacklistControlScheme").sw().t("Controls like Splinter Cell: Blacklist (toggle cover, hold to aim)."),
-    Rule::new(FF, "*", "UnlockDLC").l("UNLOCK DLC").sw().t("Unlocks DLC you can't get any more."),
-    Rule::new(FF, "*", "SkipSystemDetection").sw().adv().t("Skips the hardware check at start-up."),
-    Rule::new(FF, "*", "ForceCPUAffinityToAllCores").l("USE ALL CPU CORES").sw().adv().t("Lets the game use every CPU core."),
-    Rule::new(FF, "*", "ServerAddr").l("LAN SERVER ADDRESS").adv().t("Address used for LAN play."),
-    Rule::new(FF, "*", "FixLAN").l("FIX LAN").sw().adv().t("Makes LAN play work."),
-    Rule::new(FF, "*", "LightSyncRGB").l("LOGITECH RGB LIGHTING").sw().adv().t("Logitech keyboard and mouse light up with the game."),
+    Rule::new(FF, "*", "SkipIntro").sw().t(mark("Skips the logo videos at start-up.")),
+    Rule::new(FF, "*", "DisableNegativeMouseAcceleration").sw().t(mark("Mouse turns the same at any speed.")),
+    Rule::new(FF, "*", "UltraWideSupport").sw().t(mark("Correct picture on ultrawide screens.")),
+    Rule::new(FF, "*", "DisableDOF").l(mark("DISABLE DEPTH OF FIELD")).sw().t(mark("No blur on things far away or close up.")),
+    Rule::new(FF, "*", "DisableBlackAndWhiteFilter").sw().t(mark("No black-and-white screen when you're hidden.")),
+    Rule::new(FF, "*", "DisableCharacterLighting").sw().t(mark("Enemies aren't lit up, so they blend into the scene.")),
+    Rule::new(FF, "*", "EnhancedSonarVision").sw().t(mark("Better-looking sonar goggles.")),
+    Rule::new(FF, "*", "BlacklistIndicators").sw().t(mark("Screen glows only when you're in the dark.")),
+    Rule::new(FF, "*", "BlacklistControlScheme").sw().t(mark("Controls like Splinter Cell: Blacklist (toggle cover, hold to aim).")),
+    Rule::new(FF, "*", "UnlockDLC").l(mark("UNLOCK DLC")).sw().t(mark("Unlocks DLC you can't get any more.")),
+    Rule::new(FF, "*", "SkipSystemDetection").sw().adv().t(mark("Skips the hardware check at start-up.")),
+    Rule::new(FF, "*", "ForceCPUAffinityToAllCores").l(mark("USE ALL CPU CORES")).sw().adv().t(mark("Lets the game use every CPU core.")),
+    Rule::new(FF, "*", "ServerAddr").l(mark("LAN SERVER ADDRESS")).adv().t(mark("Address used for LAN play.")),
+    Rule::new(FF, "*", "FixLAN").l(mark("FIX LAN")).sw().adv().t(mark("Makes LAN play work.")),
+    Rule::new(FF, "*", "LightSyncRGB").l(mark("LOGITECH RGB LIGHTING")).sw().adv().t(mark("Logitech keyboard and mouse light up with the game.")),
     // Crashes the game at start-up; off on install (catalog.json).
     Rule::new(FF, "SPLITSCREEN", "Enable").hide(),
-    Rule::new(FF, "2InstanceSplitScreen", "Enable").l("TWO-WINDOW SPLIT SCREEN").sw().adv().t("Experimental: run two copies of the game for split screen."),
+    Rule::new(FF, "2InstanceSplitScreen", "Enable").l(mark("TWO-WINDOW SPLIT SCREEN")).sw().adv().t(mark("Experimental: run two copies of the game for split screen.")),
     Rule::new(FF, "*", "*").sw(),
 ];
 
-const BUILTIN_MOD_TIPS: &[(&str, &str)] = &[(FF, "General fixes and extras for the game.")];
+const BUILTIN_MOD_TIPS: &[(&str, &str)] = &[(FF, mark("General fixes and extras for the game."))];
 
-const BUILTIN_SECTION_TITLES: &[(&str, &str, &str)] = &[(FF, "MAIN", "GENERAL"), (FF, "2InstanceSplitScreen", "SPLIT SCREEN")];
+const BUILTIN_SECTION_TITLES: &[(&str, &str, &str)] = &[(FF, "MAIN", mark("GENERAL")), (FF, "2InstanceSplitScreen", mark("SPLIT SCREEN"))];
 
 fn matches(pat: &str, s: &str) -> bool {
     pat == "*" || pat.eq_ignore_ascii_case(s)
@@ -456,6 +457,97 @@ pub fn check(ini: &IniFile) -> Vec<String> {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Translations
+// ---------------------------------------------------------------------------------------------
+
+/// Every text the manager shows from this INI's `;@` lines (English, file order, once each): what
+/// its `.lang` must translate. Units only when they hold a word (`x SCREEN`); `%`, `ms`... stay.
+pub fn texts(ini: &IniFile) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |s: &str| {
+        let s = s.trim();
+        if !s.is_empty() && !out.iter().any(|o| o == s) {
+            out.push(s.to_string());
+        }
+    };
+    let m = mod_words(ini);
+    for n in ["title", "tip"] {
+        add(word(&m, n).unwrap_or(""));
+    }
+    for p in read_presets(ini, &mut Vec::new()) {
+        add(p.name);
+        add(p.tip);
+    }
+    for s in &ini.sections {
+        let w = section_words(ini, &s.name);
+        if !has(&w, "hide") {
+            add(word(&w, "title").unwrap_or(""));
+        }
+    }
+    for e in &ini.entries {
+        if has(&section_words(ini, &e.section), "hide") {
+            continue;
+        }
+        let r = annotated_rule(e, &mut Vec::new());
+        if r.vis == Vis::Hidden {
+            continue;
+        }
+        add(r.label);
+        if let Ctl::Choice(opts) = r.ctl {
+            for (_, l) in opts {
+                add(l);
+            }
+        }
+        add(r.zero);
+        if r.unit.contains(' ') {
+            add(r.unit);
+        }
+        add(r.tip);
+    }
+    out
+}
+
+/// Problems with an annotated INI's `<stem>.lang`: missing, unreadable, a text without every
+/// language, or a group the INI no longer uses.
+#[allow(dead_code)] // used by check-ini and the tests
+pub fn check_lang(ini: &IniFile) -> Vec<String> {
+    if !annotated(ini) {
+        return Vec::new();
+    }
+    let path = crate::i18n::lang_path(&ini.path);
+    let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+    let text = match std::fs::read(&path) {
+        Ok(b) => match String::from_utf8(b) {
+            Ok(t) => t,
+            Err(_) => return vec![format!("{name}: not UTF-8")],
+        },
+        Err(_) => return vec![format!("no {name} beside it (the ;@ text in every language)")],
+    };
+    let mut p = Vec::new();
+    let groups = crate::i18n::parse(&text, &mut p);
+    let mut p: Vec<String> = p.into_iter().map(|m| format!("{name}: {m}")).collect();
+    let want = texts(ini);
+    for w in &want {
+        match groups.iter().find(|g| &g.en == w) {
+            None => p.push(format!("{name}: no en={w}")),
+            Some(g) => {
+                let miss: Vec<&str> = (1..crate::i18n::COUNT)
+                    .filter(|l| !g.tr.iter().any(|(x, t)| x == l && !t.is_empty()))
+                    .map(|l| crate::i18n::CODES[l])
+                    .collect();
+                if !miss.is_empty() {
+                    p.push(format!("{name} line {}: '{w}' has no {}", g.line, miss.join(", ")));
+                }
+            }
+        }
+    }
+    for g in groups.iter().filter(|g| !want.contains(&g.en)) {
+        p.push(format!("{name} line {}: en={} is not used by the INI any more", g.line, g.en));
+    }
+    p
+}
+
+// ---------------------------------------------------------------------------------------------
 // Presets
 // ---------------------------------------------------------------------------------------------
 
@@ -534,9 +626,14 @@ fn read_presets(ini: &IniFile, problems: &mut Vec<String>) -> Vec<Preset> {
     out
 }
 
-/// The mod's presets (keys that can't be found are left out).
+/// The mod's presets (keys that can't be found are left out), names and tips in the chosen language.
 pub fn presets(ini: &IniFile) -> Vec<Preset> {
-    read_presets(ini, &mut Vec::new())
+    let mut ps = read_presets(ini, &mut Vec::new());
+    for p in &mut ps {
+        p.name = mod_text(&ini.path, p.name);
+        p.tip = mod_text(&ini.path, p.tip);
+    }
+    ps
 }
 
 /// Same setting value: equal text (any case) or the same number ("60" and "60.0").
@@ -619,13 +716,15 @@ pub fn check_shipped(ini: &IniFile) -> Vec<String> {
 
 /// The rule for one entry, with the automatic control resolved.
 pub fn rule(mod_name: &str, ini: &IniFile, e: &Entry) -> Rule {
-    let mut r = if !annotated(ini) {
+    let own = annotated(ini);
+    let mut r = if !own {
         builtin_rule(mod_name, e)
     } else if has(&section_words(ini, &e.section), "hide") {
         Rule::new("", "*", "*").hide()
     } else {
         annotated_rule(e, &mut Vec::new())
     };
+    localize(ini, own, &mut r);
     let v = e.value.trim();
     if r.ctl == Ctl::Auto {
         r.ctl = if mods::is_switch(e) { Ctl::Switch } else { Ctl::Field };
@@ -637,6 +736,22 @@ pub fn rule(mod_name: &str, ini: &IniFile, e: &Entry) -> Rule {
     r
 }
 
+/// The rule's text in the chosen language: the mod's `.lang`, or the manager's own table for the
+/// built-in rules.
+fn localize(ini: &IniFile, own: bool, r: &mut Rule) {
+    if crate::i18n::current() == crate::i18n::EN {
+        return;
+    }
+    let t = |s: &'static str| if own { mod_text(&ini.path, s) } else { tr(s) };
+    r.label = t(r.label);
+    r.tip = t(r.tip);
+    r.zero = t(r.zero);
+    r.unit = t(r.unit);
+    if let Ctl::Choice(opts) = r.ctl {
+        r.ctl = Ctl::Choice(intern_opts(opts.iter().map(|&(v, l)| (v, t(l))).collect()));
+    }
+}
+
 pub fn label(r: &Rule, e: &Entry) -> String {
     if r.label.is_empty() {
         mods::friendly(&e.key)
@@ -646,15 +761,15 @@ pub fn label(r: &Rule, e: &Entry) -> String {
 }
 
 pub fn mod_title(stem: &str, ini: Option<&IniFile>) -> String {
-    ini.and_then(|ini| word(&mod_words(ini), "title").map(str::to_string))
+    ini.and_then(|ini| word(&mod_words(ini), "title").map(|t| mod_text(&ini.path, intern(t)).to_string()))
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| mods::display_name(stem))
 }
 
 pub fn mod_tip(stem: &str, ini: Option<&IniFile>) -> &'static str {
-    ini.and_then(|ini| word(&mod_words(ini), "tip").map(intern))
+    ini.and_then(|ini| word(&mod_words(ini), "tip").map(|t| mod_text(&ini.path, intern(t))))
         .filter(|t| !t.is_empty())
-        .or_else(|| BUILTIN_MOD_TIPS.iter().find(|(m, _)| m.eq_ignore_ascii_case(stem)).map(|(_, t)| *t))
+        .or_else(|| BUILTIN_MOD_TIPS.iter().find(|(m, _)| m.eq_ignore_ascii_case(stem)).map(|(_, t)| tr(t)))
         .unwrap_or("")
 }
 
@@ -686,14 +801,14 @@ pub fn solo(ini: &IniFile, e: &Entry) -> bool {
 pub fn section_title(stem: &str, ini: &IniFile, section: &str) -> String {
     word(&section_words(ini, section), "title")
         .filter(|t| !t.is_empty())
-        .map(str::to_string)
+        .map(|t| mod_text(&ini.path, intern(t)).to_string())
         .or_else(|| {
             BUILTIN_SECTION_TITLES
                 .iter()
                 .find(|(m, s, _)| m.eq_ignore_ascii_case(stem) && s.eq_ignore_ascii_case(section))
-                .map(|(_, _, t)| t.to_string())
+                .map(|(_, _, t)| tr(t).to_string())
         })
-        .unwrap_or_else(|| if section.is_empty() { "GENERAL".to_string() } else { mods::friendly_section(section) })
+        .unwrap_or_else(|| if section.is_empty() { tr("GENERAL").to_string() } else { mods::friendly_section(section) })
 }
 
 /// What a field shows when it is not being edited.
@@ -708,10 +823,10 @@ pub fn shown_value(r: &Rule, value: &str) -> (String, bool) {
         return (r.zero.to_string(), true);
     }
     match v.to_ascii_lowercase().as_str() {
-        "" | "-1" | "keep" => ("DEFAULT".to_string(), true),
-        "auto" => ("AUTO".to_string(), true),
-        "unlimited" => ("UNLIMITED".to_string(), true),
-        "none" if r.ctl == Ctl::Key => ("UNBOUND".to_string(), true),
+        "" | "-1" | "keep" => (tr("DEFAULT").to_string(), true),
+        "auto" => (tr("AUTO").to_string(), true),
+        "unlimited" => (tr("UNLIMITED").to_string(), true),
+        "none" if r.ctl == Ctl::Key => (tr("UNBOUND").to_string(), true),
         _ => (v.to_string(), false),
     }
 }
@@ -965,6 +1080,12 @@ F=1
             for f in &found {
                 let ini = IniFile::load(f).unwrap();
                 bad.extend(check_shipped(&ini).into_iter().map(|p| format!("{}: {p}", f.display())));
+                bad.extend(check_lang(&ini).into_iter().map(|p| format!("{}: {p}", f.display())));
+                // Translations live beside the INI: the INI itself reads back byte for byte.
+                let raw = std::fs::read(f).unwrap();
+                if ini.to_bytes() != raw.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&raw) {
+                    bad.push(format!("{}: doesn't read back byte for byte", f.display()));
+                }
             }
             files.extend(found);
         }

@@ -102,6 +102,8 @@ impl IniFile {
         let stamp = stamp_of(path);
         let bytes = fs::read(path)?;
         let text = latin1_decode(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes));
+        // A mod's translations are read with its INI (never while drawing).
+        crate::i18n::load_mod(path);
         Ok(Self::parse(path.to_path_buf(), &text, stamp))
     }
 

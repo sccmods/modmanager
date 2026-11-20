@@ -2,11 +2,15 @@
 //! manager needs (format described at the top of `src/schema.rs`). The root build.bat runs it on
 //! every mod, so a mod can't be built without them.
 //!
+//! `check-ini --texts <file.ini>...`: prints, per file, the English its `<stem>.lang` must translate.
+//!
 //! `check-ini --manifest <mods.json> <folder> [repos.txt]`: writes a release's mod list (stem, title,
-//! tip, server flag, BLAKE3 of the .asi and, from repos.txt, its source repo) for every annotated
+//! tip and their translations, server flag, BLAKE3 of the .asi and, from repos.txt, its source repo) for every annotated
 //! `<stem>.ini` with a `<stem>.asi` beside it. The manager's download picker reads it.
 #![allow(dead_code)]
 
+#[path = "../i18n.rs"]
+mod i18n;
 #[path = "../ini.rs"]
 mod ini;
 #[path = "../mods.rs"]
@@ -35,6 +39,19 @@ fn main() {
         };
         std::process::exit(manifest(std::path::Path::new(out), std::path::Path::new(dir), &repos));
     }
+    if args.first().map(String::as_str) == Some("--texts") {
+        // The English its <stem>.lang must translate, as a JSON list.
+        for f in &args[1..] {
+            match ini::IniFile::load(std::path::Path::new(f)) {
+                Ok(ini) => println!("{}", serde_json::to_string(&schema::texts(&ini)).unwrap()),
+                Err(e) => {
+                    eprintln!("{f}: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        return;
+    }
     if args.is_empty() {
         eprintln!("usage: check-ini <file.ini | folder>...");
         std::process::exit(2);
@@ -58,6 +75,7 @@ fn main() {
             Ok(ini) => {
                 let mut problems = schema::check(&ini);
                 problems.extend(schema::check_shipped(&ini));
+                problems.extend(schema::check_lang(&ini));
                 if problems.is_empty() {
                     println!("{}: ok", f.display());
                 } else {
@@ -96,6 +114,23 @@ fn repo_map(list: &std::path::Path) -> Result<std::collections::HashMap<String, 
     Ok(map)
 }
 
+/// {"fr": ["title", "tip"], ...} from the mod's .lang (empty when it has none).
+fn translations(ini: &std::path::Path, en: &[&str]) -> serde_json::Value {
+    let text = std::fs::read_to_string(i18n::lang_path(ini)).unwrap_or_default();
+    let groups = i18n::parse(&text, &mut Vec::new());
+    let mut out = serde_json::Map::new();
+    for l in 1..i18n::COUNT {
+        let t: Option<Vec<&str>> = en
+            .iter()
+            .map(|e| groups.iter().find(|g| g.en == *e).and_then(|g| g.tr.iter().find(|(x, _)| *x == l)).map(|(_, t)| t.as_str()))
+            .collect();
+        if let Some(t) = t {
+            out.insert(i18n::CODES[l].to_string(), serde_json::json!(t));
+        }
+    }
+    serde_json::Value::Object(out)
+}
+
 fn manifest(out: &std::path::Path, dir: &std::path::Path, repos: &std::collections::HashMap<String, String>) -> i32 {
     let mut list = Vec::new();
     for ini_path in schema::mod_inis(dir) {
@@ -105,10 +140,12 @@ fn manifest(out: &std::path::Path, dir: &std::path::Path, repos: &std::collectio
             eprintln!("{}: can't read it", ini_path.display());
             return 1;
         };
+        let (title, tip) = (schema::mod_title(&stem, Some(&ini)), schema::mod_tip(&stem, Some(&ini)));
         list.push(serde_json::json!({
             "stem": stem,
-            "title": schema::mod_title(&stem, Some(&ini)),
-            "tip": schema::mod_tip(&stem, Some(&ini)),
+            "title": title,
+            "tip": tip,
+            "tr": translations(&ini_path, &[&title, tip]),
             "server": schema::mod_server(&ini),
             "hash": blake3::hash(&asi).to_hex().to_string(),
             "repo": repos.get(&stem).cloned().unwrap_or_default(),
