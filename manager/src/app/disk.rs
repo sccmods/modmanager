@@ -272,6 +272,12 @@ impl ModManager {
         }
         changed |= !self.disk_ready;
         self.disk_ready = true;
+        if self.prof.settle {
+            self.prof.settle = false;
+            self.prof.switching = false;
+            self.busy = false;
+            changed = true;
+        }
         changed
     }
 

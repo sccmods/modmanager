@@ -482,7 +482,7 @@ impl ModManager {
     }
 
     fn select(&mut self, i: usize) {
-        if self.selected == Some(i) && !self.dl.open && !self.live.open && !self.saves_open && !self.prof.open {
+        if self.prof.switching || self.selected == Some(i) && !self.dl.open && !self.live.open && !self.saves_open && !self.prof.open {
             return;
         }
         self.new_page();
@@ -506,6 +506,9 @@ impl ModManager {
     /// Saves one setting. `id` is an entry id (see `live::FILE`): the selected mod's page or the
     /// MOD MENU page.
     fn write_value(&mut self, id: usize, value: String) {
+        if self.prof.switching {
+            return;
+        }
         if !text::valid_value(&value) {
             self.set_error("THAT VALUE CAN'T BE SAVED");
             return;
@@ -544,7 +547,7 @@ impl ModManager {
     }
 
     fn begin_edit(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.edit.as_ref().is_some_and(|e| e.idx == idx) {
+        if self.prof.switching || self.edit.as_ref().is_some_and(|e| e.idx == idx) {
             return;
         }
         self.commit_edit();
@@ -579,6 +582,9 @@ impl ModManager {
     }
 
     fn start_capture(&mut self, idx: usize, cx: &mut Context<Self>) {
+        if self.prof.switching {
+            return;
+        }
         self.commit_edit();
         self.open_choice = None;
         self.set_status("");
@@ -678,6 +684,9 @@ impl ModManager {
     /// the game runs, the master reaches it at once (through Conviction.Sync) if the game loaded
     /// the mod and the mod re-reads its INI; the ASI change applies next start.
     fn toggle_mod(&mut self, i: usize) {
+        if self.prof.switching {
+            return;
+        }
         self.commit_edit();
         // Deleted or renamed elsewhere since the last read: the list catches up in a moment.
         if !self.mods[i].asi_path().is_file() && !self.mods[i].disabled_path().is_file() {
