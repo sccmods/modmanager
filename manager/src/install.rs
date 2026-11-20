@@ -66,8 +66,28 @@ fn rel(system: &Path, r: &str) -> PathBuf {
 }
 
 impl State {
+    /// For display: a missing or damaged file reads as empty.
     pub fn load(system: &Path) -> State {
-        fs::read(state_path(system)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        fs::read(state_path(system)).ok().and_then(|b| Self::parse(&b).ok()).unwrap_or_default()
+    }
+
+    fn parse(b: &[u8]) -> serde_json::Result<State> {
+        serde_json::from_slice(b.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(b))
+    }
+
+    /// For changes: a damaged file is set aside as `state.json.bad` and reported, never read as
+    /// empty (the next install would take the packages' own files for someone else's).
+    fn read(system: &Path) -> Result<State, String> {
+        let p = state_path(system);
+        let b = match fs::read(&p) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(State::default()),
+            Err(e) => return Err(format!("CAN'T READ {STATE_DIR}\\state.json: {e}")),
+        };
+        Self::parse(&b).map_err(|e| match fs::rename(&p, p.with_extension("json.bad")) {
+            Ok(()) => format!("{STATE_DIR}\\state.json WAS DAMAGED ({e}): MOVED TO state.json.bad"),
+            Err(_) => format!("{STATE_DIR}\\state.json IS DAMAGED ({e})"),
+        })
     }
 
     fn save(&self, system: &Path) -> Result<(), String> {
@@ -170,7 +190,7 @@ pub struct Outcome {
 
 /// Installs (or updates to) `release` of `item` from the downloaded `bytes` of `asset`.
 pub fn install(system: &Path, item: &Item, release: &Release, asset: &Asset, bytes: &[u8]) -> Result<Outcome, String> {
-    let mut state = State::load(system);
+    let mut state = State::read(system)?;
     let files = archive::read(&asset.name, bytes)?;
     let current_loader = loader(system);
     let is_loader_pkg = item.id == "asi-loader";
@@ -295,7 +315,7 @@ fn retire(system: &Path, globs: &[String]) -> Result<usize, String> {
 /// Removes a package: its files, puts back what it replaced, undoes its INI changes (unless the
 /// player has changed that value since).
 pub fn remove(system: &Path, item: &Item) -> Result<String, String> {
-    let mut state = State::load(system);
+    let mut state = State::read(system)?;
     let Some(rec) = state.packages.remove(&item.id) else {
         return Err(format!("{} WASN'T INSTALLED FROM HERE", item.title));
     };
@@ -378,6 +398,39 @@ mod tests {
     fn release(tag: &str, asset: &str, id: u64) -> (Release, Asset) {
         let a = Asset { id, name: asset.into(), size: 0, url: String::new(), updated: String::new() };
         (Release { tag: tag.into(), date: String::new(), prerelease: false, assets: vec![a.clone()] }, a)
+    }
+
+    fn mod_item(stem: &str) -> Item {
+        let info = ModInfo { stem: stem.into(), title: stem.to_uppercase(), tip: String::new(), server: false, hash: String::new(), repo: String::new() };
+        Catalog::builtin().items(&[info]).into_iter().find(|i| i.id == format!("mod:{stem}")).unwrap()
+    }
+
+    fn put(sys: &Path, item: &Item, tag: &str, files: &[(&str, &[u8])]) -> Result<Outcome, String> {
+        let (r, a) = release(tag, &format!("{}.zip", item.id.trim_start_matches("mod:")), 1);
+        install(sys, item, &r, &a, &crate::archive::tests::zip(files))
+    }
+
+    fn read(sys: &Path, f: &str) -> Option<String> {
+        fs::read(sys.join(f)).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+    }
+
+    #[test]
+    fn damaged_state_is_set_aside() {
+        let sys = tmp("badstate");
+        let item = mod_item("ConvictionC");
+        put(&sys, &item, "v1", &[("ConvictionC.asi", b"MZ v1")]).unwrap();
+        let p = state_path(&sys);
+        let good = fs::read(&p).unwrap();
+        fs::write(&p, [b"\xEF\xBB\xBF".as_slice(), &good].concat()).unwrap();
+        put(&sys, &item, "v2", &[("ConvictionC.asi", b"MZ v2")]).unwrap();
+        assert!(State::load(&sys).packages[&item.id].backups.is_empty(), "a BOM is fine");
+        let good = fs::read(&p).unwrap();
+        fs::write(&p, &good[..good.len() / 2]).unwrap();
+        let e = put(&sys, &item, "v3", &[("ConvictionC.asi", b"MZ v3")]).err().unwrap();
+        assert!(e.contains("state.json.bad"), "{e}");
+        assert!(!p.exists() && p.with_extension("json.bad").exists());
+        assert_eq!(read(&sys, "scripts/ConvictionC.asi").as_deref(), Some("MZ v2"));
+        let _ = fs::remove_dir_all(&sys);
     }
 
     #[test]
