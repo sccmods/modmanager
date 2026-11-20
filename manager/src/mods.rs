@@ -40,20 +40,30 @@ impl Mod {
         self.enabled && self.master != Some(false)
     }
 
-    /// Renames the ASI so the loader skips it (or loads it again). Never overwrites: if both
-    /// `X.asi` and `X.asi.disabled` exist, nothing is touched.
+    /// Renames the ASI so the loader skips it (or loads it again). Never deletes anything but an
+    /// identical copy: an old off copy (or a folder) in the way is kept as `<name>.old`.
     pub fn set_enabled(&mut self, on: bool) -> std::io::Result<()> {
         use std::io::{Error, ErrorKind};
         let (from, to) = if on { (self.disabled_path(), self.asi_path()) } else { (self.asi_path(), self.disabled_path()) };
-        if to.exists() {
-            if !from.exists() {
-                self.enabled = on; // already in that state
-                return Ok(());
-            }
-            return Err(Error::new(ErrorKind::AlreadyExists, "both the on and off files exist"));
+        // `X.asi` loads even with an off copy beside it.
+        if to.is_file() && (on || !from.is_file()) {
+            self.enabled = on;
+            return Ok(());
         }
         if !from.is_file() {
             return Err(Error::new(ErrorKind::NotFound, "mod file missing"));
+        }
+        if fs::symlink_metadata(&to).is_ok() {
+            if to.is_file() && fs::read(&from)? == fs::read(&to)? {
+                fs::remove_file(&from)?;
+                self.enabled = on;
+                return Ok(());
+            }
+            let old = (1..10)
+                .map(|n| PathBuf::from(format!("{}.old{}", to.display(), if n == 1 { String::new() } else { n.to_string() })))
+                .find(|p| fs::symlink_metadata(p).is_err())
+                .ok_or_else(|| Error::new(ErrorKind::AlreadyExists, "old copies in the way"))?;
+            fs::rename(&to, old)?;
         }
         fs::rename(&from, &to)?;
         self.enabled = on;
@@ -154,6 +164,7 @@ pub fn is_switch(e: &Entry) -> bool {
 fn scan_dir(dir: &Path, out: &mut Vec<Mod>) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     let mut found: Vec<(String, bool)> = Vec::new();
+    let mut seen: std::collections::HashMap<String, usize> = Default::default();
     for e in rd.flatten() {
         // Names that aren't valid Unicode can't be shown or renamed reliably: skip them.
         let Ok(file) = e.file_name().into_string() else { continue };
@@ -171,16 +182,41 @@ fn scan_dir(dir: &Path, out: &mut Vec<Mod>) {
         if stem.starts_with("ConvictionINI_") {
             continue;
         }
-        if !found.iter().any(|(s, _)| s.eq_ignore_ascii_case(stem)) {
-            found.push((stem.to_string(), on));
+        // On and off copies (any case): the `X.asi` is what loads.
+        match seen.get(&stem.to_ascii_lowercase()) {
+            Some(&i) if on && !found[i].1 => found[i] = (stem.to_string(), true),
+            Some(_) => {}
+            None => {
+                seen.insert(stem.to_ascii_lowercase(), found.len());
+                found.push((stem.to_string(), on));
+            }
         }
     }
     for (stem, on) in found {
         let ini = dir.join(format!("{stem}.ini"));
-        let Ok(file) = IniFile::load(&ini) else { continue };
+        let file = match IniFile::load(&ini) {
+            Ok(f) => f,
+            // Locked, too big, not text: still listed so it can be switched on / off (its page
+            // says the settings can't be read).
+            Err(_) if ini.is_file() => {
+                out.push(Mod {
+                    master: None,
+                    title: crate::schema::mod_title(&stem, None),
+                    tip: "",
+                    server: false,
+                    name: stem,
+                    dir: dir.to_path_buf(),
+                    enabled: on,
+                    ini: Some(ini),
+                });
+                continue;
+            }
+            Err(_) => continue,
+        };
         let master = crate::schema::master(&stem, &file).map(|(i, _)| file.entries[i].value.trim() == "1");
-        if master.is_none() && crate::schema::rows(&stem, &file).is_empty() {
-            continue; // nothing to edit: leave it out of the list
+        // Nothing to edit (all hidden): leave it out. An empty file is still listed.
+        if master.is_none() && !file.entries.is_empty() && crate::schema::rows(&stem, &file).is_empty() {
+            continue;
         }
         out.push(Mod {
             master,
@@ -195,10 +231,30 @@ fn scan_dir(dir: &Path, out: &mut Vec<Mod>) {
     }
 }
 
+/// Title as it sorts: any case, Latin accents folded (`ÉCLAIR` next to `ECHO`, not after `Z`).
+fn sort_key(title: &str) -> String {
+    // U+00E0..=U+00FF after lower-casing; "" = keep the char.
+    const FOLD: [&str; 32] = [
+        "a", "a", "a", "a", "a", "a", "ae", "c", "e", "e", "e", "e", "i", "i", "i", "i", "d", "n", "o", "o", "o", "o", "o", "", "o", "u", "u", "u", "u", "y", "th", "y",
+    ];
+    let mut out = String::with_capacity(title.len());
+    for c in title.chars().flat_map(char::to_lowercase) {
+        match c {
+            'ß' => out.push_str("ss"),
+            'œ' => out.push_str("oe"),
+            'š' => out.push('s'),
+            'ž' => out.push('z'),
+            '\u{e0}'..='\u{ff}' if !FOLD[c as usize - 0xe0].is_empty() => out.push_str(FOLD[c as usize - 0xe0]),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 pub fn scan(scripts: &Path) -> Vec<Mod> {
     let mut mods = Vec::new();
     scan_dir(scripts, &mut mods);
-    mods.sort_by(|a, b| a.title.cmp(&b.title));
+    mods.sort_by_cached_key(|m| (sort_key(&m.title), m.title.clone(), m.name.clone()));
     // The ConvictionINI_* engine-config overrides in UMDMods are left out: they are raw game
     // tables, not player settings.
     mods
@@ -236,6 +292,82 @@ mod tests {
         assert!(!is_switch(&e("0", "0 = never hide. 1 = game default. 0.25 = hide only at a quarter")));
         assert!(!is_switch(&e("1", "1 = low, 2 = high")));
         assert!(!is_switch(&e("5", "")));
+    }
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("cmm-mods-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Mods whose INI can't be read (locked, not text, too big) or is empty are still listed.
+    #[test]
+    fn unreadable_inis_still_listed() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = scratch("unreadable");
+        let w = |n: &str, b: &[u8]| std::fs::write(d.join(n), b).unwrap();
+        for stem in ["ConvictionLocked", "ConvictionUtf16", "ConvictionEmpty", "ConvictionBig", "ConvictionHidden", "ConvictionNoIni"] {
+            w(&format!("{stem}.asi"), b"x");
+        }
+        w("ConvictionLocked.ini", b"[A]\r\nK=1\r\n");
+        w("ConvictionUtf16.ini", b"\xFF\xFE[\0A\0]\0");
+        w("ConvictionEmpty.ini", b"");
+        w("ConvictionBig.ini", &vec![b';'; 4 * 1024 * 1024 + 1]);
+        w("ConvictionHidden.ini", b";@mod title=\"H\" tip=\"t\"\r\n[A]\r\n;@ hide\r\nK=1\r\n");
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(d.join("ConvictionLocked.ini")).unwrap();
+        let mut names: Vec<String> = super::scan(&d).into_iter().map(|m| m.name).collect();
+        drop(lock);
+        names.sort();
+        assert_eq!(names, ["ConvictionBig", "ConvictionEmpty", "ConvictionLocked", "ConvictionUtf16"]);
+        let m = super::scan(&d).into_iter().find(|m| m.name == "ConvictionUtf16").unwrap();
+        assert!(m.ini.is_some() && m.master.is_none() && m.on());
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// On and off copies side by side, case duplicates, folders with a mod's name.
+    #[test]
+    fn toggles_with_leftovers() {
+        let d = scratch("leftovers");
+        let w = |n: &str, b: &[u8]| std::fs::write(d.join(n), b).unwrap();
+        let r = |n: &str| std::fs::read(d.join(n)).ok();
+        for stem in ["ConvictionBoth", "ConvictionSame", "ConvictionCase", "ConvictionDirOff", "ConvictionDirOn"] {
+            w(&format!("{stem}.ini"), b"[A]\r\nK=1\r\n");
+        }
+        w("ConvictionBoth.asi", b"new");
+        w("ConvictionBoth.asi.disabled", b"old");
+        w("ConvictionSame.asi.disabled", b"same");
+        w("ConvictionSame.asi", b"same");
+        w("CONVICTIONCASE.asi.disabled", b"b");
+        w("ConvictionCase.asi", b"a");
+        w("ConvictionDirOff.asi", b"x");
+        std::fs::create_dir(d.join("ConvictionDirOff.asi.disabled")).unwrap();
+        std::fs::create_dir(d.join("ConvictionDirOn.asi")).unwrap();
+        w("ConvictionDirOn.asi.disabled", b"y");
+        let mut list = super::scan(&d);
+        let state: Vec<(&str, bool)> = list.iter().map(|m| (m.name.as_str(), m.enabled)).collect();
+        assert_eq!(
+            state,
+            [("ConvictionBoth", true), ("ConvictionCase", true), ("ConvictionDirOff", true), ("ConvictionDirOn", false), ("ConvictionSame", true)]
+        );
+        for m in list.iter_mut() {
+            let was = m.enabled;
+            m.set_enabled(!was).unwrap_or_else(|e| panic!("{}: {e}", m.name));
+            m.set_enabled(was).unwrap_or_else(|e| panic!("{}: {e}", m.name));
+        }
+        assert_eq!((r("ConvictionBoth.asi"), r("ConvictionBoth.asi.disabled"), r("ConvictionBoth.asi.disabled.old")), (Some(b"new".to_vec()), None, Some(b"old".to_vec())));
+        assert_eq!((r("ConvictionSame.asi"), r("ConvictionSame.asi.disabled")), (Some(b"same".to_vec()), None));
+        assert_eq!((r("ConvictionCase.asi"), r("ConvictionCase.asi.disabled.old")), (Some(b"a".to_vec()), Some(b"b".to_vec())));
+        assert!(d.join("ConvictionDirOff.asi.disabled.old").is_dir() && d.join("ConvictionDirOff.asi").is_file());
+        assert!(d.join("ConvictionDirOn.asi.old").is_dir() && d.join("ConvictionDirOn.asi.disabled").is_file());
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn sorts_accents_with_their_letters() {
+        let mut t = vec!["ZOOM", "ÉCLAIR", "Echo", "ÄRGER", "BETA", "ÖL", "OMEGA", "STRASSE", "ßA", "日本"];
+        t.sort_by_key(|s| super::sort_key(s));
+        assert_eq!(t, ["ÄRGER", "BETA", "Echo", "ÉCLAIR", "ÖL", "OMEGA", "ßA", "STRASSE", "ZOOM", "日本"]);
     }
 
     #[test]
