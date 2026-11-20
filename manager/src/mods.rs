@@ -177,10 +177,29 @@ fn scan_dir(dir: &Path, out: &mut Vec<Mod>) {
     }
     for (stem, on) in found {
         let ini = dir.join(format!("{stem}.ini"));
-        let Ok(file) = IniFile::load(&ini) else { continue };
+        let file = match IniFile::load(&ini) {
+            Ok(f) => f,
+            // Locked, too big, not text: still listed so it can be switched on / off (its page
+            // says the settings can't be read).
+            Err(_) if ini.is_file() => {
+                out.push(Mod {
+                    master: None,
+                    title: crate::schema::mod_title(&stem, None),
+                    tip: "",
+                    server: false,
+                    name: stem,
+                    dir: dir.to_path_buf(),
+                    enabled: on,
+                    ini: Some(ini),
+                });
+                continue;
+            }
+            Err(_) => continue,
+        };
         let master = crate::schema::master(&stem, &file).map(|(i, _)| file.entries[i].value.trim() == "1");
-        if master.is_none() && crate::schema::rows(&stem, &file).is_empty() {
-            continue; // nothing to edit: leave it out of the list
+        // Nothing to edit (all hidden): leave it out. An empty file is still listed.
+        if master.is_none() && !file.entries.is_empty() && crate::schema::rows(&stem, &file).is_empty() {
+            continue;
         }
         out.push(Mod {
             master,
@@ -236,6 +255,37 @@ mod tests {
         assert!(!is_switch(&e("0", "0 = never hide. 1 = game default. 0.25 = hide only at a quarter")));
         assert!(!is_switch(&e("1", "1 = low, 2 = high")));
         assert!(!is_switch(&e("5", "")));
+    }
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("cmm-mods-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Mods whose INI can't be read (locked, not text, too big) or is empty are still listed.
+    #[test]
+    fn unreadable_inis_still_listed() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = scratch("unreadable");
+        let w = |n: &str, b: &[u8]| std::fs::write(d.join(n), b).unwrap();
+        for stem in ["ConvictionLocked", "ConvictionUtf16", "ConvictionEmpty", "ConvictionBig", "ConvictionHidden", "ConvictionNoIni"] {
+            w(&format!("{stem}.asi"), b"x");
+        }
+        w("ConvictionLocked.ini", b"[A]\r\nK=1\r\n");
+        w("ConvictionUtf16.ini", b"\xFF\xFE[\0A\0]\0");
+        w("ConvictionEmpty.ini", b"");
+        w("ConvictionBig.ini", &vec![b';'; 4 * 1024 * 1024 + 1]);
+        w("ConvictionHidden.ini", b";@mod title=\"H\" tip=\"t\"\r\n[A]\r\n;@ hide\r\nK=1\r\n");
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(d.join("ConvictionLocked.ini")).unwrap();
+        let mut names: Vec<String> = super::scan(&d).into_iter().map(|m| m.name).collect();
+        drop(lock);
+        names.sort();
+        assert_eq!(names, ["ConvictionBig", "ConvictionEmpty", "ConvictionLocked", "ConvictionUtf16"]);
+        let m = super::scan(&d).into_iter().find(|m| m.name == "ConvictionUtf16").unwrap();
+        assert!(m.ini.is_some() && m.master.is_none() && m.on());
+        std::fs::remove_dir_all(&d).ok();
     }
 
     #[test]
