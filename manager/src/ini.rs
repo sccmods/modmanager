@@ -101,6 +101,10 @@ impl IniFile {
         }
         let stamp = stamp_of(path);
         let bytes = fs::read(path)?;
+        // UTF-16 (or anything with NUL bytes) would read as garbage and save as 1-byte text.
+        if bytes.starts_with(b"\xFF\xFE") || bytes.starts_with(b"\xFE\xFF") || bytes.contains(&0) {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "not a text settings file"));
+        }
         let text = latin1_decode(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes));
         Ok(Self::parse(path.to_path_buf(), &text, stamp))
     }
@@ -368,5 +372,27 @@ mod tests {
         let out = String::from_utf8(fs::read(&p).unwrap()).unwrap();
         assert_eq!(out, src.replace("Log = 1   ", "Log = 0   ").replace("God=F10", "God=F9").replace("Fix=1 //", "Fix=0 //"));
         assert_eq!(IniFile::load(&p).unwrap().get("keys", "god"), Some("F9"));
+    }
+
+    #[test]
+    fn refuses_utf16_and_binary() {
+        let dir = std::env::temp_dir().join(format!("cmm-ini-enc-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let utf16 = |be: bool| {
+            let mut b = if be { vec![0xFE, 0xFF] } else { vec![0xFF, 0xFE] };
+            for c in "[A]\r\nK=1\r\n".encode_utf16() {
+                b.extend_from_slice(&if be { c.to_be_bytes() } else { c.to_le_bytes() });
+            }
+            b
+        };
+        for (name, bytes) in [("le.ini", utf16(false)), ("be.ini", utf16(true)), ("nul.ini", b"[A]\r\nK=1\0\r\n".to_vec())] {
+            let p = dir.join(name);
+            fs::write(&p, &bytes).unwrap();
+            assert_eq!(IniFile::load(&p).unwrap_err().kind(), std::io::ErrorKind::InvalidData, "{name}");
+        }
+        let p = dir.join("ok.ini");
+        fs::write(&p, b"[A]\r\nK=\xE9\r\n").unwrap();
+        assert_eq!(IniFile::load(&p).unwrap().get("A", "K"), Some("\u{e9}"));
+        fs::remove_dir_all(&dir).ok();
     }
 }
