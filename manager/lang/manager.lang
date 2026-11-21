@@ -13,18 +13,18 @@ ru=Вернуть эти сохранения и настройки игры. С
 uk=Повертає ці збереження та налаштування гри. Спершу створюється резервна копія ваших поточних. Перед цим закрийте Ubisoft Connect, інакше його хмарна синхронізація може перезаписати відновлені збереження.
 zh=恢复这些存档和游戏设置，你当前的会先备份。操作前请关闭 Ubisoft Connect，否则其云同步可能覆盖恢复的存档。
 
-en=Lets the game use 4 GB of memory instead of 2 GB (the large address aware flag in Conviction_game.exe). The original exe is kept as Conviction_game.exe.orig. Set again at every PLAY, since a game update or file check undoes it.
-fr=Permet au jeu d'utiliser 4 GB de mémoire au lieu de 2 GB (l'indicateur large address aware de Conviction_game.exe). L'exe d'origine est conservé sous Conviction_game.exe.orig. Réappliqué à chaque lancement, car une mise à jour du jeu ou une vérification des fichiers l'annule.
-it=Permette al gioco di usare 4 GB di memoria invece di 2 GB (il flag large address aware in Conviction_game.exe). L'exe originale viene conservato come Conviction_game.exe.orig. Riapplicato a ogni avvio, perché un aggiornamento del gioco o una verifica dei file lo annulla.
-de=Lässt das Spiel 4 GB statt 2 GB Speicher nutzen (das Large-Address-Aware-Flag in Conviction_game.exe). Die Original-Exe bleibt als Conviction_game.exe.orig erhalten. Wird bei jedem Spielstart neu gesetzt, da ein Spielupdate oder eine Dateiprüfung es zurücksetzt.
-es=Permite al juego usar 4 GB de memoria en lugar de 2 GB (el indicador large address aware de Conviction_game.exe). El exe original se guarda como Conviction_game.exe.orig. Se vuelve a aplicar en cada inicio, ya que una actualización del juego o una verificación de archivos lo deshace.
-nb=Lar spillet bruke 4 GB minne i stedet for 2 GB (large address aware-flagget i Conviction_game.exe). Den opprinnelige exe-filen beholdes som Conviction_game.exe.orig. Settes på nytt hver gang du trykker SPILL, siden en spilloppdatering eller filkontroll fjerner det.
-nl=Laat de game 4 GB geheugen gebruiken in plaats van 2 GB (de large-address-aware-vlag in Conviction_game.exe). De originele exe blijft bewaard als Conviction_game.exe.orig. Wordt bij elke start opnieuw ingesteld, omdat een game-update of bestandscontrole het ongedaan maakt.
-sv=Låter spelet använda 4 GB minne i stället för 2 GB (large address aware-flaggan i Conviction_game.exe). Den ursprungliga exe-filen sparas som Conviction_game.exe.orig. Sätts igen vid varje SPELA, eftersom en speluppdatering eller filkontroll tar bort den.
-da=Lader spillet bruge 4 GB hukommelse i stedet for 2 GB (large address aware-flaget i Conviction_game.exe). Den oprindelige exe-fil gemmes som Conviction_game.exe.orig. Sættes igen, hver gang du trykker SPIL, da en spilopdatering eller filkontrol fjerner det.
-ru=Позволяет игре использовать 4 GB памяти вместо 2 GB (флаг large address aware в Conviction_game.exe). Оригинальный exe сохраняется как Conviction_game.exe.orig. Флаг ставится заново при каждом запуске, так как обновление игры или проверка файлов его снимает.
-uk=Дозволяє грі використовувати 4 GB пам’яті замість 2 GB (прапорець large address aware у Conviction_game.exe). Оригінальний exe зберігається як Conviction_game.exe.orig. Прапорець встановлюється знову під час кожного запуску, бо оновлення гри чи перевірка файлів його скидає.
-zh=让游戏使用 4 GB 内存而非 2 GB（Conviction_game.exe 的大地址感知标志）。原 exe 保留为 Conviction_game.exe.orig。每次启动游戏时都会重新设置，因为游戏更新或文件校验会将其撤销。
+en=Lets the game use 4 GB of memory instead of 2 GB (the large address aware flag in Conviction_game.exe). The original exe is kept as Conviction_game.exe.orig. Set again at every PLAY, since a game update or file check (Ubisoft Connect's VERIFY FILES) undoes it.
+fr=Permet au jeu d'utiliser 4 GB de mémoire au lieu de 2 GB (l'indicateur large address aware de Conviction_game.exe). L'exe d'origine est conservé sous Conviction_game.exe.orig. Réappliqué à chaque lancement, car une mise à jour du jeu ou une vérification des fichiers (VÉRIFIER LES FICHIERS dans Ubisoft Connect) l'annule.
+it=Permette al gioco di usare 4 GB di memoria invece di 2 GB (il flag large address aware in Conviction_game.exe). L'exe originale viene conservato come Conviction_game.exe.orig. Riapplicato a ogni avvio, perché un aggiornamento del gioco o una verifica dei file (VERIFICA FILE in Ubisoft Connect) lo annulla.
+de=Lässt das Spiel 4 GB statt 2 GB Speicher nutzen (das Large-Address-Aware-Flag in Conviction_game.exe). Die Original-Exe bleibt als Conviction_game.exe.orig erhalten. Wird bei jedem Spielstart neu gesetzt, da ein Spielupdate oder eine Dateiprüfung (DATEIEN ÜBERPRÜFEN in Ubisoft Connect) es zurücksetzt.
+es=Permite al juego usar 4 GB de memoria en lugar de 2 GB (el indicador large address aware de Conviction_game.exe). El exe original se guarda como Conviction_game.exe.orig. Se vuelve a aplicar en cada inicio, ya que una actualización del juego o una verificación de archivos (VERIFICAR ARCHIVOS en Ubisoft Connect) lo deshace.
+nb=Lar spillet bruke 4 GB minne i stedet for 2 GB (large address aware-flagget i Conviction_game.exe). Den opprinnelige exe-filen beholdes som Conviction_game.exe.orig. Settes på nytt hver gang du trykker SPILL, siden en spilloppdatering eller filkontroll (BEKREFT FILER i Ubisoft Connect) fjerner det.
+nl=Laat de game 4 GB geheugen gebruiken in plaats van 2 GB (de large-address-aware-vlag in Conviction_game.exe). De originele exe blijft bewaard als Conviction_game.exe.orig. Wordt bij elke start opnieuw ingesteld, omdat een game-update of bestandscontrole (BESTANDEN VERIFIËREN in Ubisoft Connect) het ongedaan maakt.
+sv=Låter spelet använda 4 GB minne i stället för 2 GB (large address aware-flaggan i Conviction_game.exe). Den ursprungliga exe-filen sparas som Conviction_game.exe.orig. Sätts igen vid varje SPELA, eftersom en speluppdatering eller filkontroll (VERIFIERA FILER i Ubisoft Connect) tar bort den.
+da=Lader spillet bruge 4 GB hukommelse i stedet for 2 GB (large address aware-flaget i Conviction_game.exe). Den oprindelige exe-fil gemmes som Conviction_game.exe.orig. Sættes igen, hver gang du trykker SPIL, da en spilopdatering eller filkontrol (BEKRÆFT FILER i Ubisoft Connect) fjerner det.
+ru=Позволяет игре использовать 4 GB памяти вместо 2 GB (флаг large address aware в Conviction_game.exe). Оригинальный exe сохраняется как Conviction_game.exe.orig. Флаг ставится заново при каждом запуске, так как обновление игры или проверка файлов (ПРОВЕРИТЬ ФАЙЛЫ в Ubisoft Connect) его снимает.
+uk=Дозволяє грі використовувати 4 GB пам’яті замість 2 GB (прапорець large address aware у Conviction_game.exe). Оригінальний exe зберігається як Conviction_game.exe.orig. Прапорець встановлюється знову під час кожного запуску, бо оновлення гри чи перевірка файлів (ПЕРЕВІРИТИ ФАЙЛИ в Ubisoft Connect) його скидає.
+zh=让游戏使用 4 GB 内存而非 2 GB（Conviction_game.exe 的大地址感知标志）。原 exe 保留为 Conviction_game.exe.orig。每次启动游戏时都会重新设置，因为游戏更新或文件校验（Ubisoft Connect 的“验证文件”）会将其撤销。
 
 en={0} · SAVE BACKUP FAILED
 fr={0} · COPIE DES SAUVEGARDES ÉCHOUÉE
@@ -2483,18 +2483,18 @@ ru=КООП-КОД
 uk=КООП-КОД
 zh=合作代码
 
-en=Same code on both PCs = same mods.
-fr=Même code sur les deux PC = mêmes mods.
-it=Stesso codice su entrambi i PC = stesse mod.
-de=Gleicher Code auf beiden PCs = gleiche Mods.
-es=Mismo código en ambos PC = mismos mods.
-nb=Samme kode på begge PC-ene = samme modder.
-nl=Zelfde code op beide pc's = zelfde mods.
-sv=Samma kod på båda datorerna = samma moddar.
-da=Samme kode på begge pc'er = samme mods.
-ru=Одинаковый код на обоих ПК = одинаковые моды.
-uk=Однаковий код на обох ПК = однакові моди.
-zh=两台电脑代码相同 = 模组相同。
+en=Same code on both PCs = same game version and mods.
+fr=Même code sur les deux PC = même version du jeu et mêmes mods.
+it=Stesso codice su entrambi i PC = stessa versione del gioco e stesse mod.
+de=Gleicher Code auf beiden PCs = gleiche Spielversion und gleiche Mods.
+es=Mismo código en ambos PC = misma versión del juego y mismos mods.
+nb=Samme kode på begge PC-ene = samme spillversjon og samme modder.
+nl=Zelfde code op beide pc's = zelfde gameversie en zelfde mods.
+sv=Samma kod på båda datorerna = samma spelversion och samma moddar.
+da=Samme kode på begge pc'er = samme spilversion og samme mods.
+ru=Одинаковый код на обоих ПК = одинаковые версия игры и моды.
+uk=Однаковий код на обох ПК = однакові версія гри та моди.
+zh=两台电脑代码相同 = 游戏版本和模组相同。
 
 en=CUT
 fr=COUPER
@@ -4068,3 +4068,380 @@ da=OPSÆTNING MISLYKKEDES ({0})
 ru=СБОЙ НАСТРОЙКИ ({0})
 uk=ЗБІЙ НАЛАШТУВАННЯ ({0})
 zh=设置失败（{0}）
+
+en=CAN'T CHANGE THE GAME EXE: {0}
+fr=IMPOSSIBLE DE MODIFIER L'EXE DU JEU : {0}
+it=IMPOSSIBILE MODIFICARE L'EXE DEL GIOCO: {0}
+de=KANN DIE SPIEL-EXE NICHT ÄNDERN: {0}
+es=NO SE PUEDE MODIFICAR EL EXE DEL JUEGO: {0}
+nb=KAN IKKE ENDRE SPILLETS EXE-FIL: {0}
+nl=KAN DE GAME-EXE NIET WIJZIGEN: {0}
+sv=KAN INTE ÄNDRA SPELETS EXE-FIL: {0}
+da=KAN IKKE ÆNDRE SPILLETS EXE-FIL: {0}
+ru=НЕ УДАЛОСЬ ИЗМЕНИТЬ EXE ИГРЫ: {0}
+uk=НЕ ВДАЛОСЯ ЗМІНИТИ EXE ГРИ: {0}
+zh=无法修改游戏 exe：{0}
+
+en=CAN'T READ THE GAME EXE
+fr=IMPOSSIBLE DE LIRE L'EXE DU JEU
+it=IMPOSSIBILE LEGGERE L'EXE DEL GIOCO
+de=KANN DIE SPIEL-EXE NICHT LESEN
+es=NO SE PUEDE LEER EL EXE DEL JUEGO
+nb=KAN IKKE LESE SPILLETS EXE-FIL
+nl=KAN DE GAME-EXE NIET LEZEN
+sv=KAN INTE LÄSA SPELETS EXE-FIL
+da=KAN IKKE LÆSE SPILLETS EXE-FIL
+ru=НЕ УДАЛОСЬ ПРОЧИТАТЬ EXE ИГРЫ
+uk=НЕ ВДАЛОСЯ ПРОЧИТАТИ EXE ГРИ
+zh=无法读取游戏 exe
+
+en=CAN'T READ THE GAME EXE: {0}
+fr=IMPOSSIBLE DE LIRE L'EXE DU JEU : {0}
+it=IMPOSSIBILE LEGGERE L'EXE DEL GIOCO: {0}
+de=KANN DIE SPIEL-EXE NICHT LESEN: {0}
+es=NO SE PUEDE LEER EL EXE DEL JUEGO: {0}
+nb=KAN IKKE LESE SPILLETS EXE-FIL: {0}
+nl=KAN DE GAME-EXE NIET LEZEN: {0}
+sv=KAN INTE LÄSA SPELETS EXE-FIL: {0}
+da=KAN IKKE LÆSE SPILLETS EXE-FIL: {0}
+ru=НЕ УДАЛОСЬ ПРОЧИТАТЬ EXE ИГРЫ: {0}
+uk=НЕ ВДАЛОСЯ ПРОЧИТАТИ EXE ГРИ: {0}
+zh=无法读取游戏 exe：{0}
+
+en=CAN'T READ {0}: {1}
+fr=IMPOSSIBLE DE LIRE {0} : {1}
+it=IMPOSSIBILE LEGGERE {0}: {1}
+de=KANN {0} NICHT LESEN: {1}
+es=NO SE PUEDE LEER {0}: {1}
+nb=KAN IKKE LESE {0}: {1}
+nl=KAN {0} NIET LEZEN: {1}
+sv=KAN INTE LÄSA {0}: {1}
+da=KAN IKKE LÆSE {0}: {1}
+ru=НЕ УДАЛОСЬ ПРОЧИТАТЬ {0}: {1}
+uk=НЕ ВДАЛОСЯ ПРОЧИТАТИ {0}: {1}
+zh=无法读取 {0}：{1}
+
+en=CAN'T REMOVE {0}: {1}
+fr=IMPOSSIBLE DE SUPPRIMER {0} : {1}
+it=IMPOSSIBILE RIMUOVERE {0}: {1}
+de=KANN {0} NICHT ENTFERNEN: {1}
+es=NO SE PUEDE BORRAR {0}: {1}
+nb=KAN IKKE FJERNE {0}: {1}
+nl=KAN {0} NIET VERWIJDEREN: {1}
+sv=KAN INTE TA BORT {0}: {1}
+da=KAN IKKE FJERNE {0}: {1}
+ru=НЕ УДАЛОСЬ УДАЛИТЬ {0}: {1}
+uk=НЕ ВДАЛОСЯ ВИДАЛИТИ {0}: {1}
+zh=无法移除 {0}：{1}
+
+en=CAN'T REPLACE {0} ({1}): A FOLDER IS IN THE WAY
+fr=IMPOSSIBLE DE REMPLACER {0} ({1}) : UN DOSSIER PORTE CE NOM
+it=IMPOSSIBILE SOSTITUIRE {0} ({1}): C'È UNA CARTELLA CON QUESTO NOME
+de=KANN {0} NICHT ERSETZEN ({1}): EIN ORDNER IST IM WEG
+es=NO SE PUEDE SUSTITUIR {0} ({1}): HAY UNA CARPETA CON ESE NOMBRE
+nb=KAN IKKE ERSTATTE {0} ({1}): EN MAPPE ER I VEIEN
+nl=KAN {0} NIET VERVANGEN ({1}): ER STAAT EEN MAP IN DE WEG
+sv=KAN INTE ERSÄTTA {0} ({1}): EN MAPP ÄR I VÄGEN
+da=KAN IKKE ERSTATTE {0} ({1}): EN MAPPE ER I VEJEN
+ru=НЕ УДАЛОСЬ ЗАМЕНИТЬ {0} ({1}): НА ЕГО МЕСТЕ ПАПКА
+uk=НЕ ВДАЛОСЯ ЗАМІНИТИ {0} ({1}): НА ЙОГО МІСЦІ ТЕКА
+zh=无法替换 {0}（{1}）：该位置有一个同名文件夹
+
+en=CAN'T REPLACE {0} ({1}): IT IS READ-ONLY
+fr=IMPOSSIBLE DE REMPLACER {0} ({1}) : IL EST EN LECTURE SEULE
+it=IMPOSSIBILE SOSTITUIRE {0} ({1}): È DI SOLA LETTURA
+de=KANN {0} NICHT ERSETZEN ({1}): SCHREIBGESCHÜTZT
+es=NO SE PUEDE SUSTITUIR {0} ({1}): ES DE SOLO LECTURA
+nb=KAN IKKE ERSTATTE {0} ({1}): DEN ER SKRIVEBESKYTTET
+nl=KAN {0} NIET VERVANGEN ({1}): HET IS ALLEEN-LEZEN
+sv=KAN INTE ERSÄTTA {0} ({1}): DEN ÄR SKRIVSKYDDAD
+da=KAN IKKE ERSTATTE {0} ({1}): DEN ER SKRIVEBESKYTTET
+ru=НЕ УДАЛОСЬ ЗАМЕНИТЬ {0} ({1}): ФАЙЛ ТОЛЬКО ДЛЯ ЧТЕНИЯ
+uk=НЕ ВДАЛОСЯ ЗАМІНИТИ {0} ({1}): ФАЙЛ ЛИШЕ ДЛЯ ЧИТАННЯ
+zh=无法替换 {0}（{1}）：文件为只读
+
+en=CAN'T REPLACE {0}: {1}
+fr=IMPOSSIBLE DE REMPLACER {0} : {1}
+it=IMPOSSIBILE SOSTITUIRE {0}: {1}
+de=KANN {0} NICHT ERSETZEN: {1}
+es=NO SE PUEDE SUSTITUIR {0}: {1}
+nb=KAN IKKE ERSTATTE {0}: {1}
+nl=KAN {0} NIET VERVANGEN: {1}
+sv=KAN INTE ERSÄTTA {0}: {1}
+da=KAN IKKE ERSTATTE {0}: {1}
+ru=НЕ УДАЛОСЬ ЗАМЕНИТЬ {0}: {1}
+uk=НЕ ВДАЛОСЯ ЗАМІНИТИ {0}: {1}
+zh=无法替换 {0}：{1}
+
+en=CLOSE THE GAME TO CHANGE 4 GB MEMORY
+fr=FERMEZ LE JEU POUR MODIFIER LA MÉMOIRE 4 GB
+it=CHIUDI IL GIOCO PER CAMBIARE LA MEMORIA 4 GB
+de=SCHLIESSE DAS SPIEL, UM 4 GB SPEICHER ZU ÄNDERN
+es=CIERRA EL JUEGO PARA CAMBIAR LA MEMORIA DE 4 GB
+nb=LUKK SPILLET FOR Å ENDRE 4 GB MINNE
+nl=SLUIT DE GAME OM 4 GB GEHEUGEN TE WIJZIGEN
+sv=STÄNG SPELET FÖR ATT ÄNDRA 4 GB MINNE
+da=LUK SPILLET FOR AT ÆNDRE 4 GB HUKOMMELSE
+ru=ЗАКРОЙТЕ ИГРУ, ЧТОБЫ ИЗМЕНИТЬ 4 GB ПАМЯТИ
+uk=ЗАКРИЙТЕ ГРУ, ЩОБ ЗМІНИТИ 4 GB ПАМ’ЯТІ
+zh=请关闭游戏后再更改 4 GB 内存
+
+en=GAME VERSION
+fr=VERSION DU JEU
+it=VERSIONE DEL GIOCO
+de=SPIELVERSION
+es=VERSIÓN DEL JUEGO
+nb=SPILLVERSJON
+nl=GAMEVERSIE
+sv=SPELVERSION
+da=SPILVERSION
+ru=ВЕРСИЯ ИГРЫ
+uk=ВЕРСІЯ ГРИ
+zh=游戏版本
+
+en=IT IS READ-ONLY
+fr=IL EST EN LECTURE SEULE
+it=È DI SOLA LETTURA
+de=SIE IST SCHREIBGESCHÜTZT
+es=ES DE SOLO LECTURA
+nb=DEN ER SKRIVEBESKYTTET
+nl=HET IS ALLEEN-LEZEN
+sv=DEN ÄR SKRIVSKYDDAD
+da=DEN ER SKRIVEBESKYTTET
+ru=ФАЙЛ ТОЛЬКО ДЛЯ ЧТЕНИЯ
+uk=ФАЙЛ ЛИШЕ ДЛЯ ЧИТАННЯ
+zh=文件为只读
+
+en=NOT RESTORED: CAN'T WRITE THE FILES ({0})
+fr=NON RESTAURÉ : IMPOSSIBLE D'ÉCRIRE LES FICHIERS ({0})
+it=NON RIPRISTINATO: IMPOSSIBILE SCRIVERE I FILE ({0})
+de=NICHT WIEDERHERGESTELLT: KANN DIE DATEIEN NICHT SCHREIBEN ({0})
+es=NO RESTAURADO: NO SE PUEDEN ESCRIBIR LOS ARCHIVOS ({0})
+nb=IKKE GJENOPPRETTET: KAN IKKE SKRIVE FILENE ({0})
+nl=NIET TERUGGEZET: KAN DE BESTANDEN NIET SCHRIJVEN ({0})
+sv=INTE ÅTERSTÄLLT: KAN INTE SKRIVA FILERNA ({0})
+da=IKKE GENDANNET: KAN IKKE SKRIVE FILERNE ({0})
+ru=НЕ ВОССТАНОВЛЕНО: НЕ УДАЛОСЬ ЗАПИСАТЬ ФАЙЛЫ ({0})
+uk=НЕ ВІДНОВЛЕНО: НЕ ВДАЛОСЯ ЗАПИСАТИ ФАЙЛИ ({0})
+zh=未恢复：无法写入文件（{0}）
+
+en=NOT RESTORED: {0}. NOTHING WAS CHANGED
+fr=NON RESTAURÉ : {0}. RIEN N'A ÉTÉ MODIFIÉ
+it=NON RIPRISTINATO: {0}. NON È STATO CAMBIATO NULLA
+de=NICHT WIEDERHERGESTELLT: {0}. NICHTS WURDE GEÄNDERT
+es=NO RESTAURADO: {0}. NO SE HA CAMBIADO NADA
+nb=IKKE GJENOPPRETTET: {0}. INGENTING BLE ENDRET
+nl=NIET TERUGGEZET: {0}. ER IS NIETS GEWIJZIGD
+sv=INTE ÅTERSTÄLLT: {0}. INGENTING ÄNDRADES
+da=IKKE GENDANNET: {0}. INTET BLEV ÆNDRET
+ru=НЕ ВОССТАНОВЛЕНО: {0}. НИЧЕГО НЕ ИЗМЕНЕНО
+uk=НЕ ВІДНОВЛЕНО: {0}. НІЧОГО НЕ ЗМІНЕНО
+zh=未恢复：{0}。未做任何更改
+
+en=PROFILES WERE DAMAGED: KEPT AS {0}
+fr=LES PROFILS ÉTAIENT ENDOMMAGÉS : CONSERVÉS SOUS {0}
+it=I PROFILI ERANO DANNEGGIATI: CONSERVATI COME {0}
+de=DIE PROFILE WAREN BESCHÄDIGT: AUFBEWAHRT ALS {0}
+es=LOS PERFILES ESTABAN DAÑADOS: GUARDADOS COMO {0}
+nb=PROFILENE VAR SKADET: BEHOLDT SOM {0}
+nl=DE PROFIELEN WAREN BESCHADIGD: BEWAARD ALS {0}
+sv=PROFILERNA VAR SKADADE: SPARADE SOM {0}
+da=PROFILERNE VAR BESKADIGEDE: GEMT SOM {0}
+ru=ПРОФИЛИ БЫЛИ ПОВРЕЖДЕНЫ: СОХРАНЕНЫ КАК {0}
+uk=ПРОФІЛІ БУЛО ПОШКОДЖЕНО: ЗБЕРЕЖЕНО ЯК {0}
+zh=配置已损坏：已另存为 {0}
+
+en=RESTORED ONLY IN PART: {0}. THE SAVES FROM BEFORE ARE IN THE BACKUP OF {1}
+fr=RESTAURÉ EN PARTIE SEULEMENT : {0}. LES SAUVEGARDES D'AVANT SONT DANS LA COPIE DU {1}
+it=RIPRISTINATO SOLO IN PARTE: {0}. I SALVATAGGI DI PRIMA SONO NEL BACKUP DEL {1}
+de=NUR TEILWEISE WIEDERHERGESTELLT: {0}. DIE VORHERIGEN SPIELSTÄNDE SIND IN DER SICHERUNG VOM {1}
+es=RESTAURADO SOLO EN PARTE: {0}. LAS PARTIDAS DE ANTES ESTÁN EN LA COPIA DEL {1}
+nb=BARE DELVIS GJENOPPRETTET: {0}. DE TIDLIGERE LAGRINGENE ER I SIKKERHETSKOPIEN FRA {1}
+nl=SLECHTS GEDEELTELIJK TERUGGEZET: {0}. DE EERDERE SAVEGAMES STAAN IN DE BACK-UP VAN {1}
+sv=BARA DELVIS ÅTERSTÄLLT: {0}. DE TIDIGARE SPARFILERNA FINNS I SÄKERHETSKOPIAN FRÅN {1}
+da=KUN DELVIST GENDANNET: {0}. DE TIDLIGERE GEMTE SPIL ER I SIKKERHEDSKOPIEN FRA {1}
+ru=ВОССТАНОВЛЕНО ЛИШЬ ЧАСТИЧНО: {0}. ПРЕЖНИЕ СОХРАНЕНИЯ — В РЕЗЕРВНОЙ КОПИИ ОТ {1}
+uk=ВІДНОВЛЕНО ЛИШЕ ЧАСТКОВО: {0}. ПОПЕРЕДНІ ЗБЕРЕЖЕННЯ — У РЕЗЕРВНІЙ КОПІЇ ВІД {1}
+zh=仅部分恢复：{0}。之前的存档在 {1} 的备份中
+
+en=RETAIL 1.04
+fr=VERSION BOÎTE 1.04
+it=VERSIONE RETAIL 1.04
+de=HANDELSVERSION 1.04
+es=VERSIÓN RETAIL 1.04
+nb=BUTIKKVERSJON 1.04
+nl=WINKELVERSIE 1.04
+sv=BUTIKSVERSION 1.04
+da=BUTIKSVERSION 1.04
+ru=РОЗНИЧНАЯ ВЕРСИЯ 1.04
+uk=РОЗДРІБНА ВЕРСІЯ 1.04
+zh=零售版 1.04
+
+en=UBISOFT CONNECT 2015
+fr=UBISOFT CONNECT 2015
+it=UBISOFT CONNECT 2015
+de=UBISOFT CONNECT 2015
+es=UBISOFT CONNECT 2015
+nb=UBISOFT CONNECT 2015
+nl=UBISOFT CONNECT 2015
+sv=UBISOFT CONNECT 2015
+da=UBISOFT CONNECT 2015
+ru=UBISOFT CONNECT 2015
+uk=UBISOFT CONNECT 2015
+zh=UBISOFT CONNECT 2015 版
+
+en=UBISOFT CONNECT IS STARTING THE GAME
+fr=UBISOFT CONNECT LANCE LE JEU
+it=UBISOFT CONNECT STA AVVIANDO IL GIOCO
+de=UBISOFT CONNECT STARTET DAS SPIEL
+es=UBISOFT CONNECT ESTÁ INICIANDO EL JUEGO
+nb=UBISOFT CONNECT STARTER SPILLET
+nl=UBISOFT CONNECT START DE GAME
+sv=UBISOFT CONNECT STARTAR SPELET
+da=UBISOFT CONNECT STARTER SPILLET
+ru=UBISOFT CONNECT ЗАПУСКАЕТ ИГРУ
+uk=UBISOFT CONNECT ЗАПУСКАЄ ГРУ
+zh=UBISOFT CONNECT 正在启动游戏
+
+en=UNKNOWN
+fr=INCONNUE
+it=SCONOSCIUTA
+de=UNBEKANNT
+es=DESCONOCIDA
+nb=UKJENT
+nl=ONBEKEND
+sv=OKÄND
+da=UKENDT
+ru=НЕИЗВЕСТНА
+uk=НЕВІДОМА
+zh=未知
+
+en=UNKNOWN: THE MODS NEED RETAIL 1.04 OR UBISOFT CONNECT
+fr=INCONNUE : LES MODS DEMANDENT LA VERSION BOÎTE 1.04 OU UBISOFT CONNECT
+it=SCONOSCIUTA: LE MOD RICHIEDONO LA VERSIONE RETAIL 1.04 O UBISOFT CONNECT
+de=UNBEKANNT: DIE MODS BRAUCHEN DIE HANDELSVERSION 1.04 ODER UBISOFT CONNECT
+es=DESCONOCIDA: LOS MODS NECESITAN LA VERSIÓN RETAIL 1.04 O UBISOFT CONNECT
+nb=UKJENT: MODDENE KREVER BUTIKKVERSJON 1.04 ELLER UBISOFT CONNECT
+nl=ONBEKEND: DE MODS HEBBEN DE WINKELVERSIE 1.04 OF UBISOFT CONNECT NODIG
+sv=OKÄND: MODDARNA KRÄVER BUTIKSVERSION 1.04 ELLER UBISOFT CONNECT
+da=UKENDT: MODS KRÆVER BUTIKSVERSION 1.04 ELLER UBISOFT CONNECT
+ru=НЕИЗВЕСТНА: МОДАМ НУЖНА РОЗНИЧНАЯ ВЕРСИЯ 1.04 ИЛИ UBISOFT CONNECT
+uk=НЕВІДОМА: МОДАМ ПОТРІБНА РОЗДРІБНА ВЕРСІЯ 1.04 АБО UBISOFT CONNECT
+zh=未知：模组需要零售版 1.04 或 Ubisoft Connect 版
+
+en=archive unpacks to over {0} MB
+fr=l'archive dépasse {0} MB une fois décompressée
+it=l'archivio supera {0} MB una volta estratto
+de=das Archiv ergibt entpackt über {0} MB
+es=el archivo ocupa más de {0} MB descomprimido
+nb=arkivet blir over {0} MB pakket ut
+nl=het archief is uitgepakt groter dan {0} MB
+sv=arkivet blir över {0} MB uppackat
+da=arkivet fylder over {0} MB udpakket
+ru=архив после распаковки больше {0} MB
+uk=архів після розпакування більший за {0} MB
+zh=压缩包解压后超过 {0} MB
+
+en=overlapping zip entries
+fr=entrées zip qui se chevauchent
+it=voci zip sovrapposte
+de=überlappende ZIP-Einträge
+es=entradas zip superpuestas
+nb=overlappende zip-oppføringer
+nl=overlappende zip-items
+sv=överlappande zip-poster
+da=overlappende zip-poster
+ru=записи zip перекрываются
+uk=записи zip перекриваються
+zh=zip 条目相互重叠
+
+en={0} IS DAMAGED ({1})
+fr={0} EST ENDOMMAGÉ ({1})
+it={0} È DANNEGGIATO ({1})
+de={0} IST BESCHÄDIGT ({1})
+es={0} ESTÁ DAÑADO ({1})
+nb={0} ER SKADET ({1})
+nl={0} IS BESCHADIGD ({1})
+sv={0} ÄR SKADAD ({1})
+da={0} ER BESKADIGET ({1})
+ru={0}: ФАЙЛ ПОВРЕЖДЕН ({1})
+uk={0}: ФАЙЛ ПОШКОДЖЕНО ({1})
+zh={0} 已损坏（{1}）
+
+en={0} IS DAMAGED AND CAN'T BE MOVED ASIDE: {1}
+fr={0} EST ENDOMMAGÉ ET NE PEUT PAS ÊTRE MIS DE CÔTÉ : {1}
+it={0} È DANNEGGIATO E NON PUÒ ESSERE SPOSTATO: {1}
+de={0} IST BESCHÄDIGT UND KANN NICHT BEISEITEGELEGT WERDEN: {1}
+es={0} ESTÁ DAÑADO Y NO SE PUEDE APARTAR: {1}
+nb={0} ER SKADET OG KAN IKKE FLYTTES UNNA: {1}
+nl={0} IS BESCHADIGD EN KAN NIET OPZIJ WORDEN GEZET: {1}
+sv={0} ÄR SKADAD OCH KAN INTE FLYTTAS UNDAN: {1}
+da={0} ER BESKADIGET OG KAN IKKE FLYTTES VÆK: {1}
+ru={0}: ФАЙЛ ПОВРЕЖДЕН, И ЕГО НЕ УДАЛОСЬ ПЕРЕИМЕНОВАТЬ: {1}
+uk={0}: ФАЙЛ ПОШКОДЖЕНО, І ЙОГО НЕ ВДАЛОСЯ ПЕРЕЙМЕНУВАТИ: {1}
+zh={0} 已损坏，且无法重命名：{1}
+
+en={0} IS DAMAGED: DELETE THE OLD .BAD COPIES
+fr={0} EST ENDOMMAGÉ : SUPPRIMEZ LES ANCIENNES COPIES .BAD
+it={0} È DANNEGGIATO: ELIMINA LE VECCHIE COPIE .BAD
+de={0} IST BESCHÄDIGT: LÖSCHE DIE ALTEN .BAD-KOPIEN
+es={0} ESTÁ DAÑADO: BORRA LAS COPIAS .BAD ANTIGUAS
+nb={0} ER SKADET: SLETT DE GAMLE .BAD-KOPIENE
+nl={0} IS BESCHADIGD: VERWIJDER DE OUDE .BAD-KOPIEËN
+sv={0} ÄR SKADAD: TA BORT DE GAMLA .BAD-KOPIORNA
+da={0} ER BESKADIGET: SLET DE GAMLE .BAD-KOPIER
+ru={0}: ФАЙЛ ПОВРЕЖДЕН: УДАЛИТЕ СТАРЫЕ КОПИИ .BAD
+uk={0}: ФАЙЛ ПОШКОДЖЕНО: ВИДАЛІТЬ СТАРІ КОПІЇ .BAD
+zh={0} 已损坏：请删除旧的 .bad 副本
+
+en={0} KEPT AS IT WAS
+fr={0} GARDÉ TEL QUEL
+it={0} LASCIATO COM'ERA
+de={0} UNVERÄNDERT BEHALTEN
+es={0} SE MANTIENE COMO ESTABA
+nb={0} BEHOLDT SOM DEN VAR
+nl={0} ONGEWIJZIGD GELATEN
+sv={0} BEHÖLLS SOM DEN VAR
+da={0} BEHOLDT SOM DEN VAR
+ru={0} ОСТАВЛЕН КАК БЫЛ
+uk={0} ЗАЛИШЕНО ЯК БУЛО
+zh={0} 保持原样
+
+en={0} VALUES LEFT OUT: THEY CAN'T GO IN AN INI
+fr={0} VALEURS OMISES : ELLES NE PEUVENT PAS ALLER DANS UN INI
+it={0} VALORI ESCLUSI: NON POSSONO STARE IN UN INI
+de={0} WERTE AUSGELASSEN: SIE PASSEN NICHT IN EINE INI
+es={0} VALORES OMITIDOS: NO PUEDEN IR EN UN INI
+nb={0} VERDIER UTELATT: DE KAN IKKE STÅ I EN INI
+nl={0} WAARDEN WEGGELATEN: ZE KUNNEN NIET IN EEN INI
+sv={0} VÄRDEN UTELÄMNADE: DE KAN INTE STÅ I EN INI
+da={0} VÆRDIER UDELADT: DE KAN IKKE STÅ I EN INI
+ru=ПРОПУЩЕНО ЗНАЧЕНИЙ: {0} (ИХ НЕЛЬЗЯ ЗАПИСАТЬ В INI)
+uk=ПРОПУЩЕНО ЗНАЧЕНЬ: {0} (ЇХ НЕ МОЖНА ЗАПИСАТИ В INI)
+zh=已略过 {0} 个值：它们无法写入 INI
+
+en={0} WAS DAMAGED ({1}): MOVED TO {2}
+fr={0} ÉTAIT ENDOMMAGÉ ({1}) : DÉPLACÉ VERS {2}
+it={0} ERA DANNEGGIATO ({1}): SPOSTATO IN {2}
+de={0} WAR BESCHÄDIGT ({1}): VERSCHOBEN NACH {2}
+es={0} ESTABA DAÑADO ({1}): MOVIDO A {2}
+nb={0} VAR SKADET ({1}): FLYTTET TIL {2}
+nl={0} WAS BESCHADIGD ({1}): VERPLAATST NAAR {2}
+sv={0} VAR SKADAD ({1}): FLYTTAD TILL {2}
+da={0} VAR BESKADIGET ({1}): FLYTTET TIL {2}
+ru={0}: ФАЙЛ БЫЛ ПОВРЕЖДЕН ({1}): ПЕРЕМЕЩЕН В {2}
+uk={0}: ФАЙЛ БУЛО ПОШКОДЖЕНО ({1}): ПЕРЕМІЩЕНО В {2}
+zh={0} 已损坏（{1}）：已移至 {2}
+
+en={0}: {1} IS IN {2} TWICE
+fr={0} : {1} FIGURE DEUX FOIS DANS {2}
+it={0}: {1} COMPARE DUE VOLTE IN {2}
+de={0}: {1} IST ZWEIMAL IN {2}
+es={0}: {1} ESTÁ DOS VECES EN {2}
+nb={0}: {1} FINNES TO GANGER I {2}
+nl={0}: {1} STAAT TWEE KEER IN {2}
+sv={0}: {1} FINNS TVÅ GÅNGER I {2}
+da={0}: {1} FINDES TO GANGE I {2}
+ru={0}: {1} ДВАЖДЫ ВСТРЕЧАЕТСЯ В {2}
+uk={0}: {1} ДВІЧІ ТРАПЛЯЄТЬСЯ В {2}
+zh={0}：{2} 中 {1} 出现了两次
