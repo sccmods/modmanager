@@ -181,6 +181,102 @@ pub fn find_system(dir: &Path) -> Option<PathBuf> {
     [dir.to_path_buf(), dir.join("system"), dir.join("src").join("system")].into_iter().find(|d| exe_path(d).is_file())
 }
 
+// ---- installs the launchers know
+
+const UBI_LAUNCHER: &str = r"SOFTWARE\WOW6432Node\Ubisoft\Launcher";
+/// Steam's app id for the game (store.steampowered.com/app/33220).
+const STEAM_APP: &str = "33220";
+
+/// A registry or VDF path as a Windows path: `\` separators, no trailing one.
+fn norm(s: &str) -> PathBuf {
+    let s = s.trim().replace('/', "\\");
+    let t = s.trim_end_matches('\\');
+    PathBuf::from(if t.ends_with(':') { format!("{t}\\") } else { t.to_string() })
+}
+
+/// Ubisoft Connect's own folder.
+pub fn launcher_dir() -> Option<PathBuf> {
+    crate::reg::string(crate::reg::HKEY_LOCAL_MACHINE, UBI_LAUNCHER, "InstallDir").map(|s| norm(&s))
+}
+
+/// Games Ubisoft Connect installed: (product id, game root) from `Installs\<id>\InstallDir`.
+fn ubisoft_installs() -> Vec<(u32, PathBuf)> {
+    use crate::reg::{string, subkeys, HKEY_LOCAL_MACHINE};
+    let key = format!(r"{UBI_LAUNCHER}\Installs");
+    subkeys(HKEY_LOCAL_MACHINE, &key)
+        .into_iter()
+        .filter_map(|id| Some((id.parse().ok()?, norm(&string(HKEY_LOCAL_MACHINE, &format!(r"{key}\{id}"), "InstallDir")?))))
+        .collect()
+}
+
+/// Ubisoft Connect's product id when `system_dir` is in a game it installed.
+pub fn ubisoft_product(system_dir: &Path) -> Option<u32> {
+    let root = system_dir.parent()?.parent()?;
+    ubisoft_installs().into_iter().find(|(_, r)| same_file(r, root)).map(|(id, _)| id)
+}
+
+/// The strings of a line of a Valve KeyValues file (`"key"  "value"`), with `\\` and `\"` unescaped.
+fn vdf_strings(line: &str) -> Vec<String> {
+    let (mut out, mut cur, mut inside, mut esc) = (Vec::new(), String::new(), false, false);
+    for ch in line.chars() {
+        match (inside, esc, ch) {
+            (false, _, '"') => inside = true,
+            (false, _, _) => {}
+            (true, true, c) => {
+                cur.push(c);
+                esc = false;
+            }
+            (true, false, '\\') => esc = true,
+            (true, false, '"') => {
+                out.push(std::mem::take(&mut cur));
+                inside = false;
+            }
+            (true, false, c) => cur.push(c),
+        }
+    }
+    out
+}
+
+/// Every value of `"key" "value"` lines in a VDF / ACF text.
+fn vdf_values(text: &str, key: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|l| match vdf_strings(l).as_slice() {
+            [k, v] if k.eq_ignore_ascii_case(key) && !v.is_empty() => Some(v.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Game roots of Steam app 33220: each library in `libraryfolders.vdf` that has
+/// `appmanifest_33220.acf`, joined with that manifest's `installdir`.
+fn steam_installs() -> Vec<PathBuf> {
+    use crate::reg::{string, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    let Some(steam) = string(HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath")
+        .or_else(|| string(HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"))
+        .map(|s| norm(&s))
+    else {
+        return Vec::new();
+    };
+    let vdf = std::fs::read_to_string(steam.join("steamapps").join("libraryfolders.vdf")).unwrap_or_default();
+    let mut libs = vec![steam];
+    libs.extend(vdf_values(&vdf, "path").iter().map(|p| norm(p)));
+    libs.into_iter()
+        .filter_map(|lib| {
+            let apps = lib.join("steamapps");
+            let acf = std::fs::read_to_string(apps.join(format!("appmanifest_{STEAM_APP}.acf"))).ok()?;
+            let dir = vdf_values(&acf, "installdir").into_iter().next()?;
+            // One plain folder name, nothing that climbs out of common\.
+            let one = Path::new(&dir).components().count() == 1 && matches!(Path::new(&dir).components().next(), Some(std::path::Component::Normal(_)));
+            one.then(|| apps.join("common").join(dir))
+        })
+        .collect()
+}
+
+/// The system folder of a game Ubisoft Connect or Steam installed, if there is one.
+pub fn detect() -> Option<PathBuf> {
+    ubisoft_installs().into_iter().map(|(_, r)| r).chain(steam_installs()).find_map(|r| find_system(&r))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,6 +298,18 @@ mod tests {
         assert_eq!(with(UBI2015), Some((0x120, Build::Ubi2015)));
         assert_eq!(with(ExeId { stamp: RETAIL.stamp, image_size: UBI2015.image_size }), Some((0x120, Build::Unknown)));
         assert_eq!(exe_id(b"MZ"), None);
+    }
+
+    #[test]
+    fn launcher_paths() {
+        let ubi = "C:/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/games/Splinter Cell Conviction/";
+        assert_eq!(norm(ubi), PathBuf::from(r"C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\games\Splinter Cell Conviction"));
+        assert_eq!(norm("D:/"), PathBuf::from("D:\\"));
+        let vdf = "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"C:\\\\Program Files (x86)\\\\Steam\"\n\t\t\"label\"\t\t\"\"\n\t}\n\t\"1\"\n\t{\n\t\t\"path\"\t\t\"D:\\\\Steam \\\"Library\\\"\"\n\t\t\"apps\"\n\t\t{\n\t\t\t\"33220\"\t\t\"123\"\n\t\t}\n\t}\n}\n";
+        assert_eq!(vdf_values(vdf, "path"), vec![r"C:\Program Files (x86)\Steam".to_string(), r#"D:\Steam "Library""#.to_string()]);
+        assert!(vdf_values(vdf, "label").is_empty());
+        let acf = "\"AppState\"\n{\n\t\"appid\"\t\t\"33220\"\n\t\"installdir\"\t\t\"Tom Clancy's Splinter Cell Conviction\"\n}\n";
+        assert_eq!(vdf_values(acf, "INSTALLDIR"), vec!["Tom Clancy's Splinter Cell Conviction".to_string()]);
     }
 
     #[test]

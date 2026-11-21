@@ -97,22 +97,10 @@ fn newest(dirs: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {
     dirs.filter_map(|d| save_time(&d).map(|t| (t, d))).max_by_key(|(t, _)| *t).map(|(_, d)| d)
 }
 
-/// Install folder of Ubisoft Connect, from the registry.
-fn launcher_dir() -> Option<PathBuf> {
-    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
-    let key = wide(r"SOFTWARE\WOW6432Node\Ubisoft\Launcher");
-    let val = wide("InstallDir");
-    let mut buf = [0u16; 1024];
-    let mut len = (buf.len() * 2) as u32;
-    let r = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), val.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut len) };
-    let n = buf.iter().position(|&c| c == 0).unwrap_or(0);
-    (r == 0 && n > 0).then(|| PathBuf::from(String::from_utf16_lossy(&buf[..n])))
-}
-
 /// Ubisoft Connect keeps the saves in `savegames\<account>\2` under its install folder. Otherwise
 /// a `2` folder exactly two levels below %LOCALAPPDATA% (a cheap scan) with saves in it.
 fn find_save_dir() -> Option<PathBuf> {
-    if let Some(d) = launcher_dir().and_then(|l| newest(subdirs(&l.join("savegames")).map(|a| a.join("2")))) {
+    if let Some(d) = crate::game::launcher_dir().and_then(|l| newest(subdirs(&l.join("savegames")).map(|a| a.join("2")))) {
         return Some(d);
     }
     let local = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);

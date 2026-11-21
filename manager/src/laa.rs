@@ -9,7 +9,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::game::{self, u16_at, u32_at};
+use crate::game::{self, u16_at};
 
 const FLAG: u16 = 0x20;
 /// The exe as it was before the first patch.
@@ -135,6 +135,7 @@ pub fn apply(system_dir: &Path, on: bool) -> Result<State, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::u32_at;
 
     /// A header: MZ, e_lfanew 0x80, PE32 with the build's stamp and image size.
     fn fake_of(id: game::ExeId, ch: u16) -> Vec<u8> {
