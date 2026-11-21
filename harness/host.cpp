@@ -757,6 +757,10 @@ static int Parent(int argc, wchar_t** argv) {
         ReadAll(logDir + L"\\" + f, s);
         printf("\n--- scripts\\.log\\%s (%zu bytes) ---\n", Narrow(f).c_str(), s.size());
         if (EndsWithI(f, L".log") || EndsWithI(f, L".txt")) {
+            std::string t;  // stdout is text mode: CRLF from the file would come out as CR CR LF
+            for (char c : s)
+                if (c != '\r') t += c;
+            s.swap(t);
             fwrite(s.data(), 1, s.size(), stdout);
             if (!s.empty() && s.back() != '\n') printf("\n");
         }

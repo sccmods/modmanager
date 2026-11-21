@@ -95,5 +95,18 @@ game DLL. Only the mods' DllMain and their threads run.
   the imports that need them (they are on this machine); missing ones show as `unresolved` and are
   left as name RVAs.
 - Mods that hook window messages, D3D devices or input never get there.
+- A mod may call game code itself: MaxQuality calls Lead3DEngine's `l3d::GetOptions` export at load
+  (a handled first-chance fault inside Lead3DEngine shows up). That is the mod's doing, on an
+  uninitialised engine.
+- Mods with outside effects do them for real: RPC connects to the running Discord client and sets
+  a "Starting up" presence for the few seconds of the run.
+
+## Typical results on the Ubisoft Connect exe before porting
+
+`Unsupported game build; nothing was changed`, `Signature mismatch at <retail VA> (...)`,
+`Not retail 1.04: nothing installed`: the mod saw the other build and stepped aside (good).
+`Hooked LeadD3DRender+0x...` with `timestamp 55DB6413 (expected 4C097A39); relying on byte checks`:
+renderer hooks whose retail RVA bytes still match. After porting, look for the mod's build line
+(`scc::BuildName`) and its sites installing at the Ubisoft addresses.
 - Named objects (`Local\ConvictionCodePatch`) are per session, so concurrent runs share that mutex;
   it is only held around writes, so this only serialises them. `Local\SccLevel.<pid>` is per process.
