@@ -352,6 +352,61 @@ inline const char* LanNetworkTakenNow(const DWORD* iatSlots, int n) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Game builds
+// ---------------------------------------------------------------------------------------------
+// Two PC builds of Conviction_game.exe are known. Mods keep the retail 1.04 address and add the
+// Ubisoft Connect one; VA() picks the running build's value. 0 means "not on this build": the
+// feature stays off. Every patch still checks its bytes on both builds.
+//   retail 1.04 (disc / older stores)   TimeDateStamp 0x4BF6EA5E, SizeOfImage 0x1121000
+//   Ubisoft Connect (2015 rebuild)      TimeDateStamp 0x55DC9376, SizeOfImage 0x1122000
+// LeadD3DRender.dll is relocated at run time, so its addresses are RVAs (RVA()):
+//   retail 0x4C097A39, Ubisoft Connect 0x55DB6413.
+enum Build { BUILD_UNKNOWN = 0, BUILD_RETAIL = 1, BUILD_UBI2015 = 2 };
+
+inline int BuildOf(const BYTE* base, DWORD retailStamp, DWORD retailSize, DWORD ubiStamp, DWORD ubiSize) {
+    if (!base) return BUILD_UNKNOWN;
+    __try {
+        auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+        if (dos->e_magic != IMAGE_DOS_SIGNATURE) return BUILD_UNKNOWN;
+        auto nt = reinterpret_cast<const IMAGE_NT_HEADERS32*>(base + dos->e_lfanew);
+        DWORD t = nt->FileHeader.TimeDateStamp, s = nt->OptionalHeader.SizeOfImage;
+        if (t == retailStamp && (!retailSize || s == retailSize)) return BUILD_RETAIL;
+        if (t == ubiStamp && (!ubiSize || s == ubiSize)) return BUILD_UBI2015;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return BUILD_UNKNOWN;
+}
+
+// The exe build, read from the image at 0x400000 (the exe has no relocations, so it is always
+// there; this also works in a test host that maps the game exe itself).
+inline int GameBuild() {
+    static int b = -1;
+    if (b < 0) b = BuildOf(reinterpret_cast<const BYTE*>(0x400000), 0x4BF6EA5E, 0x1121000, 0x55DC9376, 0x1122000);
+    return b;
+}
+
+inline const char* BuildName(int b) {
+    return b == BUILD_RETAIL ? "retail 1.04" : b == BUILD_UBI2015 ? "Ubisoft Connect 2015" : "unknown";
+}
+
+// Exe address for the running build (retail value, Ubisoft Connect value); 0 if not mapped.
+inline DWORD VA(DWORD retail, DWORD ubi) {
+    int b = GameBuild();
+    return b == BUILD_RETAIL ? retail : b == BUILD_UBI2015 ? ubi : 0;
+}
+
+// LeadD3DRender.dll build of a loaded module, and an RVA for it (retail, Ubisoft Connect); 0 if
+// not mapped or the module is another build.
+inline int RenderBuild(HMODULE m) {
+    return BuildOf(reinterpret_cast<const BYTE*>(m), 0x4C097A39, 0, 0x55DB6413, 0);
+}
+
+inline DWORD RVA(HMODULE m, DWORD retail, DWORD ubi) {
+    int b = RenderBuild(m);
+    return b == BUILD_RETAIL ? retail : b == BUILD_UBI2015 ? ubi : 0;
+}
+
+// ---------------------------------------------------------------------------------------------
 // Code patching
 // ---------------------------------------------------------------------------------------------
 
