@@ -439,7 +439,8 @@ pub fn install(system: &Path, item: &Item, release: &Release, asset: &Asset, byt
         if retired > 0 {
             notes.push(trf("{0} OLD FILES RETIRED", &[&retired]));
         }
-        for s in &item.set {
+        let exe = crate::game::read_exe_id(system);
+        for s in item.set.iter().filter(|s| s.applies(exe)) {
             let path = rel(system, &s.file);
             let Ok(mut f) = IniFile::load(&path) else { continue };
             let Some(i) = f.entries.iter().position(|e| e.section.eq_ignore_ascii_case(&s.section) && e.key.eq_ignore_ascii_case(&s.key)) else { continue };
@@ -821,6 +822,41 @@ mod tests {
         assert!(!sys.join("scripts/a").exists() && !sys.join("scripts/keep/p.bin").exists());
         assert!(sys.join("scripts/keep/mine.txt").exists() && sys.join("scripts").is_dir());
         let _ = fs::remove_dir_all(&sys);
+    }
+
+    /// Fusion Fix's DLC unlock crashes the Ubisoft Connect build: switched off there only.
+    #[test]
+    fn set_by_game_build() {
+        use crate::game;
+        let exe = |id: game::ExeId| {
+            let mut b = vec![0u8; 0x400];
+            b[..2].copy_from_slice(b"MZ");
+            b[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+            b[0x80..0x84].copy_from_slice(b"PE\0\0");
+            b[0x88..0x8C].copy_from_slice(&id.stamp.to_le_bytes());
+            b[0x98..0x9A].copy_from_slice(&0x10Bu16.to_le_bytes());
+            b[0xD0..0xD4].copy_from_slice(&id.image_size.to_le_bytes());
+            b
+        };
+        let item = Catalog::builtin().items(&[]).into_iter().find(|i| i.id == "fusionfix").unwrap();
+        let ini = "[UNLOCKS]\r\nUnlockDLC = 1 // Unlocks all DLC\r\n[SPLITSCREEN]\r\nEnable = 1\r\n";
+        let ff = "scripts/SplinterCellConviction.FusionFix.ini";
+        for (name, id, dlc) in [("ff-ubi", Some(game::UBI2015), "0"), ("ff-retail", Some(game::RETAIL), "1"), ("ff-noexe", None, "1")] {
+            let sys = tmp(name);
+            if let Some(id) = id {
+                fs::write(sys.join(game::GAME_EXE), exe(id)).unwrap();
+            }
+            let (r, a) = release("v1", "SplinterCellConviction.FusionFix.zip", 5);
+            install(&sys, &item, &r, &a, &crate::archive::tests::zip(&[("src/system/scripts/SplinterCellConviction.FusionFix.ini", ini.as_bytes())])).unwrap();
+            let f = IniFile::load(&sys.join(ff)).unwrap();
+            let get = |k: &str| f.entries.iter().find(|e| e.key == k).map(|e| e.value.trim().to_string());
+            assert_eq!(get("UnlockDLC").as_deref(), Some(dlc), "{name}");
+            assert_eq!(get("Enable").as_deref(), Some("0"), "{name}: unconditional set");
+            let rec = &State::load(&sys).packages["fusionfix"];
+            assert_eq!(rec.sets.iter().any(|u| u.key == "UnlockDLC"), dlc == "0", "{name}: undo recorded");
+            remove(&sys, &item).unwrap();
+            let _ = fs::remove_dir_all(&sys);
+        }
     }
 
     #[test]

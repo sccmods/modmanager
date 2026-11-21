@@ -19,6 +19,23 @@ pub struct IniSet {
     pub section: String,
     pub key: String,
     pub value: String,
+    /// Only on this game build ("retail" or "ubi2015"); empty = any.
+    #[serde(default)]
+    pub build: String,
+}
+
+impl IniSet {
+    /// Set on this game exe (None: unreadable)? A build-only entry needs that build.
+    pub fn applies(&self, exe: Option<crate::game::ExeId>) -> bool {
+        use crate::game::Build;
+        let want = match self.build.as_str() {
+            "" => return true,
+            "retail" => Build::Retail,
+            "ubi2015" => Build::Ubi2015,
+            _ => return false,
+        };
+        exe.is_some_and(|id| id.build() == want)
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -258,6 +275,21 @@ mod tests {
         assert_eq!(items[1].asset, "ConvictionSights.zip");
         assert_eq!((items[1].repo.as_str(), items[1].home.as_str()), (c.repo.as_str(), "sccmods/sights"));
         assert!(items.iter().any(|i| i.id == "fusionfix"));
+    }
+
+    #[test]
+    fn set_builds_are_known() {
+        use crate::game::{RETAIL, UBI2015};
+        for p in Catalog::builtin().packages {
+            for s in &p.set {
+                assert!(["", "retail", "ubi2015"].contains(&s.build.as_str()), "catalog.json {}: build \"{}\"", p.id, s.build);
+            }
+        }
+        let s = |b: &str| IniSet { file: String::new(), section: String::new(), key: String::new(), value: String::new(), build: b.into() };
+        assert!(s("").applies(None) && s("").applies(Some(RETAIL)));
+        assert!(s("ubi2015").applies(Some(UBI2015)) && !s("ubi2015").applies(Some(RETAIL)) && !s("ubi2015").applies(None));
+        assert!(s("retail").applies(Some(RETAIL)) && !s("retail").applies(Some(UBI2015)));
+        assert!(!s("steam").applies(Some(RETAIL)));
     }
 
     #[test]
