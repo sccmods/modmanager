@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::archive;
 use crate::catalog::{Item, Kind};
 use crate::github::{glob, Asset, Release};
+use crate::i18n::{tr, trf};
 use crate::ini::{self, IniFile};
 
 pub(crate) const STATE_DIR: &str = ".sccmodmanager";
@@ -72,7 +73,7 @@ impl State {
 
     fn save(&self, system: &Path) -> Result<(), String> {
         let p = state_path(system);
-        fs::create_dir_all(p.parent().unwrap()).map_err(|e| format!("CAN'T WRITE {STATE_DIR}: {e}"))?;
+        fs::create_dir_all(p.parent().unwrap()).map_err(|e| trf("CAN'T WRITE {0}: {1}", &[&STATE_DIR, &e]))?;
         write_atomic(&p, &serde_json::to_vec_pretty(self).unwrap())
     }
 
@@ -84,13 +85,13 @@ impl State {
 
 pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
     if let Some(d) = path.parent() {
-        fs::create_dir_all(d).map_err(|e| format!("CAN'T CREATE {}: {e}", d.display()))?;
+        fs::create_dir_all(d).map_err(|e| trf("CAN'T CREATE {0}: {1}", &[&d.display(), &e]))?;
     }
     let tmp = path.with_extension("sccmm-tmp");
-    fs::write(&tmp, data).map_err(|e| format!("CAN'T WRITE {}: {e}", path.display()))?;
+    fs::write(&tmp, data).map_err(|e| trf("CAN'T WRITE {0}: {1}", &[&path.display(), &e]))?;
     fs::rename(&tmp, path).map_err(|e| {
         let _ = fs::remove_file(&tmp);
-        format!("CAN'T REPLACE {} ({e}): IS THE GAME RUNNING?", path.display())
+        trf("CAN'T REPLACE {0} ({1}): IS THE GAME RUNNING?", &[&path.display(), &e])
     })
 }
 
@@ -177,7 +178,7 @@ pub fn install(system: &Path, item: &Item, release: &Release, asset: &Asset, byt
     let loader_name = current_loader.unwrap_or(LOADER_DEFAULT);
     let mapped = map_files(item, files, loader_name);
     if mapped.is_empty() {
-        return Err(format!("{}: NOTHING TO INSTALL IN {}", item.title, asset.name));
+        return Err(trf("{0}: NOTHING TO INSTALL IN {1}", &[&item.title, &asset.name]));
     }
     let mut notes = Vec::new();
 
@@ -185,14 +186,14 @@ pub fn install(system: &Path, item: &Item, release: &Release, asset: &Asset, byt
     if let (false, Some(l)) = (is_loader_pkg, current_loader) {
         if mapped.iter().any(|(d, _)| d.eq_ignore_ascii_case(l)) {
             let alt = LOADER_NAMES.iter().find(|n| !n.eq_ignore_ascii_case(l) && !system.join(n).exists() && !mapped.iter().any(|(d, _)| d.eq_ignore_ascii_case(n)));
-            let Some(alt) = alt else { return Err(format!("{l} IS YOUR ASI LOADER AND {} NEEDS THAT NAME", item.title)) };
-            fs::rename(system.join(l), system.join(alt)).map_err(|e| format!("CAN'T MOVE THE ASI LOADER: {e}"))?;
+            let Some(alt) = alt else { return Err(trf("{0} IS YOUR ASI LOADER AND {1} NEEDS THAT NAME", &[&l, &item.title])) };
+            fs::rename(system.join(l), system.join(alt)).map_err(|e| trf("CAN'T MOVE THE ASI LOADER: {0}", &[&e]))?;
             if let Some(p) = state.packages.get_mut("asi-loader") {
                 for f in p.files.iter_mut().filter(|f| f.eq_ignore_ascii_case(l)) {
                     *f = alt.to_string();
                 }
             }
-            notes.push(format!("ASI LOADER MOVED TO {}", alt.to_uppercase()));
+            notes.push(trf("ASI LOADER MOVED TO {0}", &[&alt.to_uppercase()]));
         }
     }
 
@@ -227,7 +228,7 @@ pub fn install(system: &Path, item: &Item, release: &Release, asset: &Asset, byt
                 let b = rel(&system.join(STATE_DIR).join("backup"), &target);
                 if !b.exists() {
                     fs::create_dir_all(b.parent().unwrap()).map_err(|e| e.to_string())?;
-                    fs::copy(&path, &b).map_err(|e| format!("CAN'T BACK UP {target}: {e}"))?;
+                    fs::copy(&path, &b).map_err(|e| trf("CAN'T BACK UP {0}: {1}", &[&target, &e]))?;
                 }
                 if !rec.backups.iter().any(|f| f.eq_ignore_ascii_case(&target)) {
                     rec.backups.push(target.clone());
@@ -239,7 +240,7 @@ pub fn install(system: &Path, item: &Item, release: &Release, asset: &Asset, byt
     }
     let retired = retire(system, &item.obsolete)?;
     if retired > 0 {
-        notes.push(format!("{retired} OLD FILES RETIRED"));
+        notes.push(trf("{0} OLD FILES RETIRED", &[&retired]));
     }
     // Files the previous version had and this one doesn't.
     for old in &prev.files {
@@ -254,7 +255,7 @@ pub fn install(system: &Path, item: &Item, release: &Release, asset: &Asset, byt
         if f.entries[i].value.trim() != s.value {
             let old = f.entries[i].value.clone();
             f.set(i, &s.value);
-            f.save().map_err(|e| format!("CAN'T EDIT {}: {e}", s.file))?;
+            f.save().map_err(|e| trf("CAN'T EDIT {0}: {1}", &[&s.file, &e]))?;
             rec.sets.retain(|u| !(u.file == s.file && u.section == s.section && u.key == s.key));
             rec.sets.push(SetUndo { file: s.file.clone(), section: s.section.clone(), key: s.key.clone(), old, new: s.value.clone() });
             notes.push(format!("{} {} = {}", s.file.rsplit('/').next().unwrap_or(&s.file).to_uppercase(), s.key.to_uppercase(), s.value));
@@ -262,7 +263,7 @@ pub fn install(system: &Path, item: &Item, release: &Release, asset: &Asset, byt
     }
     state.packages.insert(item.id.clone(), rec);
     state.save(system)?;
-    let mut summary = format!("{} {} INSTALLED", item.title, release.tag.to_uppercase());
+    let mut summary = trf("{0} {1} INSTALLED", &[&item.title, &release.tag.to_uppercase()]);
     for n in notes {
         summary.push_str(" · ");
         summary.push_str(&n);
@@ -285,7 +286,7 @@ fn retire(system: &Path, globs: &[String]) -> Result<usize, String> {
             let to = rel(&system.join(STATE_DIR).join("obsolete"), &r);
             fs::create_dir_all(to.parent().unwrap()).map_err(|e| e.to_string())?;
             let _ = fs::remove_file(&to);
-            fs::rename(e.path(), &to).map_err(|e| format!("CAN'T RETIRE {r} ({e}): IS THE GAME RUNNING?"))?;
+            fs::rename(e.path(), &to).map_err(|e| trf("CAN'T RETIRE {0} ({1}): IS THE GAME RUNNING?", &[&r, &e]))?;
             n += 1;
         }
     }
@@ -297,7 +298,7 @@ fn retire(system: &Path, globs: &[String]) -> Result<usize, String> {
 pub fn remove(system: &Path, item: &Item) -> Result<String, String> {
     let mut state = State::load(system);
     let Some(rec) = state.packages.remove(&item.id) else {
-        return Err(format!("{} WASN'T INSTALLED FROM HERE", item.title));
+        return Err(trf("{0} WASN'T INSTALLED FROM HERE", &[&item.title]));
     };
     for f in &rec.files {
         if item.keep.iter().any(|k| glob(k, f)) {
@@ -305,7 +306,7 @@ pub fn remove(system: &Path, item: &Item) -> Result<String, String> {
         }
         let p = rel(system, f);
         if p.exists() {
-            fs::remove_file(&p).map_err(|e| format!("CAN'T REMOVE {f} ({e}): IS THE GAME RUNNING?"))?;
+            fs::remove_file(&p).map_err(|e| trf("CAN'T REMOVE {0} ({1}): IS THE GAME RUNNING?", &[&f, &e]))?;
         }
         // The mod may have been switched on or off since.
         for alt in [f.strip_suffix(".disabled").map(str::to_string), Some(format!("{f}.disabled"))].into_iter().flatten() {
@@ -332,27 +333,27 @@ pub fn remove(system: &Path, item: &Item) -> Result<String, String> {
         }
     }
     state.save(system)?;
-    Ok(format!("{} REMOVED", item.title))
+    Ok(trf("{0} REMOVED", &[&item.title]))
 }
 
 /// Replaces the running exe with `bytes` and starts the new one. The old exe is renamed (Windows
 /// lets a running exe be renamed, not overwritten) and deleted on the next start.
 pub fn self_update(bytes: &[u8]) -> Result<(), String> {
     if bytes.len() < 2 || &bytes[..2] != b"MZ" {
-        return Err("THE DOWNLOAD IS NOT A PROGRAM".into());
+        return Err(tr("THE DOWNLOAD IS NOT A PROGRAM").into());
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let old = exe.with_extension("exe.old");
     let new = exe.with_extension("exe.new");
-    fs::write(&new, bytes).map_err(|e| format!("CAN'T SAVE THE UPDATE: {e}"))?;
+    fs::write(&new, bytes).map_err(|e| trf("CAN'T SAVE THE UPDATE: {0}", &[&e]))?;
     let _ = fs::remove_file(&old);
-    fs::rename(&exe, &old).map_err(|e| format!("CAN'T REPLACE THE PROGRAM: {e}"))?;
+    fs::rename(&exe, &old).map_err(|e| trf("CAN'T REPLACE THE PROGRAM: {0}", &[&e]))?;
     if let Err(e) = fs::rename(&new, &exe) {
         let _ = fs::rename(&old, &exe);
-        return Err(format!("CAN'T REPLACE THE PROGRAM: {e}"));
+        return Err(trf("CAN'T REPLACE THE PROGRAM: {0}", &[&e]));
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
-    std::process::Command::new(&exe).args(args).spawn().map_err(|e| format!("UPDATED, BUT CAN'T RESTART: {e}"))?;
+    std::process::Command::new(&exe).args(args).spawn().map_err(|e| trf("UPDATED, BUT CAN'T RESTART: {0}", &[&e]))?;
     Ok(())
 }
 
@@ -403,7 +404,7 @@ mod tests {
     fn mod_update_keeps_settings_and_off_state() {
         let sys = tmp("mod");
         let c = Catalog::builtin();
-        let info = ModInfo { stem: "ConvictionX".into(), title: "X".into(), tip: String::new(), server: false, hash: String::new(), repo: String::new() };
+        let info = ModInfo { stem: "ConvictionX".into(), title: "X".into(), tip: String::new(), server: false, hash: String::new(), repo: String::new(), tr: Default::default() };
         let item = c.items(&[info]).into_iter().find(|i| i.id == "mod:ConvictionX").unwrap();
         fs::write(sys.join("scripts/ConvictionX.asi.disabled"), b"old").unwrap();
         fs::write(sys.join("scripts/ConvictionX.ini"), "[X]\nSpeed=9\n").unwrap();
@@ -431,7 +432,7 @@ mod tests {
         fs::write(sys.join("scripts/ConvictionINI_Echelon.asi.disabled"), b"old").unwrap();
         fs::write(sys.join("scripts/UMDMods/ConvictionINI_AiConfig.ini"), "[A]\nMine=1\n").unwrap();
         let c = Catalog::builtin();
-        let info = ModInfo { stem: "ConvictionINI".into(), title: "INI".into(), tip: String::new(), server: true, hash: String::new(), repo: String::new() };
+        let info = ModInfo { stem: "ConvictionINI".into(), title: "INI".into(), tip: String::new(), server: true, hash: String::new(), repo: String::new(), tr: Default::default() };
         let item = c.items(&[info]).into_iter().find(|i| i.id == "mod:ConvictionINI").unwrap();
         // A template for the override file, as a bare asset mapped into UMDMods.
         let tpl = Item { files: vec![crate::catalog::FileRule { from: "*".into(), to: "scripts/UMDMods/".into() }], ..item.clone() };

@@ -12,6 +12,7 @@ use gpui::{
     Pixels, Point, SharedString, Task, TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
 
+use crate::i18n::{tr, trf};
 use crate::ini::{self, IniFile};
 use crate::mods::{self, Mod};
 use crate::schema::{self, Ctl, Rule};
@@ -22,6 +23,7 @@ mod backups;
 mod coop;
 mod frame;
 mod guard;
+mod lang;
 mod live;
 mod nav;
 mod picker;
@@ -78,6 +80,7 @@ struct ModManager {
     need_game: bool,
     /// The SAVES page is open.
     saves_open: bool,
+    lang: lang::LangMenu,
     /// PROFILES page and the profile list.
     prof: profiles::Profiles,
     /// Bumped on every page switch (restarts the page fade).
@@ -227,6 +230,7 @@ impl ModManager {
             loaded: HashSet::new(),
             need_game: !found,
             saves_open: false,
+            lang: Default::default(),
             prof: Default::default(),
             page_gen: 0,
             fx: HashMap::new(),
@@ -316,11 +320,11 @@ impl ModManager {
                     return;
                 }
                 match game::find_system(&dir) {
-                    None => this.set_error(format!("NO {} IN THAT FOLDER", game::GAME_EXE.to_uppercase())),
+                    None => this.set_error(trf("NO {0} IN THAT FOLDER", &[&game::GAME_EXE.to_uppercase()])),
                     Some(sys) => {
                         let comment = "; The game's src\\system folder (where Conviction_game.exe is).";
                         if let Err(e) = picker::save_setting("Game", "SystemDir", &sys.display().to_string(), comment) {
-                            this.set_error(format!("CAN'T SAVE THE FOLDER: {e}"));
+                            this.set_error(trf("CAN'T SAVE THE FOLDER: {0}", &[&e]));
                         }
                         this.system_dir = sys;
                         this.start(cx);
@@ -469,7 +473,7 @@ impl ModManager {
                 self.rows = schema::rows(&m.name, &f);
                 self.ini = Some(f);
             }
-            Err(_) => self.ini_error = Some("CAN'T READ THIS MOD'S SETTINGS".to_string()),
+            Err(_) => self.ini_error = Some(tr("CAN'T READ THIS MOD'S SETTINGS").to_string()),
         }
     }
 
@@ -499,11 +503,11 @@ impl ModManager {
     /// MOD MENU page.
     fn write_value(&mut self, id: usize, value: String) {
         if !text::valid_value(&value) {
-            self.set_error("THAT VALUE CAN'T BE SAVED");
+            self.set_error(tr("THAT VALUE CAN'T BE SAVED"));
             return;
         }
         if self.lock_reason(id).is_some() {
-            self.set_error("LOCKED RIGHT NOW: HOVER THE LOCK TO SEE WHY");
+            self.set_error(tr("LOCKED RIGHT NOW: HOVER THE LOCK TO SEE WHY"));
             return;
         }
         let Some(mi) = self.mod_of(id) else { return };
@@ -521,7 +525,7 @@ impl ModManager {
             Some(f) => self.refresh_live_rows(f),
         }
         match result {
-            Ok(true) if self.running && !self.applies_live(id) => self.set_status("APPLIES NEXT START"),
+            Ok(true) if self.running && !self.applies_live(id) => self.set_status(tr("APPLIES NEXT START")),
             Ok(_) => {}
             Err(e) => self.set_error(e),
         }
@@ -609,11 +613,11 @@ impl ModManager {
                     self.capture = None;
                     self.write_value(idx, name.clone());
                     if let Some(other) = self.key_used_elsewhere(idx, &name) {
-                        self.set_status(format!("{} IS ALSO {other}", keys::label(&name)));
+                        self.set_status(trf("{0} IS ALSO {1}", &[&keys::label(&name), &other]));
                     }
                 }
                 None => {
-                    self.set_error("THE GAME CAN'T USE THAT KEY");
+                    self.set_error(tr("THE GAME CAN'T USE THAT KEY"));
                     cx.notify();
                     return false;
                 }
@@ -692,9 +696,9 @@ impl ModManager {
         let has_master = self.mods[i].master.is_some();
         // A failed rename is fine when the master already switched it off.
         if self.mods[i].enabled != on && self.mods[i].set_enabled(on).is_err() && (on || !has_master) {
-            self.set_error("COULDN'T SWITCH THIS MOD");
+            self.set_error(tr("COULDN'T SWITCH THIS MOD"));
         } else if self.running && !live {
-            self.set_status("APPLIES NEXT START");
+            self.set_status(tr("APPLIES NEXT START"));
         }
         self.kick(format!("chk{}", self.mods[i].name));
         if self.selected == Some(i) {
@@ -728,7 +732,7 @@ impl ModManager {
         let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else { return };
         let Some(e) = self.edit.as_mut() else { return };
         if !e.t.insert(&text) {
-            self.set_error("SOME CHARACTERS CAN'T BE USED");
+            self.set_error(tr("SOME CHARACTERS CAN'T BE USED"));
         }
     }
 
@@ -760,9 +764,10 @@ impl ModManager {
             return;
         }
         if self.edit.is_none() {
-            let used = if ks.key == "escape" && (self.open_choice.is_some() || self.menu.is_some()) {
+            let used = if ks.key == "escape" && (self.open_choice.is_some() || self.menu.is_some() || self.lang.open) {
                 self.open_choice = None;
                 self.menu = None;
+                self.lang.open = false;
                 true
             } else if ks.key == "escape" && (self.dl.open || self.saves_open || self.prof.open) {
                 self.close_overlay();
@@ -807,7 +812,7 @@ impl ModManager {
             _ => {
                 let Some(ch) = ks.key_char.clone().filter(|_| typing) else { return };
                 if !self.edit.as_mut().unwrap().t.insert(&ch) {
-                    self.set_error("SOME CHARACTERS CAN'T BE USED");
+                    self.set_error(tr("SOME CHARACTERS CAN'T BE USED"));
                 }
             }
         }
@@ -977,7 +982,7 @@ impl ModManager {
                     if game::is_running(&d) {
                         game::stop(&d);
                         if !game::wait_stopped(&d, 15_000) {
-                            return Err("THE GAME DIDN'T CLOSE".to_string());
+                            return Err(tr("THE GAME DIDN'T CLOSE").to_string());
                         }
                         // Give Windows a moment to release the exe and the plugin files.
                         std::thread::sleep(Duration::from_millis(750));
@@ -1021,27 +1026,32 @@ fn save_value(ini: &mut IniFile, mut idx: usize, value: &str) -> Result<bool, &'
         let (sec, key) = (ini.entries[idx].section.clone(), ini.entries[idx].key.clone());
         let same = |e: &ini::Entry| e.section.eq_ignore_ascii_case(&sec) && e.key.eq_ignore_ascii_case(&key);
         let nth = ini.entries[..idx].iter().filter(|e| same(e)).count();
-        let fresh = IniFile::load(&ini.path).map_err(|_| "CAN'T READ THIS MOD'S SETTINGS")?;
+        let fresh = IniFile::load(&ini.path).map_err(|_| tr("CAN'T READ THIS MOD'S SETTINGS"))?;
         let found = fresh.entries.iter().enumerate().filter(|(_, e)| same(e)).nth(nth).map(|(i, _)| i);
         *ini = fresh;
-        idx = found.ok_or("THAT SETTING IS GONE FROM THE FILE")?;
+        idx = found.ok_or(tr("THAT SETTING IS GONE FROM THE FILE"))?;
     }
     if ini.entries[idx].value == value {
         return Ok(false);
     }
     ini.set(idx, value);
-    ini.save().map(|_| true).map_err(|_| "SAVE FAILED")
+    ini.save().map(|_| true).map_err(|_| tr("SAVE FAILED"))
 }
 
 /// Opens the window and runs until it is closed.
 pub fn run(system_dir: PathBuf, found: bool) {
+    lang::startup();
     Application::new().with_assets(view::Assets).run(move |cx: &mut App| {
-        // Zekton is used from the user's installed fonts (its licence does not allow bundling it).
-        let font: SharedString = if cx.text_system().all_font_names().iter().any(|n| n.eq_ignore_ascii_case("Zekton")) {
-            "Zekton".into()
-        } else {
-            "Segoe UI".into()
-        };
+        // Zekton can't be bundled (licence): an installed copy, else the game's own, read from its
+        // archives into memory.
+        let ts = cx.text_system();
+        let mut zekton = ts.all_font_names().iter().any(|n| n.eq_ignore_ascii_case("Zekton"));
+        if !zekton {
+            if let Some(fonts) = crate::gamefont::load(&system_dir) {
+                zekton = ts.add_fonts(fonts.into_iter().map(Into::into).collect()).is_ok();
+            }
+        }
+        let font: SharedString = if zekton { "Zekton".into() } else { "Segoe UI".into() };
         let bounds = Bounds::centered(None, size(px(1320.), px(860.)), cx);
         cx.open_window(
             WindowOptions {

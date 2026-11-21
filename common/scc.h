@@ -168,6 +168,57 @@ inline bool IsFile(const char* path) {
     return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Language of text a mod shows outside the game's own UI (logs stay English)
+// ---------------------------------------------------------------------------------------------
+// Same codes, order and rule as the mod manager (manager/src/i18n.rs): the language picked there
+// (<system>\.sccmodmanager\language), else Windows' UI language, else English. Text drawn by the
+// game itself uses the game's own localization instead, whose fonts cover its language.
+enum { kLangCount = 12 };
+inline const char* const kLangCodes[kLangCount] = {"en", "fr", "it", "de", "es", "nb", "nl", "sv", "da", "ru", "uk", "zh"};
+
+inline int LangFromId(LANGID id) {
+    const WORD sub = id >> 10;
+    switch (id & 0x3FF) {
+    case 0x0C: return 1;   // fr
+    case 0x10: return 2;   // it
+    case 0x07: return 3;   // de
+    case 0x0A: return 4;   // es
+    case 0x14: return 5;   // nb (and Nynorsk)
+    case 0x13: return 6;   // nl
+    case 0x1D: return 7;   // sv
+    case 0x06: return 8;   // da
+    case 0x19: return 9;   // ru
+    case 0x22: return 10;  // uk
+    case 0x04: return sub == 0x02 || sub == 0x04 ? 11 : 0;  // simplified Chinese only
+    default: return 0;
+    }
+}
+
+// Index into kLangCodes; read once (the manager's choice applies from the next game start).
+inline int Language() {
+    static int lang = -1;
+    if (lang >= 0) return lang;
+    lang = LangFromId(GetUserDefaultUILanguage());
+    char path[MAX_PATH];
+    ExeDir(path, MAX_PATH);
+    strcat_s(path, "\\.sccmodmanager\\language");
+    if (FILE* f = _fsopen(path, "r", _SH_DENYNO)) {
+        char code[8] = {};
+        fgets(code, sizeof(code), f);
+        fclose(f);
+        for (int i = 0; i < kLangCount; ++i)
+            if (_strnicmp(code, kLangCodes[i], 2) == 0) lang = i;
+    }
+    return lang;
+}
+
+// row[Language()] (UTF-8), or row[0] when that one is missing.
+inline const char* Pick(const char* const (&row)[kLangCount]) {
+    const char* s = row[Language()];
+    return s && *s ? s : row[0];
+}
+
 // Fusion Fix installed (scripts\ or next to the exe) or loaded.
 inline bool FusionFixPresent() {
     if (GetModuleHandleA("SplinterCellConviction.FusionFix.asi")) return true;

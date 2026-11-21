@@ -49,27 +49,27 @@ pub fn read(name: &str, bytes: &[u8]) -> Result<Vec<File>, String> {
         unzip(bytes)
     } else if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
         let mut tar = Vec::new();
-        flate2::read::MultiGzDecoder::new(bytes).read_to_end(&mut tar).map_err(|e| format!("bad gzip: {e}"))?;
+        flate2::read::MultiGzDecoder::new(bytes).read_to_end(&mut tar).map_err(|e| crate::i18n::trf("bad gzip: {0}", &[&e]))?;
         untar(&tar)
     } else {
         // A bare file (e.g. a single DLL release asset).
         let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
-        Ok(vec![File { path: clean_path(base).ok_or("bad file name")?, data: bytes.to_vec() }])
+        Ok(vec![File { path: clean_path(base).ok_or(crate::i18n::tr("bad file name"))?, data: bytes.to_vec() }])
     }
 }
 
 pub fn unzip(b: &[u8]) -> Result<Vec<File>, String> {
     const EOCD: &[u8] = b"PK\x05\x06";
     let start = b.len().saturating_sub(22 + 65535);
-    let eocd = (start..b.len().saturating_sub(21)).rev().find(|&i| &b[i..i + 4] == EOCD).ok_or("not a zip file")?;
-    let count = u16le(b, eocd + 10).ok_or("truncated zip")?;
-    let mut at = u32le(b, eocd + 16).ok_or("truncated zip")?;
+    let eocd = (start..b.len().saturating_sub(21)).rev().find(|&i| &b[i..i + 4] == EOCD).ok_or(crate::i18n::tr("not a zip file"))?;
+    let count = u16le(b, eocd + 10).ok_or(crate::i18n::tr("truncated zip"))?;
+    let mut at = u32le(b, eocd + 16).ok_or(crate::i18n::tr("truncated zip"))?;
     if at == 0xFFFF_FFFF {
-        return Err("zip64 archives are not supported".into());
+        return Err(crate::i18n::tr("zip64 archives are not supported").into());
     }
     let mut out = Vec::new();
     for _ in 0..count {
-        let bad = || "corrupt zip directory".to_string();
+        let bad = || crate::i18n::tr("corrupt zip directory").to_string();
         if b.get(at..at + 4) != Some(b"PK\x01\x02") {
             return Err(bad());
         }
@@ -88,9 +88,9 @@ pub fn unzip(b: &[u8]) -> Result<Vec<File>, String> {
             continue;
         }
         if flags & 1 != 0 {
-            return Err(format!("{name} is encrypted"));
+            return Err(crate::i18n::trf("{0} is encrypted", &[&name]));
         }
-        let Some(path) = clean_path(&name) else { return Err(format!("unsafe path in zip: {name}")) };
+        let Some(path) = clean_path(&name) else { return Err(crate::i18n::trf("unsafe path in zip: {0}", &[&name])) };
         if b.get(local..local + 4) != Some(b"PK\x03\x04") {
             return Err(bad());
         }
@@ -103,12 +103,12 @@ pub fn unzip(b: &[u8]) -> Result<Vec<File>, String> {
                 flate2::read::DeflateDecoder::new(raw).read_to_end(&mut v).map_err(|e| format!("{name}: {e}"))?;
                 v
             }
-            m => return Err(format!("{name}: compression method {m} is not supported")),
+            m => return Err(crate::i18n::trf("{0}: compression method {1} is not supported", &[&name, &m])),
         };
         let mut h = flate2::Crc::new();
         h.update(&data);
         if data.len() != usize_ || h.sum() != crc {
-            return Err(format!("{name} is damaged (checksum)"));
+            return Err(crate::i18n::trf("{0} is damaged (checksum)", &[&name]));
         }
         out.push(File { path, data });
     }
@@ -135,7 +135,7 @@ pub fn untar(b: &[u8]) -> Result<Vec<File>, String> {
         }
         let size = octal(&h[124..136]);
         let kind = h[156];
-        let data = b.get(at + 512..at + 512 + size).ok_or("truncated tar")?;
+        let data = b.get(at + 512..at + 512 + size).ok_or(crate::i18n::tr("truncated tar"))?;
         at += 512 + size.div_ceil(512) * 512;
         let mut name = cstr(&h[0..100]);
         if &h[257..262] == b"ustar" {
@@ -158,7 +158,7 @@ pub fn untar(b: &[u8]) -> Result<Vec<File>, String> {
             }
             b'0' | 0 | b'7' => {
                 let name = long_name.take().unwrap_or(name);
-                let Some(path) = clean_path(&name) else { return Err(format!("unsafe path in tar: {name}")) };
+                let Some(path) = clean_path(&name) else { return Err(crate::i18n::trf("unsafe path in tar: {0}", &[&name])) };
                 out.push(File { path, data: data.to_vec() });
             }
             _ => long_name = None, // directories, links, global headers

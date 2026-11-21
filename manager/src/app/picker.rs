@@ -16,6 +16,7 @@ use super::view::*;
 use super::ModManager;
 use crate::catalog::{self, Catalog, Item, Kind, ModInfo};
 use crate::github::{Client, Release};
+use crate::i18n::{tr, trf};
 use crate::install::{self, State};
 
 /// Re-fetch release lists after this long (the picker re-opening also refreshes when stale).
@@ -114,7 +115,7 @@ fn add_setting(text: &str, section: &str, key: &str, value: &str, comment: &str)
 /// Sets `key` in `section` of SCCModManager.ini. A key that isn't there yet is added with `comment`
 /// above it, at the end of that section (a new one at the end of the file if there is none).
 pub(super) fn save_setting(section: &str, key: &str, value: &str, comment: &str) -> Result<(), String> {
-    let p = settings_path().ok_or("NO EXE FOLDER")?;
+    let p = settings_path().ok_or(tr("NO EXE FOLDER"))?;
     let text = std::fs::read_to_string(&p).unwrap_or_default();
     let mut f = crate::ini::IniFile::parse(p.clone(), &text, None);
     if let Some(i) = f.entries.iter().position(|e| e.section.eq_ignore_ascii_case(section) && e.key.eq_ignore_ascii_case(key)) {
@@ -126,6 +127,13 @@ pub(super) fn save_setting(section: &str, key: &str, value: &str, comment: &str)
 }
 
 impl Downloads {
+    /// Rebuilds the rows in the chosen language.
+    pub fn relocalize(&mut self) {
+        let sel = self.items.get(self.selected).map(|i| i.id.clone());
+        self.items = self.catalog.items(&self.mods);
+        self.selected = sel.and_then(|s| self.items.iter().position(|i| i.id == s)).unwrap_or(0);
+    }
+
     pub fn new(system: &Path) -> Self {
         let catalog = Catalog::builtin();
         let items = catalog.items(&[]);
@@ -185,7 +193,7 @@ impl Downloads {
                         let upd = latest.filter(|(_, a)| a.id != t.asset_id && !same_build).map(|(r, _)| r.tag.clone());
                         (Some(t.version.clone()), upd)
                     }
-                    _ if present => (Some(if same_build { "SAME AS LATEST".into() } else { "LOCAL BUILD".into() }), None),
+                    _ if present => (Some(if same_build { tr("SAME AS LATEST").into() } else { tr("LOCAL BUILD").into() }), None),
                     _ => (None, None),
                 }
             }
@@ -198,7 +206,7 @@ impl Downloads {
                             .map(|(r, _)| r.tag.clone());
                         (Some(t.version.clone()), upd)
                     }
-                    None => (install::detect(system, item).map(|_| "INSTALLED".into()), None),
+                    None => (install::detect(system, item).map(|_| tr("INSTALLED").into()), None),
                 }
             }
         }
@@ -237,7 +245,7 @@ fn fetch_all(client: &Client, catalog: &Catalog, system: &Path) -> Fetched {
         if let Some(a) = rels.iter().filter(|r| !r.prerelease).chain(rels.iter()).find_map(|r| r.assets.iter().find(|a| a.name == cat.mods.manifest)) {
             match client.download(a, &mut |_, _| true).and_then(|b| serde_json::from_slice::<Vec<ModInfo>>(&b).map_err(|e| e.to_string())) {
                 Ok(m) => out.mods = Some(m),
-                Err(e) => out.errors.push(format!("MODS LIST: {e}")),
+                Err(e) => out.errors.push(trf("MODS LIST: {0}", &[&e])),
             }
         }
     }
@@ -315,7 +323,7 @@ impl ModManager {
         let Some(item) = self.dl.items.get(item_idx).cloned() else { return };
         let menu = item.kind == Kind::Menu;
         if self.running && !menu {
-            self.set_error("STOP THE GAME FIRST");
+            self.set_error(tr("STOP THE GAME FIRST"));
             return;
         }
         let versions = self.dl.versions(&item);
@@ -324,7 +332,7 @@ impl ModManager {
             None => versions.iter().find(|(r, _)| !r.prerelease).or(versions.first()).copied(),
         };
         let Some((release, asset)) = pick.map(|(r, a)| (r.clone(), a.clone())) else {
-            self.set_error("NO DOWNLOAD FOR THAT VERSION");
+            self.set_error(tr("NO DOWNLOAD FOR THAT VERSION"));
             return;
         };
         let job = Job {
@@ -332,11 +340,11 @@ impl ModManager {
             done: Arc::new(AtomicU64::new(0)),
             total: Arc::new(AtomicU64::new(asset.size)),
             cancel: Arc::new(AtomicBool::new(false)),
-            what: "DOWNLOADING",
+            what: tr("DOWNLOADING"),
         };
         let (done, total, cancel) = (job.done.clone(), job.total.clone(), job.cancel.clone());
         self.dl.job = Some(job);
-        self.set_status(format!("DOWNLOADING {} {}", item.title, release.tag.to_uppercase()));
+        self.set_status(trf("DOWNLOADING {0} {1}", &[&item.title, &release.tag.to_uppercase()]));
         let client = self.dl.client.clone();
         let system = self.system_dir.clone();
         let paths = self.save_paths.clone();
@@ -389,7 +397,7 @@ impl ModManager {
 
     pub(super) fn remove_item(&mut self, item_idx: usize) {
         if self.running {
-            self.set_error("STOP THE GAME FIRST");
+            self.set_error(tr("STOP THE GAME FIRST"));
             return;
         }
         let Some(item) = self.dl.items.get(item_idx).cloned() else { return };
@@ -448,27 +456,27 @@ impl ModManager {
 
     fn paste_token(&mut self, cx: &mut Context<Self>) {
         let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()).map(|t| t.trim().to_string()) else {
-            self.set_error("THE CLIPBOARD IS EMPTY");
+            self.set_error(tr("THE CLIPBOARD IS EMPTY"));
             return;
         };
         if t.len() < 20 || t.contains(char::is_whitespace) {
-            self.set_error("THAT DOESN'T LOOK LIKE A GITHUB TOKEN");
+            self.set_error(tr("THAT DOESN'T LOOK LIKE A GITHUB TOKEN"));
             return;
         }
         match save_token(&t) {
             Ok(()) => {
                 self.dl.client.token = Some(t);
-                self.set_status("TOKEN SAVED");
+                self.set_status(tr("TOKEN SAVED"));
                 self.refresh_downloads(cx);
             }
-            Err(e) => self.set_error(format!("CAN'T SAVE THE TOKEN: {e}")),
+            Err(e) => self.set_error(trf("CAN'T SAVE THE TOKEN: {0}", &[&e])),
         }
     }
 
     fn forget_token(&mut self, cx: &mut Context<Self>) {
         let _ = save_token("");
         self.dl.client.token = None;
-        self.set_status("TOKEN REMOVED");
+        self.set_status(tr("TOKEN REMOVED"));
         self.refresh_downloads(cx);
     }
 
@@ -492,7 +500,7 @@ impl ModManager {
             .text_color(c(if open || self.kb_is("downloads-open") { TEXT } else { MUTED }))
             .hover(|s| s.border_color(c(LINE)).text_color(c(TEXT)))
             .child(div().text_size(px(28.)).line_height(px(28.)).child("+"))
-            .when(n > 0, |d| d.child(div().px(px(6.)).bg(c(RED)).text_color(c(TEXT)).text_size(px(14.)).child(format!("{n} UPDATE{}", if n == 1 { "" } else { "S" }))));
+            .when(n > 0, |d| d.child(div().px(px(6.)).bg(c(RED)).text_color(c(TEXT)).text_size(px(14.)).child(if n == 1 { trf("{0} UPDATE", &[&n]) } else { trf("{0} UPDATES", &[&n]) })));
         let el = self.nav("downloads-open", el, cx, move |this, window, cx| {
             if this.dl.open && !this.saves_open && !this.prof.open {
                 this.close_overlay();
@@ -501,7 +509,7 @@ impl ModManager {
                 this.focus_key(&format!("dl-{}", this.dl.selected), window, cx);
             }
         });
-        Self::tipped("downloads-open", "Download mods, tools and updates from their GitHub releases.", el, cx)
+        Self::tipped("downloads-open", tr("Download mods, tools and updates from their GitHub releases."), el, cx)
     }
 
     fn badge(text: impl Into<SharedString>, color: u32) -> impl IntoElement {
@@ -513,7 +521,7 @@ impl ModManager {
         let selected = self.dl.selected == i;
         let (have, upd) = self.dl.status(&self.system_dir, item);
         let right: AnyElement = match (&upd, &have) {
-            (Some(_), _) => Self::badge("UPDATE", TEXT).into_any_element(),
+            (Some(_), _) => Self::badge(tr("UPDATE"), TEXT).into_any_element(),
             (None, Some(v)) => Self::badge(v.to_uppercase(), if selected { TEXT } else { MUTED }).into_any_element(),
             (None, None) => div().into_any_element(),
         };
@@ -601,21 +609,20 @@ impl ModManager {
                 panel = panel.child(div().text_color(c(ERROR)).child(e.clone()));
                 shown_error = Some(e.clone());
             }
-            Some(Fetch::Ready(_)) if versions.is_empty() => panel = panel.child(div().text_color(c(MUTED)).child("NO DOWNLOAD FOR THIS YET")),
+            Some(Fetch::Ready(_)) if versions.is_empty() => panel = panel.child(div().text_color(c(MUTED)).child(tr("NO DOWNLOAD FOR THIS YET"))),
             Some(Fetch::Ready(_)) => {
                 let mut chips = div().flex().flex_col();
                 for (vi, (r, a)) in versions.iter().take(VERSIONS_SHOWN).enumerate() {
                     let on = chosen.as_deref() == Some(r.tag.as_str());
                     let here = installed_tag.as_deref().is_some_and(|t| t.eq_ignore_ascii_case(&r.tag));
                     let tag = r.tag.clone();
-                    let label = format!("{}{}", r.tag.to_uppercase(), if r.prerelease { " (TEST)" } else { "" });
-                    let tip = crate::schema::intern(&format!(
-                        "{}Released {} · {} · {:.1} MB",
-                        if here { "Installed. " } else { "" },
-                        r.date,
-                        a.name,
-                        a.size as f64 / 1_048_576.
-                    ));
+                    let label = if r.prerelease { trf("{0} (TEST)", &[&r.tag.to_uppercase()]) } else { r.tag.to_uppercase() };
+                    let size = format!("{:.1}", a.size as f64 / 1_048_576.);
+                    let tip = crate::schema::intern(&if here {
+                        trf("Installed. Released {0} · {1} · {2} MB", &[&r.date, &a.name, &size])
+                    } else {
+                        trf("Released {0} · {1} · {2} MB", &[&r.date, &a.name, &size])
+                    });
                     let group = SharedString::from(format!("ver-g{vi}"));
                     let vkey = format!("ver:{vi}");
                     let lit = self.kb_is(&vkey);
@@ -631,7 +638,7 @@ impl ModManager {
                         .when(!on && !lit, |d| d.text_color(c(MUTED)).hover(|s| s.text_color(c(TEXT))))
                         .child(self.mark(&group, "ver", on, true, lit))
                         .child(label)
-                        .when(here, |d| d.child(div().text_size(px(13.)).text_color(c(GREEN)).child("INSTALLED")));
+                        .when(here, |d| d.child(div().text_size(px(13.)).text_color(c(GREEN)).child(tr("INSTALLED"))));
                     let chip = self.nav(vkey, chip, cx, move |this, _, _| {
                         this.dl.version = Some(tag.clone());
                         this.kick("ver");
@@ -644,11 +651,11 @@ impl ModManager {
 
         // Actions.
         let label = match (&item.kind, &chosen) {
-            (_, None) => "INSTALL".to_string(),
-            (Kind::Menu, Some(t)) => format!("UPDATE TO {} AND RESTART", t.to_uppercase()),
-            (_, Some(t)) if installed_tag.as_deref() == Some(t) => format!("REINSTALL {}", t.to_uppercase()),
-            (_, Some(t)) if have.is_some() => format!("INSTALL {} OVER IT", t.to_uppercase()),
-            (_, Some(t)) => format!("INSTALL {}", t.to_uppercase()),
+            (_, None) => tr("INSTALL").to_string(),
+            (Kind::Menu, Some(t)) => trf("UPDATE TO {0} AND RESTART", &[&t.to_uppercase()]),
+            (_, Some(t)) if installed_tag.as_deref() == Some(t) => trf("REINSTALL {0}", &[&t.to_uppercase()]),
+            (_, Some(t)) if have.is_some() => trf("INSTALL {0} OVER IT", &[&t.to_uppercase()]),
+            (_, Some(t)) => trf("INSTALL {0}", &[&t.to_uppercase()]),
         };
         let menu_same = item.kind == Kind::Menu && chosen.as_deref().is_some_and(|t| !catalog::newer(t, env!("CARGO_PKG_VERSION")) && !catalog::newer(env!("CARGO_PKG_VERSION"), t));
         let can_install = chosen.is_some() && !busy && !menu_same && (item.kind == Kind::Menu || !self.running);
@@ -657,11 +664,11 @@ impl ModManager {
             this.install_item(i, tag.clone(), cx)
         }));
         if tracked && item.kind != Kind::Menu {
-            actions = actions.child(self.action_button("dl-remove", "REMOVE".into(), !busy && !self.running, false, cx, move |this, _, _| this.remove_item(i)));
+            actions = actions.child(self.action_button("dl-remove", tr("REMOVE").into(), !busy && !self.running, false, cx, move |this, _, _| this.remove_item(i)));
         }
         panel = panel.child(actions);
         if self.running && item.kind != Kind::Menu {
-            panel = panel.child(div().text_size(px(15.)).text_color(c(MUTED)).child("CLOSE THE GAME TO INSTALL OR REMOVE"));
+            panel = panel.child(div().text_size(px(15.)).text_color(c(MUTED)).child(tr("CLOSE THE GAME TO INSTALL OR REMOVE")));
         }
 
         // Progress.
@@ -677,11 +684,11 @@ impl ModManager {
                         .bg(c(ROW))
                         .child(div().h_full().w(gpui::relative(frac)).bg(c(RED))),
                 )
-                .child(div().flex().justify_between().text_size(px(15.)).text_color(c(MUTED)).child(format!(
-                    "{} {:.1} / {:.1} MB",
-                    j.what,
-                    done as f64 / 1_048_576.,
-                    total as f64 / 1_048_576.
+                .child(div().flex().justify_between().text_size(px(15.)).text_color(c(MUTED)).child(trf(
+                    "{0} {1} / {2} MB",
+                    &[&j.what,
+                    &format!("{:.1}", done as f64 / 1_048_576.),
+                    &format!("{:.1}", total as f64 / 1_048_576.)]
                 )).child(
                     self.nav(
                         "dl-cancel",
@@ -690,7 +697,7 @@ impl ModManager {
                             .cursor_pointer()
                             .when(self.kb_is("dl-cancel"), |d| d.text_color(c(TEXT)))
                             .hover(|s| s.text_color(c(TEXT)))
-                            .child("CANCEL"),
+                            .child(tr("CANCEL")),
                         cx,
                         |this, _, _| {
                             if let Some(j) = &this.dl.job {
@@ -730,10 +737,10 @@ impl ModManager {
             .when(!d.loading, |el| el.cursor_pointer().hover(|s| s.bg(c(ROW_HOVER))))
             .child(icon);
         let refresh = if d.loading { refresh } else { self.nav("dl-refresh", refresh, cx, |this, _, cx| this.refresh_downloads(cx)) };
-        let refresh = Self::tipped("dl-refresh", if d.loading { "Checking GitHub..." } else { "Check GitHub again." }, refresh, cx);
+        let refresh = Self::tipped("dl-refresh", if d.loading { tr("Checking GitHub...") } else { tr("Check GitHub again.") }, refresh, cx);
         let mut row = div().flex().gap(px(6.)).mt(px(8.)).pr(px(6.)).justify_end();
         if n > 0 {
-            let all = self.action_button("dl-update-all", format!("UPDATE ALL ({n})"), d.job.is_none() && !self.running, true, cx, |this, _, cx| this.update_all(cx));
+            let all = self.action_button("dl-update-all", trf("UPDATE ALL ({0})", &[&n]), d.job.is_none() && !self.running, true, cx, |this, _, cx| this.update_all(cx));
             row = row.child(all.flex_1().justify_center());
         }
         row.child(refresh)
@@ -770,14 +777,14 @@ impl ModManager {
         }));
         let (item, shown_error) = self.render_detail(cx);
         detail = detail.child(item);
-        let own_failed = d.errors.iter().any(|e| e.contains(&self.dl.catalog.repo) || e.contains("TOKEN"));
+        let own_failed = d.errors.iter().any(|e| e.contains(&self.dl.catalog.repo) || e.contains("TOKEN") || [tr("GITHUB TOKEN REJECTED"), tr("GITHUB RATE LIMIT: TRY AGAIN LATER OR ADD A TOKEN")].iter().any(|t| e.contains(t)));
         if own_failed || d.client.token.is_some() {
-            let paste_tip = "Copy a GitHub token with read access to the repo's releases, then press this. It is kept in SCCModManager.ini next to this program.";
+            let paste_tip = tr("Copy a GitHub token with read access to the repo's releases, then press this. It is kept in SCCModManager.ini next to this program.");
             let mut row = div().flex().gap(px(8.)).mt(px(24.));
-            let paste = self.action_button("dl-token", "PASTE GITHUB TOKEN".into(), true, false, cx, |this, _, cx| this.paste_token(cx));
+            let paste = self.action_button("dl-token", tr("PASTE GITHUB TOKEN").into(), true, false, cx, |this, _, cx| this.paste_token(cx));
             row = row.child(Self::tipped("dl-token", paste_tip, paste, cx));
             if d.client.token.is_some() {
-                row = row.child(self.action_button("dl-token-forget", "FORGET TOKEN".into(), true, false, cx, |this, _, cx| this.forget_token(cx)));
+                row = row.child(self.action_button("dl-token-forget", tr("FORGET TOKEN").into(), true, false, cx, |this, _, cx| this.forget_token(cx)));
             }
             detail = detail.child(row);
         }

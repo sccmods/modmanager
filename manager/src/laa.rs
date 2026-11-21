@@ -109,7 +109,7 @@ fn replace(to: &Path, data: &[u8]) -> Result<(), String> {
     if r.is_err() {
         let _ = fs::remove_file(&tmp);
     }
-    r.map_err(|e| if in_use(&e) { "ANOTHER PROGRAM HAS IT OPEN".to_string() } else { e.to_string().to_uppercase() })
+    r.map_err(|e| if in_use(&e) { crate::i18n::tr("ANOTHER PROGRAM HAS IT OPEN").to_string() } else { e.to_string().to_uppercase() })
 }
 
 /// The game exe's flag now.
@@ -122,27 +122,27 @@ fn state(system_dir: &Path) -> State {
 /// same exe unpatched. Returns the state after.
 pub fn apply(system_dir: &Path, on: bool) -> Result<State, String> {
     let path = exe(system_dir);
-    let b = fs::read(&path).map_err(|e| format!("CAN'T READ THE GAME EXE: {}", e.to_string().to_uppercase()))?;
+    let b = fs::read(&path).map_err(|e| crate::i18n::trf("CAN'T READ THE GAME EXE: {0}", &[&e.to_string().to_uppercase()]))?;
     let now = state_of(&b);
     if now == State::Unknown || (now == State::On) == on {
         return Ok(now);
     }
     if game::is_running(system_dir) {
-        return Err("CLOSE THE GAME TO CHANGE 4 GB MEMORY".into());
+        return Err(crate::i18n::tr("CLOSE THE GAME TO CHANGE 4 GB MEMORY").into());
     }
     let backup = system_dir.join(BACKUP);
-    let fail = |e: String| format!("CAN'T CHANGE THE GAME EXE: {e}");
+    let fail = |e: String| crate::i18n::trf("CAN'T CHANGE THE GAME EXE: {0}", &[&e]);
     if on {
         if !backup.exists() {
             replace(&backup, &b).map_err(fail)?;
         }
-        replace(&path, &with_flag(&b, true).ok_or("NOT THE RETAIL EXE")?).map_err(fail)?;
+        replace(&path, &with_flag(&b, true).ok_or(crate::i18n::tr("NOT THE RETAIL EXE"))?).map_err(fail)?;
         return Ok(State::On);
     }
     let orig = fs::read(&backup).ok().filter(|o| o.len() == b.len() && state_of(o) == State::Off);
     let data = match orig {
         Some(o) => o,
-        None => with_flag(&b, false).ok_or("NOT THE RETAIL EXE")?,
+        None => with_flag(&b, false).ok_or(crate::i18n::tr("NOT THE RETAIL EXE"))?,
     };
     replace(&path, &data).map_err(fail)?;
     Ok(State::Off)

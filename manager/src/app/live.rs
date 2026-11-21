@@ -14,6 +14,7 @@ use std::time::SystemTime;
 
 use gpui::{canvas, div, prelude::*, px, relative, AnyElement, Bounds, Context, MouseButton, MouseDownEvent, Pixels, ScrollWheelEvent, SharedString};
 
+use crate::i18n::{tr, trf};
 use crate::ini::Entry;
 use crate::mods::Mod;
 
@@ -302,16 +303,16 @@ impl ModManager {
     pub(super) fn lock_reason_for(&self, m: &Mod, ini: &IniFile, e: &Entry) -> Option<&'static str> {
         let st = self.live.status.as_ref().filter(|_| self.running)?;
         if st.role != Role::Solo && schema::solo(ini, e) {
-            return Some("Only works outside co-op, so it's switched off in this co-op session.");
+            return Some(tr("Only works outside co-op, so it's switched off in this co-op session."));
         }
         if !m.server || !schema::synced(ini, e) {
             return None;
         }
         if st.locked {
-            return Some("Locked until the co-op match ends: both players must keep the same value.");
+            return Some(tr("Locked until the co-op match ends: both players must keep the same value."));
         }
         if st.role == Role::Guest && st.host_settings.iter().any(|s| s.eq_ignore_ascii_case(&m.name)) {
-            return Some("The co-op host decides this one. Shown is the host's value.");
+            return Some(tr("The co-op host decides this one. Shown is the host's value."));
         }
         None
     }
@@ -358,6 +359,7 @@ impl ModManager {
         let Some(b) = self.live.tracks.borrow().get(&id).copied() else { return };
         let w = f32::from(b.size.width).max(1.);
         let t = ((f32::from(x) - f32::from(b.origin.x)) / w).clamp(0., 1.) as f64;
+        let t = if crate::i18n::rtl() { 1. - t } else { t }; // fills from the right
         let like = self.value_of(id).unwrap_or_default();
         self.live.drag = Some((id, slider_value(lo + t * (hi - lo), lo, hi, like.trim())));
     }
@@ -386,7 +388,7 @@ impl ModManager {
             .cursor_pointer()
             .child(self.row_bg("live-open", on))
             .on_mouse_down(MouseButton::Left, Self::press(cx, |this, _, _| this.open_live()))
-            .child(div().relative().child("MOD MENU"));
+            .child(div().relative().child(tr("MOD MENU")));
         let acts = super::nav::Acts {
             press: Some(Rc::new(|this: &mut Self, window: &mut gpui::Window, cx: &mut Context<Self>| {
                 if !this.live.open {
@@ -398,7 +400,7 @@ impl ModManager {
             ..Default::default()
         };
         let el = self.nav_keys("live-open", el, cx, acts);
-        self.hov("live-open", "Every setting you can change while playing, from all your mods, on one page.", el, cx)
+        self.hov("live-open", tr("Every setting you can change while playing, from all your mods, on one page."), el, cx)
     }
 
     /// Lines at the top of the page, only when they change what you can do: saving doesn't
@@ -409,13 +411,13 @@ impl ModManager {
             return out;
         }
         match &self.live.status {
-            None => out.push(("CHANGES APPLY NEXT START: LIVE CHANGES NEED THE LIVE SETTINGS & CO-OP SYNC MOD".to_string(), ERROR)),
-            Some(s) if !s.live => out.push(("LIVE SETTINGS ARE SWITCHED OFF: CHANGES APPLY NEXT START".to_string(), ERROR)),
+            None => out.push((tr("CHANGES APPLY NEXT START: LIVE CHANGES NEED THE LIVE SETTINGS & CO-OP SYNC MOD").to_string(), ERROR)),
+            Some(s) if !s.live => out.push((tr("LIVE SETTINGS ARE SWITCHED OFF: CHANGES APPLY NEXT START").to_string(), ERROR)),
             Some(s) => {
                 if s.locked {
-                    out.push(("CO-OP MATCH: SHARED SETTINGS ARE LOCKED UNTIL IT ENDS".to_string(), RED_HOVER));
+                    out.push((tr("CO-OP MATCH: SHARED SETTINGS ARE LOCKED UNTIL IT ENDS").to_string(), RED_HOVER));
                 } else if s.role == Role::Guest && !s.host_settings.is_empty() {
-                    out.push(("CO-OP GUEST: THE HOST DECIDES THE SHARED SETTINGS".to_string(), RED_HOVER));
+                    out.push((tr("CO-OP GUEST: THE HOST DECIDES THE SHARED SETTINGS").to_string(), RED_HOVER));
                 }
                 if !s.restart.is_empty() {
                     let names: Vec<String> = s
@@ -423,7 +425,7 @@ impl ModManager {
                         .iter()
                         .map(|r| self.mods.iter().find(|m| m.name.eq_ignore_ascii_case(r)).map(|m| m.title.clone()).unwrap_or_else(|| r.to_uppercase()))
                         .collect();
-                    out.push((format!("RESTART THE GAME TO USE THE HOST'S SETTINGS FOR {}", names.join(", ")), RED_HOVER));
+                    out.push((trf("RESTART THE GAME TO USE THE HOST'S SETTINGS FOR {0}", &[&names.join(", ")]), RED_HOVER));
                 }
             }
         }
@@ -461,6 +463,8 @@ impl ModManager {
                         div()
                             .relative()
                             .size_full()
+                            .flex()
+                            .mirror()
                             .bg(c(BOX_IN))
                             .child(div().h_full().w(relative(t)).bg(c(BAR_ON)))
                             .child(canvas(move |b, _, _| { tracks.borrow_mut().insert(id, b); }, |_, _, _, _| {}).absolute().size_full()),
@@ -491,13 +495,13 @@ impl ModManager {
         });
         let track = self.nav_keys(key, track, cx, super::nav::Acts { adjust: Some(adjust), ..Default::default() });
         let field = div().w(px(200.)).flex_shrink_0().flex().child(self.value_field(id, rule, &shown, cx));
-        div().flex_1().min_w(px(0.)).flex().items_center().gap(px(14.)).child(track).child(field).into_any_element()
+        div().flex_1().min_w(px(0.)).flex().mirror().items_center().gap(px(14.)).child(track).child(field).into_any_element()
     }
 
     /// A setting that can't be changed now: its value (the host's, as a guest) and a lock.
     pub(super) fn locked_value(&self, id: usize, rule: &Rule, value: &str, why: &'static str, cx: &mut Context<Self>) -> AnyElement {
         let text = match rule.ctl {
-            Ctl::Switch => (if value.trim() == "1" { "ON" } else { "OFF" }).to_string(),
+            Ctl::Switch => (if value.trim() == "1" { tr("ON") } else { tr("OFF") }).to_string(),
             Ctl::Key if !matches!(value.trim().to_ascii_lowercase().as_str(), "" | "0" | "none") => crate::keys::label(value.trim()),
             _ => {
                 let (t, _) = schema::shown_value(rule, value);
@@ -515,11 +519,12 @@ impl ModManager {
             .border_color(c(RED))
             .text_size(px(14.))
             .text_color(c(TEXT))
-            .child("LOCKED");
+            .child(tr("LOCKED"));
         div()
             .flex_1()
             .min_w(px(0.))
             .flex()
+            .mirror()
             .items_center()
             .gap(px(12.))
             .child(div().flex_1().min_w(px(0.)).truncate().text_size(px(18.)).text_color(c(MUTED)).child(text))
@@ -557,6 +562,7 @@ impl ModManager {
         let title = div()
             .id(("live-title", f))
             .flex()
+            .mirror()
             .items_center()
             .gap(px(10.))
             .min_w_0()
@@ -572,6 +578,7 @@ impl ModManager {
         let card = div().flex().flex_col().flex_shrink_0().child(
             div()
                 .flex()
+                .mirror()
                 .items_center()
                 .gap(px(4.))
                 .when(!first, |d| d.mt(px(14.)))
@@ -597,6 +604,7 @@ impl ModManager {
                     .id(("row", id))
                     .relative()
                     .flex()
+                    .mirror()
                     .flex_shrink_0()
                     .items_center()
                     .gap(px(14.))
@@ -605,7 +613,7 @@ impl ModManager {
                     .mb(px(3.))
                     .child(self.row_wide(id))
                     .child(div().w(relative(0.42)).flex_shrink_0().text_size(px(19.)).child(schema::label(&rule, en)))
-                    .child(div().flex_1().min_w(px(0.)).flex().child(self.value_control(id, &rule, &en.value, cx)));
+                    .child(div().flex_1().min_w(px(0.)).flex().mirror().child(self.value_control(id, &rule, &en.value, cx)));
                 Self::tipped(SharedString::from(format!("row-{id}")), self.row_tip(id, &rule), row, cx).into_any_element()
             }));
             if let (Ctl::Choice(opts), true) = (rule.ctl, self.open_choice == Some(id)) {
@@ -639,8 +647,8 @@ impl ModManager {
             .min_w(px(0.))
             .h_full()
             .overflow_y_scroll()
-            .track_scroll(&self.page_scroll.handle)
-            .pl(px(18.));
+            .track_scroll(&self.page_scroll.handle);
+        let outer = if crate::i18n::rtl() { outer.pr(px(18.)) } else { outer.pl(px(18.)) };
         let top = self.live_top(cx);
         let banner = self.live_banner();
         let flush = top.is_none() && banner.is_empty();
@@ -649,6 +657,7 @@ impl ModManager {
             panel = panel.child(
                 div()
                     .flex()
+                    .mirror()
                     .items_center()
                     .gap(px(8.))
                     .mb(px(6.))
@@ -659,7 +668,7 @@ impl ModManager {
             );
         }
         if self.live.files.is_empty() {
-            panel = panel.child(div().text_size(px(18.)).text_color(c(MUTED)).child("NO SWITCHED-ON MOD HAS SETTINGS THAT CHANGE WHILE YOU PLAY"));
+            panel = panel.child(div().text_size(px(18.)).text_color(c(MUTED)).child(tr("NO SWITCHED-ON MOD HAS SETTINGS THAT CHANGE WHILE YOU PLAY")));
         }
         let mut first = flush;
         for f in (0..self.live.files.len()).filter(|&f| self.mod_shown(self.live.files[f].m)) {

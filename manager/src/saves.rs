@@ -13,6 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::i18n::{tr, trf};
 use crate::ini::IniFile;
 use crate::install::{write_atomic, STATE_DIR};
 
@@ -174,7 +175,7 @@ struct Snapshot {
 
 fn snapshot(p: &Paths) -> Result<Snapshot, String> {
     let saves = match &p.saves {
-        Some(d) if d.is_dir() => read_files(d).map_err(|e| format!("CAN'T READ THE SAVES: {e}"))?,
+        Some(d) if d.is_dir() => read_files(d).map_err(|e| trf("CAN'T READ THE SAVES: {0}", &[&e]))?,
         _ => Vec::new(),
     };
     let user_ini = p.user_ini.as_ref().and_then(|f| fs::read(f).ok());
@@ -234,7 +235,7 @@ fn backup_keeping(system: &Path, p: &Paths, keep: Option<&str>) -> Result<Option
     if existing.first().and_then(|b| manifest(&root.join(&b.name), "Hash")).as_deref() == Some(snap.hash.as_str()) {
         return Ok(None);
     }
-    fs::create_dir_all(&root).map_err(|e| format!("CAN'T CREATE {}: {e}", root.display()))?;
+    fs::create_dir_all(&root).map_err(|e| trf("CAN'T CREATE {0}: {1}", &[&root.display(), &e]))?;
     // Written under a temporary name, so a half-written backup never shows up as one.
     let stamp = now_stamp();
     let (mut name, mut n) = (stamp.clone(), 1);
@@ -245,7 +246,7 @@ fn backup_keeping(system: &Path, p: &Paths, keep: Option<&str>) -> Result<Option
         }
         n += 1;
         if n > 99 {
-            return Err(format!("CAN'T CREATE A BACKUP IN {}", root.display()));
+            return Err(trf("CAN'T CREATE A BACKUP IN {0}", &[&root.display()]));
         }
         name = format!("{stamp}-{n}");
     };
@@ -265,7 +266,7 @@ fn backup_keeping(system: &Path, p: &Paths, keep: Option<&str>) -> Result<Option
     };
     if let Err(e) = write() {
         let _ = fs::remove_dir_all(&tmp);
-        return Err(format!("CAN'T WRITE THE BACKUP: {e}"));
+        return Err(trf("CAN'T WRITE THE BACKUP: {0}", &[&e]));
     }
     for old in list(system).iter().skip(KEEP).filter(|b| Some(b.name.as_str()) != keep) {
         let _ = fs::remove_dir_all(root.join(&old.name));
@@ -278,20 +279,20 @@ fn backup_keeping(system: &Path, p: &Paths, keep: Option<&str>) -> Result<Option
 pub fn restore(system: &Path, name: &str, p: &Paths) -> Result<String, String> {
     let dir = root(system).join(name);
     if !is_stamp(name) || !dir.is_dir() {
-        return Err("THAT BACKUP IS GONE".into());
+        return Err(tr("THAT BACKUP IS GONE").into());
     }
-    let saves = if dir.join("saves").is_dir() { read_files(&dir.join("saves")).map_err(|e| format!("CAN'T READ THE BACKUP: {e}"))? } else { Vec::new() };
+    let saves = if dir.join("saves").is_dir() { read_files(&dir.join("saves")).map_err(|e| trf("CAN'T READ THE BACKUP: {0}", &[&e]))? } else { Vec::new() };
     let user_ini = fs::read(dir.join(USER_INI)).ok();
     if saves.is_empty() && user_ini.is_none() {
-        return Err("THAT BACKUP IS EMPTY".into());
+        return Err(tr("THAT BACKUP IS EMPTY").into());
     }
     let target = p.saves.clone().or_else(|| manifest(&dir, "SaveDir").filter(|s| !s.is_empty()).map(PathBuf::from));
     if !saves.is_empty() && target.is_none() {
-        return Err("NO SAVE FOLDER: PICK ONE FIRST".into());
+        return Err(tr("NO SAVE FOLDER: PICK ONE FIRST").into());
     }
-    backup_keeping(system, p, Some(name)).map_err(|e| format!("NOT RESTORED: CAN'T BACK UP THE CURRENT SAVES FIRST ({e})"))?;
+    backup_keeping(system, p, Some(name)).map_err(|e| trf("NOT RESTORED: CAN'T BACK UP THE CURRENT SAVES FIRST ({0})", &[&e]))?;
     if let (Some(t), false) = (&target, saves.is_empty()) {
-        fs::create_dir_all(t).map_err(|e| format!("CAN'T CREATE {}: {e}", t.display()))?;
+        fs::create_dir_all(t).map_err(|e| trf("CAN'T CREATE {0}: {1}", &[&t.display(), &e]))?;
         for (f, d) in &saves {
             write_atomic(&t.join(f), d)?;
         }
@@ -306,7 +307,7 @@ pub fn restore(system: &Path, name: &str, p: &Paths) -> Result<String, String> {
         write_atomic(f, d)?;
     }
     let b = Backup { name: name.to_string(), files: 0 };
-    Ok(format!("SAVES RESTORED FROM {}", b.date()))
+    Ok(trf("SAVES RESTORED FROM {0}", &[&b.date()]))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -457,14 +458,14 @@ pub fn before_play(system: &Path, p: &Paths) -> (String, bool) {
     let mut notes = Vec::new();
     let mut err = false;
     if let Err(e) = backup(system, p) {
-        notes.push(format!("SAVE BACKUP FAILED: {e}"));
+        notes.push(trf("SAVE BACKUP FAILED: {0}", &[&e]));
         err = true;
     }
     match fix_controller(p) {
-        Ok(true) => notes.push("CONTROLLER FIXED: SET TO XBOX LAYOUT".to_string()),
+        Ok(true) => notes.push(tr("CONTROLLER FIXED: SET TO XBOX LAYOUT").to_string()),
         Ok(false) => {}
         Err(e) => {
-            notes.push(format!("CAN'T FIX THE CONTROLLER TYPE: {e}"));
+            notes.push(trf("CAN'T FIX THE CONTROLLER TYPE: {0}", &[&e]));
             err = true;
         }
     }

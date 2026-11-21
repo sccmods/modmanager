@@ -8,10 +8,11 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::{tr, trf};
 use crate::ini::IniFile;
 use crate::mods;
 
-pub const DEFAULT: &str = "DEFAULT";
+pub const DEFAULT: &str = crate::i18n::mark("DEFAULT");
 pub const MAX_NAME: usize = 24;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -72,19 +73,19 @@ impl Store {
 
     /// "PROFILE 2", "PROFILE 3"...: the first one not taken.
     pub fn new_name(&self) -> String {
-        (2..).map(|n| format!("PROFILE {n}")).find(|n| self.find(n).is_none()).unwrap()
+        (2..).map(|n| trf("PROFILE {0}", &[&n])).find(|n| self.find(n).is_none()).unwrap()
     }
 
     /// Why `name` can't be the name of profile `i`, if it can't.
     pub fn bad_name(&self, i: usize, name: &str) -> Option<&'static str> {
         if name.is_empty() {
-            return Some("A PROFILE NEEDS A NAME");
+            return Some(tr("A PROFILE NEEDS A NAME"));
         }
         if name.chars().count() > MAX_NAME || !name.chars().all(crate::text::allowed) {
-            return Some("THAT NAME CAN'T BE USED");
+            return Some(tr("THAT NAME CAN'T BE USED"));
         }
         match self.find(name) {
-            Some(j) if j != i => Some("THERE IS ALREADY A PROFILE WITH THAT NAME"),
+            Some(j) if j != i => Some(tr("THERE IS ALREADY A PROFILE WITH THAT NAME")),
             _ => None,
         }
     }
@@ -124,7 +125,7 @@ pub fn apply(scripts: &Path, want: &BTreeMap<String, ModState>) -> Result<(), St
             failed.push(m.title.clone());
         }
     }
-    if failed.is_empty() { Ok(()) } else { Err(format!("COULDN'T SWITCH {}", failed.join(", "))) }
+    if failed.is_empty() { Ok(()) } else { Err(trf("COULDN'T SWITCH {0}", &[&failed.join(", ")])) }
 }
 
 /// Sets each (section, key, value), matched by occurrence. True if anything changed.

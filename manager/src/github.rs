@@ -37,11 +37,11 @@ pub struct Client {
 /// What went wrong, in words for the status line.
 fn status_error(status: u32, repo: &str, has_token: bool) -> String {
     match status {
-        401 => "GITHUB TOKEN REJECTED".into(),
-        403 | 429 => "GITHUB RATE LIMIT: TRY AGAIN LATER OR ADD A TOKEN".into(),
-        404 if !has_token => format!("{repo}: NOT FOUND (PRIVATE? ADD A GITHUB TOKEN)"),
-        404 => format!("{repo}: NOT FOUND"),
-        s => format!("GITHUB ERROR {s}"),
+        401 => crate::i18n::tr("GITHUB TOKEN REJECTED").into(),
+        403 | 429 => crate::i18n::tr("GITHUB RATE LIMIT: TRY AGAIN LATER OR ADD A TOKEN").into(),
+        404 if !has_token => crate::i18n::trf("{0}: NOT FOUND (PRIVATE? ADD A GITHUB TOKEN)", &[&repo]),
+        404 => crate::i18n::trf("{0}: NOT FOUND", &[&repo]),
+        s => crate::i18n::trf("GITHUB ERROR {0}", &[&s]),
     }
 }
 
@@ -100,7 +100,7 @@ impl Client {
         if r.status != 200 {
             return Err(status_error(r.status, repo, self.token.is_some()));
         }
-        serde_json::from_slice(&r.body).map_err(|e| format!("BAD REPLY FROM GITHUB: {e}"))
+        serde_json::from_slice(&r.body).map_err(|e| crate::i18n::trf("BAD REPLY FROM GITHUB: {0}", &[&e]))
     }
 
     /// Newest first. With `tag`, only that release (for repos that keep one rolling release per
@@ -120,7 +120,7 @@ impl Client {
             return Err(status_error(r.status, &asset.name, self.token.is_some()));
         }
         if asset.size != 0 && r.body.len() as u64 != asset.size {
-            return Err(format!("{}: DOWNLOAD INCOMPLETE", asset.name));
+            return Err(crate::i18n::trf("{0}: DOWNLOAD INCOMPLETE", &[&asset.name]));
         }
         Ok(r.body)
     }

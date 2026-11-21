@@ -47,6 +47,23 @@ pub struct Package {
     pub detect: Detect,
     #[serde(default)]
     pub keep: Vec<String>,
+    #[serde(default)]
+    pub tr: Tr,
+}
+
+/// Title and tip per language code (`"fr": ["TITRE", "Astuce."]`).
+pub type Tr = std::collections::BTreeMap<String, [String; 2]>;
+
+/// `title` and `tip` in the chosen language.
+fn pick<'a>(title: &'a str, tip: &'a str, tr: &'a Tr) -> (String, &'static str) {
+    let l = crate::i18n::current();
+    match tr.get(crate::i18n::CODES[l]) {
+        Some([t, p]) if l != crate::i18n::EN && !t.is_empty() => {
+            let v = |s: &str| if crate::i18n::is_rtl(l) { crate::i18n::bidi::visual(s) } else { s.to_string() };
+            (v(t), leak(&v(if p.is_empty() { tip } else { p })))
+        }
+        _ => (title.to_string(), leak(tip)),
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -89,6 +106,8 @@ pub struct ModInfo {
     /// The repo holding its source (tooltip only: downloads come from `Catalog::repo`'s release).
     #[serde(default)]
     pub repo: String,
+    #[serde(default)]
+    pub tr: Tr,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -132,7 +151,7 @@ fn leak(s: &str) -> &'static str {
 
 impl Catalog {
     pub fn parse(bytes: &[u8]) -> Result<Catalog, String> {
-        serde_json::from_slice(bytes).map_err(|e| format!("BAD CATALOG: {e}"))
+        serde_json::from_slice(bytes).map_err(|e| crate::i18n::trf("BAD CATALOG: {0}", &[&e]))
     }
 
     pub fn builtin() -> Catalog {
@@ -145,8 +164,8 @@ impl Catalog {
         let mut out = vec![Item {
             id: "menu".into(),
             kind: Kind::Menu,
-            title: "MOD MANAGER".into(),
-            tip: "This program. Updating it restarts it.",
+            title: crate::i18n::tr("MOD MANAGER").into(),
+            tip: crate::i18n::tr("This program. Updating it restarts it."),
             repo: self.repo.clone(),
             home: self.repo.clone(),
             tag: None,
@@ -158,14 +177,13 @@ impl Catalog {
             keep: Vec::new(),
             obsolete: Vec::new(),
         }];
-        let mut mods: Vec<&ModInfo> = mods.iter().collect();
-        mods.sort_by(|a, b| a.title.cmp(&b.title));
         for m in mods {
+            let (title, tip) = pick(&m.title, &m.tip, &m.tr);
             out.push(Item {
                 id: format!("mod:{}", m.stem),
                 kind: Kind::Mod { stem: m.stem.clone(), hash: m.hash.clone(), server: m.server },
-                title: m.title.clone(),
-                tip: leak(&m.tip),
+                title,
+                tip,
                 repo: self.repo.clone(),
                 home: if m.repo.is_empty() { self.repo.clone() } else { m.repo.clone() },
                 tag: None,
@@ -178,12 +196,14 @@ impl Catalog {
                 obsolete: self.mods.obsolete.get(&m.stem).cloned().unwrap_or_default(),
             });
         }
+        out[1..].sort_by(|a, b| a.title.cmp(&b.title));
         for p in &self.packages {
+            let (title, tip) = pick(&p.title, &p.tip, &p.tr);
             out.push(Item {
                 id: p.id.clone(),
                 kind: Kind::Package,
-                title: p.title.clone(),
-                tip: leak(&p.tip),
+                title,
+                tip,
                 repo: p.repo.clone(),
                 home: p.repo.clone(),
                 tag: p.tag.clone(),
@@ -222,9 +242,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn packages_have_every_language() {
+        for p in Catalog::builtin().packages {
+            for code in &crate::i18n::CODES[1..] {
+                assert!(p.tr.get(*code).is_some_and(|[t, tip]| !t.is_empty() && !tip.is_empty()), "catalog.json {}: no {code}", p.id);
+            }
+        }
+    }
+
+    #[test]
     fn builtin_parses() {
         let c = Catalog::builtin();
-        let items = c.items(&[ModInfo { stem: "ConvictionSights".into(), title: "SIGHTS".into(), tip: String::new(), server: true, hash: String::new(), repo: "sccmods/sights".into() }]);
+        let items = c.items(&[ModInfo { stem: "ConvictionSights".into(), title: "SIGHTS".into(), tip: String::new(), server: true, hash: String::new(), repo: "sccmods/sights".into(), tr: Default::default() }]);
         assert_eq!(items[0].kind, Kind::Menu);
         assert_eq!(items[1].asset, "ConvictionSights.zip");
         assert_eq!((items[1].repo.as_str(), items[1].home.as_str()), (c.repo.as_str(), "sccmods/sights"));

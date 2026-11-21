@@ -7,9 +7,10 @@ use gpui::{div, prelude::*, px, Context, PathPromptOptions, SharedString};
 
 use super::view::*;
 use super::{picker, ModManager};
+use crate::i18n::{mark, tr, trf};
 use crate::{game, saves};
 
-const RESTORE_TIP: &str = "Put these saves and game settings back. Yours are backed up first. Close Ubisoft Connect before you do this, or its cloud sync may overwrite the restored saves.";
+const RESTORE_TIP: &str = mark("Put these saves and game settings back. Yours are backed up first. Close Ubisoft Connect before you do this, or its cloud sync may overwrite the restored saves.");
 
 /// The cached paths, or a fresh look when no save folder was found yet (the game may have made
 /// one since).
@@ -26,12 +27,12 @@ pub(super) fn laa_wanted() -> bool {
     f.as_ref().and_then(|f| f.get("Game", "LargeAddressAware")).is_none_or(|v| v.trim() != "0")
 }
 
-const LAA_TIP: &str = "Lets the game use 4 GB of memory instead of 2 GB (the large address aware flag in Conviction_game.exe). The original exe is kept as Conviction_game.exe.orig. Set again at every PLAY, since a game update or file check undoes it.";
+const LAA_TIP: &str = mark("Lets the game use 4 GB of memory instead of 2 GB (the large address aware flag in Conviction_game.exe). The original exe is kept as Conviction_game.exe.orig. Set again at every PLAY, since a game update or file check undoes it.");
 
 /// An install / removal summary, plus a note if the backup before it failed.
 pub(super) fn with_backup_note(summary: String, saved: Result<Option<String>, String>) -> String {
     match saved {
-        Err(_) => format!("{summary} · SAVE BACKUP FAILED"),
+        Err(_) => trf("{0} · SAVE BACKUP FAILED", &[&summary]),
         Ok(_) => summary,
     }
 }
@@ -59,7 +60,7 @@ impl ModManager {
 
     fn restore_saves(&mut self, name: String, cx: &mut Context<Self>) {
         if self.running {
-            self.set_error("STOP THE GAME FIRST");
+            self.set_error(tr("STOP THE GAME FIRST"));
             return;
         }
         if self.busy {
@@ -75,7 +76,7 @@ impl ModManager {
                 .spawn(async move {
                     let paths = current_paths(paths);
                     // The poll that sets `running` is up to a second behind.
-                    let r = if game::is_running(&dir) { Err("STOP THE GAME FIRST".to_string()) } else { saves::restore(&dir, &name, &paths) };
+                    let r = if game::is_running(&dir) { Err(tr("STOP THE GAME FIRST").to_string()) } else { saves::restore(&dir, &name, &paths) };
                     (r, paths, saves::list(&dir))
                 })
                 .await;
@@ -115,11 +116,11 @@ impl ModManager {
         self.laa_want = !self.laa_want;
         let comment = "; 4 GB MEMORY under SAVES: the large address aware flag in Conviction_game.exe (1 on, 0 off).";
         if let Err(e) = picker::save_setting("Game", "LargeAddressAware", if self.laa_want { "1" } else { "0" }, comment) {
-            self.set_error(format!("CAN'T SAVE THE SETTING: {e}"));
+            self.set_error(trf("CAN'T SAVE THE SETTING: {0}", &[&e]));
         }
         self.kick("tog-laa");
         if self.running {
-            self.set_status("APPLIES NEXT START");
+            self.set_status(tr("APPLIES NEXT START"));
         } else {
             self.apply_laa(cx);
         }
@@ -133,15 +134,15 @@ impl ModManager {
             .gap(px(10.))
             .min_h(px(36.))
             .text_size(px(15.))
-            .child(div().w(px(130.)).flex_shrink_0().text_color(c(MUTED)).child("4 GB MEMORY"));
+            .child(div().w(px(130.)).flex_shrink_0().text_color(c(MUTED)).child(tr("4 GB MEMORY")));
         if self.laa == Some(crate::laa::State::Unknown) {
-            return line.child(div().text_color(c(DIM)).child("UNKNOWN GAME VERSION"));
+            return line.child(div().text_color(c(DIM)).child(tr("UNKNOWN GAME VERSION")));
         }
         let group = SharedString::from("laa-g");
         let lit = self.kb_is("laa");
         let el = div().id("laa").group(group.clone()).h(px(32.)).pr(px(24.)).flex().items_center().cursor_pointer().child(self.mark(&group, "tog-laa", self.laa_want, false, lit));
         let el = self.nav("laa", el, cx, |this, _, cx| this.toggle_laa(cx));
-        line.child(Self::tipped("laa", LAA_TIP, el, cx))
+        line.child(Self::tipped("laa", tr(LAA_TIP), el, cx))
     }
 
     /// Folder dialog; the choice is kept in SCCModManager.ini ([Game] SaveDir).
@@ -156,9 +157,9 @@ impl ModManager {
                 p.saves = Some(dir.clone());
                 this.save_paths = Some(p);
                 match saved {
-                    Err(e) => this.set_error(format!("CAN'T SAVE THE FOLDER: {e}")),
-                    Ok(()) if saves::save_time(&dir).is_none() => this.set_status("SAVE FOLDER SET: NO SAVES IN IT YET"),
-                    Ok(()) => this.set_status("SAVE FOLDER SET"),
+                    Err(e) => this.set_error(trf("CAN'T SAVE THE FOLDER: {0}", &[&e])),
+                    Ok(()) if saves::save_time(&dir).is_none() => this.set_status(tr("SAVE FOLDER SET: NO SAVES IN IT YET")),
+                    Ok(()) => this.set_status(tr("SAVE FOLDER SET")),
                 }
                 cx.notify();
             })
@@ -193,11 +194,11 @@ impl ModManager {
             .border_color(c(if open { RED } else if self.kb_is("saves-open") { LINE } else { FIELD_BORDER }))
             .text_color(c(if open || self.kb_is("saves-open") { TEXT } else { MUTED }))
             .hover(|s| s.border_color(c(LINE)).text_color(c(TEXT)))
-            .child("SAVES");
+            .child(tr("SAVES"));
         let el = self.nav("saves-open", el, cx, |this, _, _| if this.saves_open && !this.prof.open { this.close_overlay() } else { this.open_saves() });
         Self::tipped(
             "saves-open",
-            "Backups of your saves and game settings, made before every PLAY, install, update and removal when they have changed. The newest 20 are kept.",
+            tr("Backups of your saves and game settings, made before every PLAY, install, update and removal when they have changed. The newest 20 are kept."),
             el,
             cx,
         )
@@ -221,25 +222,25 @@ impl ModManager {
     pub(super) fn render_saves(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (outer, mut panel) = self.page("saves", cx);
         let p = self.save_paths.as_ref();
-        let looking = if p.is_none() { "LOOKING..." } else { "NOT FOUND: PICK THE FOLDER" };
+        let looking = if p.is_none() { tr("LOOKING...") } else { tr("NOT FOUND: PICK THE FOLDER") };
         let user_ini = p.and_then(|p| p.user_ini.as_ref()).filter(|f| f.is_file());
-        let pick = self.action_button("saves-pick", "CHANGE".into(), true, false, cx, |this, _, cx| this.pick_save_folder(cx));
-        let pick = Self::tipped("saves-pick", "Choose the folder that holds your saves (1.save, 2.save ...) if the one found is wrong or none was found.", pick, cx);
-        let game = self.action_button("game-pick", "CHANGE".into(), !self.running && !self.busy, false, cx, |this, _, cx| this.pick_game(cx));
-        let game = Self::tipped("game-pick", "Choose another Splinter Cell Conviction folder, or its src\\system folder (where Conviction_game.exe is).", game, cx);
+        let pick = self.action_button("saves-pick", tr("CHANGE").into(), true, false, cx, |this, _, cx| this.pick_save_folder(cx));
+        let pick = Self::tipped("saves-pick", tr("Choose the folder that holds your saves (1.save, 2.save ...) if the one found is wrong or none was found."), pick, cx);
+        let game = self.action_button("game-pick", tr("CHANGE").into(), !self.running && !self.busy, false, cx, |this, _, cx| this.pick_game(cx));
+        let game = Self::tipped("game-pick", tr("Choose another Splinter Cell Conviction folder, or its src\\system folder (where Conviction_game.exe is)."), game, cx);
         panel = panel
-            .child(Self::path_line("GAME FOLDER", Some(&self.system_dir), "").child(game))
-            .child(Self::path_line("SAVE FOLDER", p.and_then(|p| p.saves.as_ref()), looking).child(pick))
-            .child(Self::path_line("GAME SETTINGS", user_ini, if p.is_none() { "LOOKING..." } else { "NOT FOUND" }))
+            .child(Self::path_line(tr("GAME FOLDER"), Some(&self.system_dir), "").child(game))
+            .child(Self::path_line(tr("SAVE FOLDER"), p.and_then(|p| p.saves.as_ref()), looking).child(pick))
+            .child(Self::path_line(tr("GAME SETTINGS"), user_ini, if p.is_none() { tr("LOOKING...") } else { tr("NOT FOUND") }))
             .child(self.laa_line(cx))
             .child(div().h(px(14.)).flex_shrink_0());
         if self.backups.is_empty() {
-            panel = panel.child(div().text_color(c(MUTED)).child("NO BACKUPS YET: ONE IS MADE THE NEXT TIME YOU PRESS PLAY"));
+            panel = panel.child(div().text_color(c(MUTED)).child(tr("NO BACKUPS YET: ONE IS MADE THE NEXT TIME YOU PRESS PLAY")));
         }
         let can = !self.running && !self.busy;
         for (i, b) in self.backups.iter().enumerate() {
             let name = b.name.clone();
-            let restore = self.action_button(format!("saves-restore-{i}"), "RESTORE".into(), can, false, cx, move |this, _, cx| this.restore_saves(name.clone(), cx));
+            let restore = self.action_button(format!("saves-restore-{i}"), tr("RESTORE").into(), can, false, cx, move |this, _, cx| this.restore_saves(name.clone(), cx));
             let row = div()
                 .relative()
                 .flex()
@@ -250,12 +251,12 @@ impl ModManager {
                 .mb(px(3.))
                 .child(self.wide_bg())
                 .child(div().flex_1().min_w_0().text_size(px(19.)).child(b.date()))
-                .child(div().w(px(90.)).flex_shrink_0().text_size(px(16.)).text_color(c(MUTED)).child(format!("{} FILE{}", b.files, if b.files == 1 { "" } else { "S" })))
-                .child(Self::tipped(SharedString::from(format!("saves-restore-{i}")), RESTORE_TIP, restore, cx));
+                .child(div().w(px(90.)).flex_shrink_0().text_size(px(16.)).text_color(c(MUTED)).child(if b.files == 1 { trf("{0} FILE", &[&b.files]) } else { trf("{0} FILES", &[&b.files]) }))
+                .child(Self::tipped(SharedString::from(format!("saves-restore-{i}")), tr(RESTORE_TIP), restore, cx));
             panel = panel.child(row);
         }
         if self.running {
-            panel = panel.child(div().mt(px(6.)).text_size(px(15.)).text_color(c(MUTED)).child("CLOSE THE GAME TO RESTORE"));
+            panel = panel.child(div().mt(px(6.)).text_size(px(15.)).text_color(c(MUTED)).child(tr("CLOSE THE GAME TO RESTORE")));
         }
         outer.child(panel.child(div().h(px(24.)).flex_shrink_0()))
     }
