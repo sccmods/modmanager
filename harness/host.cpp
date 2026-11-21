@@ -357,7 +357,23 @@ static void ResolveImports(HMODULE m, const char* label) {
         missingDlls.empty() ? "" : "; DLLs not found: ", missingDlls.c_str());
 }
 
-// Makes the mapped exe the process image: PEB.ImageBaseAddress and its loader entry's name.
+// Points a loader entry's FullDllName / BaseDllName at path (kept alive by the caller).
+static void SetNames(BYTE* ent, wchar_t* path) {
+    auto fullName = reinterpret_cast<UNICODE_STRING*>(ent + 0x24);
+    auto baseName = reinterpret_cast<UNICODE_STRING*>(ent + 0x2C);
+    USHORT len = (USHORT)(wcslen(path) * 2);
+    fullName->Buffer = path;
+    fullName->Length = len;
+    fullName->MaximumLength = len + 2;
+    wchar_t* b = wcsrchr(path, L'\\');
+    b = b ? b + 1 : path;
+    baseName->Buffer = b;
+    baseName->Length = (USHORT)(wcslen(b) * 2);
+    baseName->MaximumLength = baseName->Length + 2;
+}
+
+// Makes the mapped exe the process image: PEB.ImageBaseAddress and its loader entry's name. The
+// host's own entry becomes harness-host.exe, so GetModuleHandle("Conviction_game.exe") finds the game.
 static bool BecomeGame(HMODULE game, const std::wstring& asPath) {
     typedef LONG(NTAPI * LockFn)(ULONG, ULONG*, ULONG_PTR*);
     typedef LONG(NTAPI * UnlockFn)(ULONG, ULONG_PTR);
@@ -366,27 +382,27 @@ static bool BecomeGame(HMODULE game, const std::wstring& asPath) {
     auto unlock = reinterpret_cast<UnlockFn>(GetProcAddress(nt, "LdrUnlockLoaderLock"));
     ULONG_PTR cookie = 0;
     if (lock) lock(0, nullptr, &cookie);
-    static wchar_t full[MAX_PATH];
+    static wchar_t full[MAX_PATH], host[MAX_PATH];
     wcsncpy_s(full, asPath.c_str(), _TRUNCATE);
+    wcsncpy_s(host, (Dir(asPath) + L"\\harness-host.exe").c_str(), _TRUNCATE);
     bool renamed = false;
     BYTE* peb = reinterpret_cast<BYTE*>(__readfsdword(0x30));
     BYTE* ldr = *reinterpret_cast<BYTE**>(peb + 0x0C);
     LIST_ENTRY* head = reinterpret_cast<LIST_ENTRY*>(ldr + 0x0C);  // InLoadOrderModuleList
     for (LIST_ENTRY* e = head->Flink; e != head; e = e->Flink) {
         BYTE* ent = reinterpret_cast<BYTE*>(e);
-        if (*reinterpret_cast<HMODULE*>(ent + 0x18) != game) continue;
-        auto fullName = reinterpret_cast<UNICODE_STRING*>(ent + 0x24);
-        auto baseName = reinterpret_cast<UNICODE_STRING*>(ent + 0x2C);
-        USHORT len = (USHORT)(wcslen(full) * 2);
-        fullName->Buffer = full;
-        fullName->Length = len;
-        fullName->MaximumLength = len + 2;
-        const wchar_t* b = wcsrchr(full, L'\\');
-        b = b ? b + 1 : full;
-        baseName->Buffer = const_cast<wchar_t*>(b);
-        baseName->Length = (USHORT)(wcslen(b) * 2);
-        baseName->MaximumLength = baseName->Length + 2;
-        renamed = true;
+        HMODULE base = *reinterpret_cast<HMODULE*>(ent + 0x18);
+        if (base == game) {
+            SetNames(ent, full);
+            renamed = true;
+        } else if (base == reinterpret_cast<HMODULE>(&__ImageBase)) {
+            // only the base name: GetModuleFileName(NULL) reads this entry's full name (the
+            // loader's image entry), which must stay the run dir's Conviction_game.exe
+            auto baseName = reinterpret_cast<UNICODE_STRING*>(ent + 0x2C);
+            baseName->Buffer = wcsrchr(host, L'\\') + 1;
+            baseName->Length = (USHORT)(wcslen(baseName->Buffer) * 2);
+            baseName->MaximumLength = baseName->Length + 2;
+        }
     }
     *reinterpret_cast<HMODULE*>(peb + 0x08) = game;  // ImageBaseAddress: GetModuleHandle(NULL)
     if (unlock) unlock(0, cookie);
@@ -454,7 +470,9 @@ static int Child(const std::wstring& exe, DWORD waitMs, int renderMs, const std:
     HMODULE owner = nullptr;
     GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                        reinterpret_cast<LPCSTR>(pe.imageBase + 0x1000), &owner);
-    Out("CHECK GetModuleHandle(NULL)=%p  GetModuleFileName(NULL)=%s\n", (void*)GetModuleHandleA(nullptr), name);
+    HMODULE byName = GetModuleHandleA("Conviction_game.exe");
+    Out("CHECK GetModuleHandle(NULL)=%p  GetModuleHandle(\"Conviction_game.exe\")=%p  GetModuleFileName(NULL)=%s\n",
+        (void*)GetModuleHandleA(nullptr), (void*)byName, name);
     Out("CHECK module at 0x%08lX=%s  owner of 0x%08lX=%p  LeadD3DRender=%p\n", pe.imageBase, name2, pe.imageBase + 0x1000,
         (void*)owner, (void*)GetModuleHandleA("LeadD3DRender.dll"));
     char wf[300];
@@ -462,7 +480,7 @@ static int Child(const std::wstring& exe, DWORD waitMs, int renderMs, const std:
     Out("CHECK host image %p, crash filter at %s\n", (void*)&__ImageBase, wf);
     wchar_t wname[MAX_PATH];
     GetModuleFileNameW(nullptr, wname, MAX_PATH);
-    if (GetModuleHandleA(nullptr) != game || Under(wname, g_gameDir) || !Under(wname, runDir) ||
+    if (GetModuleHandleA(nullptr) != game || byName != game || owner != game || Under(wname, g_gameDir) || !Under(wname, runDir) ||
         _wcsicmp(Base(wname).c_str(), L"Conviction_game.exe") != 0) {
         Out("ERROR the process image does not look like the run folder's Conviction_game.exe; refusing to load mods\n");
         return 2;

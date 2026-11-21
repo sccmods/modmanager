@@ -66,16 +66,19 @@ delete `out\obj\harness\runs\` when you like. Several harness runs at once are f
   0x20000000, out of the game's way.
 - The child maps the game exe with `LoadLibraryExW(DONT_RESOLVE_DLL_REFERENCES)` at its ImageBase
   0x400000 (the exe has no relocations), then Lead3DEngine.dll (gets 0x10000000, as in game) and
-  LeadD3DRender.dll (relocated, as in game). That loader mode runs no DllMain and no TLS callback.
+  LeadD3DRender.dll (relocated, as in game). That loader mode runs no DllMain and no TLS callback
+  (the Ubisoft exe's TLS callback array is empty anyway).
   The harness fills their import tables itself: system DLLs come from System32 / SysWOW64 (their own
   init runs, as in game), DLLs from the game folder (Lead3DOffline, binkw32, LeadD3DXenonR, ...) are
   mapped the same inert way. So IAT reads give real function addresses, and `GetModuleHandle("LeadD3DRender.dll")`,
   `GetModuleHandleEx(FROM_ADDRESS)`, `VirtualQuery(...).Type == MEM_IMAGE` behave like in game.
   `LoadLibrary` on an already mapped game DLL (e.g. `scc::WaitModuleReady`) returns it and runs nothing.
 - It then makes the mapped exe the process image: PEB ImageBaseAddress = 0x400000 and its loader entry's
-  name = the run dir's `Conviction_game.exe`. So `GetModuleHandle(NULL) == 0x400000` and
-  `GetModuleFileName(NULL)` / `scc::ExeDir()` point at the run dir, **never the game folder**; the host
-  refuses to load any ASI if that check fails.
+  name = the run dir's `Conviction_game.exe`; the host's own entry is renamed `harness-host.exe`.
+  So `GetModuleHandle(NULL)`, `GetModuleHandle("Conviction_game.exe")` and the owner of an exe
+  address are all 0x400000, and `GetModuleFileName(NULL)` / `scc::ExeDir()` point at the run dir,
+  **never the game folder**; the host refuses to load any ASI if one of these checks fails.
+  Crash locations in the host itself read `harness-host+0x...`.
 - Then `LoadLibraryW` on each ASI in the order given (like the ASI loader), sleeps `--wait`, and
   terminates itself (no DLL_PROCESS_DETACH). A vectored handler records first-chance faults; the
   top-level filter prints the crash (it also notices when Guard / System sit on top of it). The parent
@@ -96,7 +99,8 @@ game DLL. Only the mods' DllMain and their threads run.
   left as name RVAs.
 - Mods that hook window messages, D3D devices or input never get there.
 - A mod may call game code itself: MaxQuality calls Lead3DEngine's `l3d::GetOptions` export at load
-  (a handled first-chance fault inside Lead3DEngine shows up). That is the mod's doing, on an
+  (inside its own `__try`); with no engine it faults in `l3d::ResourceDB::GetOptions`
+  (Lead3DEngine+0x18BD4, null `this`), shown as a first-chance fault. That is the mod's doing, on an
   uninitialised engine.
 - Mods with outside effects do them for real: RPC connects to the running Discord client and sets
   a "Starting up" presence for the few seconds of the run.

@@ -28,8 +28,8 @@ rem a running harness.exe can be renamed but not overwritten
 if exist "%HOBJ%\harness.exe" move /y "%HOBJ%\harness.exe" "%B%\harness.old.exe" >nul
 move /y "%B%\harness.exe" "%HOBJ%\harness.exe" >nul || exit /b 1
 >"%HOBJ%\built.txt" echo %SRCSTAMP%
+rem only our own build dir: others may be building right now (a still running old exe stays behind)
 rd /s /q "%B%" 2>nul
-for /d %%D in ("%HOBJ%\build-*") do rd /s /q "%%D" 2>nul
 
 :run
 "%HOBJ%\harness.exe" --root "%ROOT%" %*
