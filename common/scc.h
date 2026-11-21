@@ -609,7 +609,7 @@ inline int ChainCall5(DWORD site, DWORD orig, void* stub, void** next) {
 // ---------------------------------------------------------------------------------------------
 // Map loads
 // ---------------------------------------------------------------------------------------------
-// A process-wide counter bumped on every map load (LoadMap's call 0x7A186A, before the viewport
+// A process-wide counter bumped on every map load (LoadMap's call 0x7A186A retail, before the viewport
 // layout and the player spawn). Shared by all mods through a named mapping; the first mod to ask
 // installs the hook. Use it instead of comparing LevelInfo pointers: a new map's LevelInfo can land
 // at the old address. It goes up after LoadMap's spawner inits (0x7A138A), so code running in those
@@ -638,14 +638,17 @@ inline void __fastcall LevelLoadStub(void* engine, void* edx, float f) {
     reinterpret_cast<void(__fastcall*)(void*, void*, float)>(g_levelNext)(engine, edx, f);
 }
 
-// Call from DllMain (retail 1.04 only). Safe to call from every mod; one hook is installed.
+// Call from DllMain. Safe to call from every mod; one hook is installed. Ubisoft Connect 2015: the
+// same call is 0x7A1D92 -> 0x7955A6. Any other build: not installed (LevelGen stays 0).
 inline bool InstallLevelGen() {
     LevelShared* s = LevelBlock();
     if (!s) return false;
     if (s->hooked) return true;
+    DWORD site = VA(0x007A186A, 0x007A1D92), orig = VA(0x00795364, 0x007955A6);
+    if (!site) return false;
     PatchLock lock;
     if (s->hooked) return true;
-    int r = ChainCall5(0x007A186A, 0x00795364, reinterpret_cast<void*>(&LevelLoadStub), &g_levelNext);
+    int r = ChainCall5(site, orig, reinterpret_cast<void*>(&LevelLoadStub), &g_levelNext);
     if (r > 0) s->hooked = 1;
     return r > 0;
 }
