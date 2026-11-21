@@ -184,9 +184,9 @@ fn launch_connect(product: u32) -> bool {
     r as isize > 32
 }
 
-/// Starts the game. A Ubisoft Connect install goes through Connect: its exe started directly only
-/// asks Connect to start it and quits. Otherwise the exe runs from its system folder (its working
-/// directory), with no shell and no arguments.
+/// Starts the game. A Ubisoft Connect install goes the way Connect's own shortcuts do (started
+/// directly, its exe loads Connect's ubiorbitapi_r2.dll and can hand the start to Connect). Otherwise
+/// the exe runs from its system folder (its working directory), with no shell and no arguments.
 pub fn launch(system_dir: &Path) -> Result<Started, String> {
     let exe = exe_path(system_dir);
     if !std::fs::metadata(&exe).is_ok_and(|m| m.is_file()) {
