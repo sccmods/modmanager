@@ -8,6 +8,7 @@ mod archive;
 mod catalog;
 mod fingerprint;
 mod game;
+mod gamefont;
 mod github;
 mod guard;
 mod i18n;

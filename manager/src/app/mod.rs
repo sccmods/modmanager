@@ -1042,12 +1042,16 @@ fn save_value(ini: &mut IniFile, mut idx: usize, value: &str) -> Result<bool, &'
 pub fn run(system_dir: PathBuf, found: bool) {
     lang::startup();
     Application::new().with_assets(view::Assets).run(move |cx: &mut App| {
-        // Zekton is used from the user's installed fonts (its licence does not allow bundling it).
-        let font: SharedString = if cx.text_system().all_font_names().iter().any(|n| n.eq_ignore_ascii_case("Zekton")) {
-            "Zekton".into()
-        } else {
-            "Segoe UI".into()
-        };
+        // Zekton can't be bundled (licence): an installed copy, else the game's own, read from its
+        // archives into memory.
+        let ts = cx.text_system();
+        let mut zekton = ts.all_font_names().iter().any(|n| n.eq_ignore_ascii_case("Zekton"));
+        if !zekton {
+            if let Some(fonts) = crate::gamefont::load(&system_dir) {
+                zekton = ts.add_fonts(fonts.into_iter().map(Into::into).collect()).is_ok();
+            }
+        }
+        let font: SharedString = if zekton { "Zekton".into() } else { "Segoe UI".into() };
         let bounds = Bounds::centered(None, size(px(1320.), px(860.)), cx);
         cx.open_window(
             WindowOptions {
