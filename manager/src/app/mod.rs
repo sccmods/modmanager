@@ -21,6 +21,7 @@ use crate::{fingerprint, game, keys, saves};
 
 mod backups;
 mod coop;
+mod disk;
 mod frame;
 mod guard;
 mod lang;
@@ -116,7 +117,6 @@ struct ModManager {
     /// Selected-tab fade, built for the window's current scale factor.
     fades: Option<view::Fades>,
     /// Short BLAKE3 of the enabled mods and their INIs, shown bottom left.
-    fp: fingerprint::Fingerprint,
     fp_text: String,
     /// The download picker and what it knows about GitHub releases.
     dl: picker::Downloads,
@@ -141,9 +141,21 @@ struct ModManager {
     /// what the exe has (None until looked at).
     laa_want: bool,
     laa: Option<crate::laa::State>,
-    /// `fingerprint::disk_stamp` at the last poll; dirty until the change has been read.
+    /// `fingerprint::disk_stamp` at the last poll.
     disk_stamp: Option<u64>,
+    /// `scripts\` should be read again (see `disk`).
     disk_dirty: bool,
+    /// What earlier reads found; None while a read runs.
+    disk: Option<Box<disk::Disk>>,
+    /// Bumped by every change made here: a read that started before it is dropped.
+    disk_gen: u64,
+    /// A read is queued from a place without a `Context`.
+    disk_queued: bool,
+    disk_wake: Option<(gpui::AsyncApp, gpui::WeakEntity<Self>)>,
+    /// The first read is in.
+    disk_ready: bool,
+    /// Each mod's master switch: (solo, synced), by mod name.
+    masters: HashMap<String, (bool, bool)>,
     frame_stats: frame::Stats,
     cull: view::Cull,
     pace: frame::Pace,
@@ -155,7 +167,8 @@ impl ModManager {
         let poll = cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_millis(1000)).await;
             let Ok((d, frames)) = this.update(cx, |this, _| (this.system_dir.clone(), this.frame_stats.take_line())) else { break };
-            // File checks run here, not on the UI thread, where they cost a frame every second.
+            // File checks run in the background, not on the UI thread, where they cost a frame
+            // every second; the UI thread only swaps the results in.
             let (running, status, report, stamp) = cx
                 .background_executor()
                 .spawn(async move {
@@ -169,27 +182,18 @@ impl ModManager {
                 })
                 .await;
             let alive = this.update(cx, |this, cx| {
-                // Picks up files changed outside the manager, only when something in scripts\ did.
-                if this.disk_stamp != Some(stamp) {
+                // Picks up files changed outside the manager, only when something in scripts\ did
+                // (or a read that couldn't be shown yet is due again).
+                if this.disk_stamp != Some(stamp) || this.disk_dirty {
                     this.disk_stamp = Some(stamp);
-                    this.disk_dirty = true;
-                }
-                let mut fp_changed = false;
-                let mut page_changed = false;
-                if this.disk_dirty {
-                    fp_changed = this.refresh_fingerprint();
-                    // Not while typing or dragging: retried next second.
-                    if !this.live.open || (this.edit.is_none() && this.live.drag.is_none()) {
-                        page_changed = this.live.open && this.live_reload_if_changed();
-                        this.disk_dirty = false;
-                    }
+                    this.refresh_disk(cx);
                 }
                 this.continue_update_all(cx);
                 this.coop_tick(cx);
                 let st_changed = this.set_sync_status(status);
                 let guard_changed = this.set_guard(report, cx);
                 let note_changed = this.age_status();
-                if this.running != running || fp_changed || st_changed || guard_changed || page_changed || note_changed {
+                if this.running != running || st_changed || guard_changed || note_changed {
                     if !this.busy {
                         this.set_running(running);
                     }
@@ -207,9 +211,7 @@ impl ModManager {
             if window.is_window_active() {
                 nav::read_motion_setting();
                 this.reload_if_changed();
-                if this.live.open {
-                    this.live_reload_if_changed();
-                }
+                this.refresh_disk(cx);
             } else {
                 this.menu = None;
             }
@@ -255,7 +257,6 @@ impl ModManager {
             _poll: poll,
             _activation: Some(activation),
             fades: None,
-            fp: Default::default(),
             fp_text: String::new(),
             dl: picker::Downloads::new(&system_dir),
             update_queue: false,
@@ -271,6 +272,12 @@ impl ModManager {
             laa: None,
             disk_stamp: None,
             disk_dirty: true,
+            disk: Some(Default::default()),
+            disk_gen: 0,
+            disk_queued: false,
+            disk_wake: Some((cx.to_async(), cx.weak_entity())),
+            disk_ready: false,
+            masters: HashMap::new(),
             frame_stats: frame::Stats::new(frame::log_wanted()),
             cull: Default::default(),
             pace: Default::default(),
@@ -283,19 +290,23 @@ impl ModManager {
         me
     }
 
-    /// Reads the game folder: mods, fingerprint, saves, and GitHub in the background (so the "+"
-    /// button can show how many updates there are).
+    /// Reads the game folder: mods, then fingerprint, MOD MENU, saves, and GitHub in the background
+    /// (so the "+" button can show how many updates there are).
     fn start(&mut self, cx: &mut Context<Self>) {
         self.need_game = false;
         self.selected = None;
         // Another folder's Guard report: its old crashes aren't news.
         self.guard = Default::default();
         self.scripts = self.system_dir.join("scripts");
-        self.prof = profiles::Profiles { store: crate::profiles::Store::load(&self.system_dir), ..Default::default() };
+        self.prof = Default::default();
+        self.load_profiles();
         self.dl = picker::Downloads::new(&self.system_dir);
         self.mods = mods::scan(&self.scripts);
+        self.live.files.clear();
+        self.disk_ready = false;
         self.set_running(game::is_running(&self.system_dir));
-        self.refresh_fingerprint();
+        self.disk_gen += 1;
+        self.refresh_disk(cx);
         self.refresh_downloads(cx);
         self.find_saves(cx);
         self.apply_laa(cx);
@@ -414,12 +425,10 @@ impl ModManager {
         self.page_scroll.reset();
     }
 
-    /// Recomputes the setup fingerprint. Returns true if it changed.
-    fn refresh_fingerprint(&mut self) -> bool {
-        let new = self.fp.compute(&self.scripts);
-        let changed = std::mem::replace(&mut self.fp_text, new) != self.fp_text;
-        // Key bindings aren't in the fingerprint: their own check.
-        self.key_clashes_tick() || changed
+    /// Something in `scripts\` was changed here: the fingerprint, hotkey clashes, mod list and
+    /// MOD MENU are read again in the background.
+    fn refresh_fingerprint(&mut self) {
+        self.disk_changed();
     }
 
     fn set_status(&mut self, s: impl Into<String>) {
@@ -478,7 +487,7 @@ impl ModManager {
     }
 
     fn select(&mut self, i: usize) {
-        if self.selected == Some(i) && !self.dl.open && !self.live.open && !self.saves_open && !self.prof.open {
+        if self.prof.switching || self.selected == Some(i) && !self.dl.open && !self.live.open && !self.saves_open && !self.prof.open {
             return;
         }
         self.new_page();
@@ -502,6 +511,9 @@ impl ModManager {
     /// Saves one setting. `id` is an entry id (see `live::FILE`): the selected mod's page or the
     /// MOD MENU page.
     fn write_value(&mut self, id: usize, value: String) {
+        if self.prof.switching {
+            return;
+        }
         if !text::valid_value(&value) {
             self.set_error(tr("THAT VALUE CAN'T BE SAVED"));
             return;
@@ -540,7 +552,7 @@ impl ModManager {
     }
 
     fn begin_edit(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.edit.as_ref().is_some_and(|e| e.idx == idx) {
+        if self.prof.switching || self.edit.as_ref().is_some_and(|e| e.idx == idx) {
             return;
         }
         self.commit_edit();
@@ -575,6 +587,9 @@ impl ModManager {
     }
 
     fn start_capture(&mut self, idx: usize, cx: &mut Context<Self>) {
+        if self.prof.switching {
+            return;
+        }
         self.commit_edit();
         self.open_choice = None;
         self.set_status("");
@@ -632,22 +647,19 @@ impl ModManager {
         let cur = self.mod_of(id)?;
         let idx = live::split(id).1;
         for (mi, m) in self.mods.iter().enumerate() {
-            if mi != cur && !m.on() {
-                continue;
-            }
-            let loaded;
-            let ini = if mi == cur {
-                let Some(f) = self.file(id) else { continue };
-                f
-            } else {
-                let Some(f) = m.ini.as_ref().and_then(|p| IniFile::load(p).ok()) else { continue };
-                loaded = f;
-                &loaded
-            };
-            for (i, r) in schema::rows(&m.name, ini) {
-                let e = &ini.entries[i];
-                if r.ctl == Ctl::Key && !(mi == cur && i == idx) && e.value.trim().eq_ignore_ascii_case(name) {
-                    return Some(format!("{}: {}", m.title, schema::label(&r, e)));
+            if mi == cur {
+                let Some(ini) = self.file(id) else { continue };
+                for (i, r) in schema::rows(&m.name, ini) {
+                    let e = &ini.entries[i];
+                    if r.ctl == Ctl::Key && i != idx && e.value.trim().eq_ignore_ascii_case(name) {
+                        return Some(format!("{}: {}", m.title, schema::label(&r, e)));
+                    }
+                }
+            } else if m.on() {
+                // Other mods: their hotkeys as last read in the background.
+                let binds = self.guard.binds.get(&m.name).into_iter().flat_map(|b| b.iter());
+                if let Some(b) = binds.into_iter().find(|b| b.value.eq_ignore_ascii_case(name)) {
+                    return Some(format!("{}: {}", m.title, b.label));
                 }
             }
         }
@@ -662,27 +674,40 @@ impl ModManager {
         Some((f, e, r))
     }
 
-    /// Why mod `i` can't be switched right now (its master is a locked co-op setting).
+    /// Why mod `i` can't be switched right now (its master is a locked co-op setting). Drawn with
+    /// the list, so from what the last background read found.
     pub(super) fn mod_lock(&self, i: usize) -> Option<&'static str> {
-        if !self.running || self.mods[i].master.is_none() {
+        let m = &self.mods[i];
+        if !self.running || m.master.is_none() {
             return None;
         }
-        let (f, e, _) = self.master_of(i)?;
-        self.lock_reason_for(&self.mods[i], &f, &f.entries[e])
+        let &(solo, synced) = self.masters.get(&m.name)?;
+        self.lock_flags(m, solo, synced)
     }
 
     /// The checkbox: switches the ASI on / off and sets the mod's `master` key if it has one. While
     /// the game runs, the master reaches it at once (through Conviction.Sync) if the game loaded
     /// the mod and the mod re-reads its INI; the ASI change applies next start.
     fn toggle_mod(&mut self, i: usize) {
+        if self.prof.switching {
+            return;
+        }
         self.commit_edit();
-        if let Some(why) = self.mod_lock(i) {
+        // Deleted or renamed elsewhere since the last read: the list catches up in a moment.
+        if !self.mods[i].asi_path().is_file() && !self.mods[i].disabled_path().is_file() {
+            self.set_error(tr("COULDN'T SWITCH THIS MOD"));
+            self.refresh_fingerprint();
+            return;
+        }
+        let master = self.master_of(i);
+        let lock = master.as_ref().filter(|_| self.mods[i].master.is_some()).and_then(|(f, e, _)| self.lock_reason_for(&self.mods[i], f, &f.entries[*e]));
+        if let Some(why) = lock {
             self.set_error(why.trim_end_matches('.').to_uppercase());
             return;
         }
         let on = !self.mods[i].on();
         let mut live = false;
-        if let Some((mut f, e, r)) = self.master_of(i) {
+        if let Some((mut f, e, r)) = master {
             if let Err(e) = save_value(&mut f, e, if on { "1" } else { "0" }) {
                 self.set_error(e);
                 return;
@@ -703,9 +728,6 @@ impl ModManager {
         self.kick(format!("chk{}", self.mods[i].name));
         if self.selected == Some(i) {
             self.load_selected();
-        }
-        if self.live.open {
-            self.refresh_live();
         }
         self.refresh_fingerprint();
     }

@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::SystemTime;
+use std::sync::{Arc, Mutex};
 
 use gpui::{canvas, div, prelude::*, px, relative, AnyElement, Bounds, Context, MouseButton, MouseDownEvent, Pixels, ScrollWheelEvent, SharedString};
 
@@ -18,6 +18,7 @@ use crate::i18n::{tr, trf};
 use crate::ini::Entry;
 use crate::mods::Mod;
 
+use super::disk::Stamp;
 use super::view::*;
 use super::ModManager;
 use crate::ini::IniFile;
@@ -140,11 +141,13 @@ pub(super) struct LiveFile {
     pub m: usize,
     pub ini: IniFile,
     pub rows: Vec<(usize, Rule)>,
+    /// The file's stamp in the listing it was read after.
+    pub stamp: Stamp,
 }
 
 /// The page's rows of one INI: shown, main (not Advanced) settings that aren't `restart`. Files
 /// without `;@` lines (third-party) have none: their mods don't reload.
-fn live_rows(stem: &str, ini: &IniFile) -> Vec<(usize, Rule)> {
+pub(super) fn live_rows(stem: &str, ini: &IniFile) -> Vec<(usize, Rule)> {
     if !schema::annotated(ini) {
         return Vec::new();
     }
@@ -160,25 +163,34 @@ pub(super) struct Live {
     pub status: Option<SyncStatus>,
     /// The host's values (`scripts\.sync\<Mod>.ini`) for the mods it decides, by lower-case stem.
     pub host: HashMap<String, IniFile>,
-    reloads: HashMap<PathBuf, (Option<SystemTime>, bool)>,
+    /// Whether each plugin reloads, by its stamp (shared with the background reads).
+    pub reload_cache: Reloads,
     /// Slider tracks as last laid out, by entry id.
     pub tracks: Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>,
     /// The slider being dragged: entry id and the value shown meanwhile (saved on release).
     pub drag: Option<(usize, String)>,
 }
 
-impl Live {
-    /// Does this plugin re-read its INI while the game runs (it exports `ConvictionReload`)?
-    pub fn reloads(&mut self, asi: &Path) -> bool {
-        let stamp = std::fs::metadata(asi).and_then(|m| m.modified()).ok();
-        if let Some((s, r)) = self.reloads.get(asi) {
-            if *s == stamp {
-                return *r;
-            }
+pub(super) type Reloads = Arc<Mutex<HashMap<PathBuf, (Stamp, bool)>>>;
+
+/// Does this plugin re-read its INI while the game runs (it exports `ConvictionReload`)? Read
+/// again only when `stamp` (its modified time and size) changed.
+pub(super) fn reload_check(cache: &Reloads, asi: &Path, stamp: Stamp) -> bool {
+    if let Some((s, r)) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(asi) {
+        if *s == stamp {
+            return *r;
         }
-        let r = std::fs::read(asi).is_ok_and(|b| exports(&b).iter().any(|n| *n == b"ConvictionReload"));
-        self.reloads.insert(asi.to_path_buf(), (stamp, r));
-        r
+    }
+    let r = std::fs::read(asi).is_ok_and(|b| exports(&b).iter().any(|n| *n == b"ConvictionReload"));
+    cache.lock().unwrap_or_else(|e| e.into_inner()).insert(asi.to_path_buf(), (stamp, r));
+    r
+}
+
+impl Live {
+    /// `reload_check` for one plugin, looked at now.
+    pub fn reloads(&self, asi: &Path) -> bool {
+        let stamp = std::fs::metadata(asi).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+        reload_check(&self.reload_cache, asi, stamp)
     }
 }
 
@@ -210,34 +222,9 @@ impl ModManager {
         self.dl.open = false;
         self.saves_open = false;
         self.prof.open = false;
+        // The page lists switched-on mods that re-read their INI while the game runs: the
+        // background read (`disk`) keeps that list.
         self.live.open = true;
-        self.refresh_live();
-    }
-
-    /// The page lists switched-on mods that re-read their INI while the game runs.
-    pub(super) fn refresh_live(&mut self) {
-        let mut files = Vec::new();
-        for (mi, m) in self.mods.iter().enumerate() {
-            let Some(path) = m.ini.as_ref().filter(|_| m.on()) else { continue };
-            if !self.live.reloads(&m.asi_path()) {
-                continue;
-            }
-            let Ok(ini) = IniFile::load(path) else { continue };
-            let rows = live_rows(&m.name, &ini);
-            if !rows.is_empty() {
-                files.push(LiveFile { m: mi, ini, rows });
-            }
-        }
-        self.live.files = files;
-    }
-
-    /// Picks up edits made elsewhere (another program, or the mod's own page).
-    pub(super) fn live_reload_if_changed(&mut self) -> bool {
-        if self.edit.is_some() || self.live.drag.is_some() || !self.live.files.iter().any(|f| f.ini.changed_on_disk()) {
-            return false;
-        }
-        self.refresh_live();
-        true
     }
 
     /// Rebuilds one page mod's rows after its file changed (entry indexes can move).
@@ -301,11 +288,17 @@ impl ModManager {
     }
 
     pub(super) fn lock_reason_for(&self, m: &Mod, ini: &IniFile, e: &Entry) -> Option<&'static str> {
+        self.live.status.as_ref().filter(|_| self.running)?;
+        self.lock_flags(m, schema::solo(ini, e), schema::synced(ini, e))
+    }
+
+    /// `lock_reason_for` a setting that is `solo` / `synced`.
+    pub(super) fn lock_flags(&self, m: &Mod, solo: bool, synced: bool) -> Option<&'static str> {
         let st = self.live.status.as_ref().filter(|_| self.running)?;
-        if st.role != Role::Solo && schema::solo(ini, e) {
+        if st.role != Role::Solo && solo {
             return Some(tr("Only works outside co-op, so it's switched off in this co-op session."));
         }
-        if !m.server || !schema::synced(ini, e) {
+        if !m.server || !synced {
             return None;
         }
         if st.locked {
@@ -667,11 +660,13 @@ impl ModManager {
                     .child(text.clone()),
             );
         }
-        if self.live.files.is_empty() {
+        // Not before the first read is in: the list may just not be there yet.
+        if self.live.files.is_empty() && self.disk_ready {
             panel = panel.child(div().text_size(px(18.)).text_color(c(MUTED)).child(tr("NO SWITCHED-ON MOD HAS SETTINGS THAT CHANGE WHILE YOU PLAY")));
         }
         let mut first = flush;
-        for f in (0..self.live.files.len()).filter(|&f| self.mod_shown(self.live.files[f].m)) {
+        // A mod list swapped in elsewhere can leave a file's mod index stale until the next read.
+        for f in (0..self.live.files.len()).filter(|&f| self.live.files[f].m < self.mods.len() && self.mod_shown(self.live.files[f].m)) {
             let key = SharedString::from(format!("live:{}", self.mods[self.live.files[f].m].name));
             panel = panel.child(self.cull.block(&self.page_scroll, key, false, || self.live_mod(f, first, cx).into_any_element()));
             first = false;

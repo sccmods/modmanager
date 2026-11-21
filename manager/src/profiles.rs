@@ -47,20 +47,66 @@ fn path(system: &Path) -> PathBuf {
     system.join(crate::install::STATE_DIR).join("profiles.json")
 }
 
+/// The file's JSON, after a UTF-8 BOM or as UTF-16 with a BOM (as some editors save it).
+fn parse(b: &[u8]) -> Option<Store> {
+    let wide = |be: bool| String::from_utf16(&b[2..].as_chunks().0.iter().map(|&c| if be { u16::from_be_bytes(c) } else { u16::from_le_bytes(c) }).collect::<Vec<_>>()).ok();
+    let text = match b {
+        [0xFF, 0xFE, ..] => wide(false)?,
+        [0xFE, 0xFF, ..] => wide(true)?,
+        _ => String::from_utf8(b.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(b).to_vec()).ok()?,
+    };
+    serde_json::from_str(&text).ok()
+}
+
+/// Moves a profiles.json that can't be read to `profiles.json.bad` (`.bad2`... if that is taken),
+/// so the next save can't wipe the profiles in it.
+fn set_aside(p: &Path) -> Result<PathBuf, String> {
+    let name = p.file_name().unwrap_or_default().to_string_lossy();
+    let to = (1..100).map(|n| p.with_file_name(if n == 1 { format!("{name}.bad") } else { format!("{name}.bad{n}") })).find(|b| !b.exists());
+    let to = to.ok_or_else(|| trf("{0} IS DAMAGED: DELETE THE OLD .BAD COPIES", &[&p.display()]))?;
+    std::fs::rename(p, &to).map_err(|e| trf("{0} IS DAMAGED AND CAN'T BE MOVED ASIDE: {1}", &[&p.display(), &e]))?;
+    Ok(to)
+}
+
 impl Store {
+    /// Like `try_load`, but empty when the file can't be read (it is set aside first, if damaged).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn load(system: &Path) -> Store {
-        let mut s: Store = std::fs::read(path(system)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        Store::try_load(system).unwrap_or_default()
+    }
+
+    /// The stored profiles (the default ones if there is no file). A damaged file is moved to
+    /// `profiles.json.bad` and Err says so.
+    pub fn try_load(system: &Path) -> Result<Store, String> {
+        let p = path(system);
+        let mut s = match std::fs::read(&p) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Store::default(),
+            Err(e) => return Err(trf("CAN'T READ {0}: {1}", &[&p.display(), &e])),
+            Ok(b) => match parse(&b) {
+                Some(s) => s,
+                None => return Err(trf("PROFILES WERE DAMAGED: KEPT AS {0}", &[&set_aside(&p)?.display()])),
+            },
+        };
         if s.profiles.is_empty() {
             s = Store::default();
         }
         if s.find(&s.active).is_none() {
             s.active = s.profiles[0].name.clone();
         }
-        s
+        Ok(s)
     }
 
+    /// Never over a file that couldn't be read: a damaged one is set aside first.
     pub fn save(&self, system: &Path) -> Result<(), String> {
-        crate::install::write_atomic(&path(system), &serde_json::to_vec_pretty(self).unwrap())
+        let p = path(system);
+        match std::fs::read(&p) {
+            Ok(b) if parse(&b).is_none() => {
+                set_aside(&p)?;
+            }
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(trf("CAN'T READ {0}: {1}", &[&p.display(), &e])),
+            _ => {}
+        }
+        crate::install::write_atomic(&p, &serde_json::to_vec_pretty(self).unwrap())
     }
 
     pub fn find(&self, name: &str) -> Option<usize> {
@@ -108,14 +154,17 @@ pub fn snapshot(scripts: &Path) -> BTreeMap<String, ModState> {
 }
 
 /// Puts `want` on disk: writes the values that differ and switches mods on or off. Mods that
-/// aren't in `want` (installed since) are left as they are.
+/// aren't in `want` (installed since) are left as they are. Values that can't go in an INI are
+/// left out (Err counts them, after everything else is done).
 pub fn apply(scripts: &Path, want: &BTreeMap<String, ModState>) -> Result<(), String> {
-    let mut failed = Vec::new();
+    let (mut failed, mut skipped) = (Vec::new(), 0);
     for mut m in mods::scan(scripts) {
         let Some(s) = want.get(&m.name) else { continue };
         if let Some(p) = m.ini.clone() {
             if let Ok(mut f) = IniFile::load(&p) {
-                if set_values(&mut f, &s.values) && f.save().is_err() {
+                let (changed, bad) = set_values(&mut f, &s.values);
+                skipped += bad;
+                if changed && f.save().is_err() {
                     failed.push(m.title.clone());
                     continue;
                 }
@@ -125,26 +174,40 @@ pub fn apply(scripts: &Path, want: &BTreeMap<String, ModState>) -> Result<(), St
             failed.push(m.title.clone());
         }
     }
-    if failed.is_empty() { Ok(()) } else { Err(trf("COULDN'T SWITCH {0}", &[&failed.join(", ")])) }
+    let mut notes = Vec::new();
+    if !failed.is_empty() {
+        notes.push(trf("COULDN'T SWITCH {0}", &[&failed.join(", ")]));
+    }
+    if skipped > 0 {
+        notes.push(trf("{0} VALUES LEFT OUT: THEY CAN'T GO IN AN INI", &[&skipped]));
+    }
+    if notes.is_empty() { Ok(()) } else { Err(notes.join(" · ")) }
 }
 
-/// Sets each (section, key, value), matched by occurrence. True if anything changed.
-fn set_values(f: &mut IniFile, values: &[(String, String, String)]) -> bool {
+/// Sets each (section, key, value), matched by occurrence. Returns whether anything changed and
+/// how many values were left out as they can't be written to an INI.
+fn set_values(f: &mut IniFile, values: &[(String, String, String)]) -> (bool, usize) {
     let key = |s: &str, k: &str| (s.to_ascii_lowercase(), k.to_ascii_lowercase());
-    let mut nth: HashMap<(String, String), usize> = HashMap::new();
-    let mut changed = false;
-    for (sec, k, v) in values {
-        let n = nth.entry(key(sec, k)).or_insert(0);
-        let i = f.entries.iter().enumerate().filter(|(_, e)| key(&e.section, &e.key) == key(sec, k)).map(|(i, _)| i).nth(*n);
-        *n += 1;
-        if let Some(i) = i {
-            if f.entries[i].value != *v {
-                f.set(i, v);
-                changed = true;
-            }
-        }
+    // (section, key) -> its entries in file order, and how many values have used them.
+    let mut at: HashMap<(String, String), (Vec<usize>, usize)> = HashMap::new();
+    for (i, e) in f.entries.iter().enumerate() {
+        at.entry(key(&e.section, &e.key)).or_default().0.push(i);
     }
-    changed
+    let (mut changed, mut skipped) = (false, 0);
+    for (sec, k, v) in values {
+        let Some((idx, n)) = at.get_mut(&key(sec, k)) else { continue };
+        let i = idx.get(*n).copied();
+        *n += 1;
+        let Some(i) = i.filter(|&i| f.entries[i].value != v.trim()) else { continue };
+        // Line breaks would add lines, other characters turn into `?`.
+        if !crate::text::valid_value(v) {
+            skipped += 1;
+            continue;
+        }
+        f.set(i, v);
+        changed = true;
+    }
+    (changed, skipped)
 }
 
 #[cfg(test)]
@@ -168,7 +231,79 @@ mod tests {
         apply(&dir, &first).unwrap();
         assert!(dir.join("ConvictionA.asi").is_file());
         assert_eq!(std::fs::read_to_string(dir.join("ConvictionA.ini")).unwrap(), "[S]\r\n; tip\r\nX=1\r\nY=2\r\nZ=9\r\n");
+
+        // A bad value is left out, the rest still goes on, and Err says how many.
+        let mut bad = first.clone();
+        let vals = &mut bad.get_mut("ConvictionA").unwrap().values;
+        vals[0].2 = "3\nW=4".into();
+        vals[1].2 = "8".into();
+        assert_eq!(apply(&dir, &bad), Err("1 VALUES LEFT OUT: THEY CAN'T GO IN AN INI".into()));
+        assert_eq!(std::fs::read_to_string(dir.join("ConvictionA.ini")).unwrap(), "[S]\r\n; tip\r\nX=1\r\nY=8\r\nZ=9\r\n");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn ini(text: &str) -> IniFile {
+        IniFile::parse(PathBuf::from("t.ini"), text, None)
+    }
+
+    #[test]
+    fn values_by_occurrence_at_scale() {
+        // Duplicate keys: the nth value goes to the nth entry; sections and keys any case.
+        let mut f = ini("[S]\r\nA=1\r\nA=2\r\n[T]\r\nA=3\r\n");
+        let v = |s: &str, k: &str, x: &str| (s.to_string(), k.to_string(), x.to_string());
+        assert_eq!(set_values(&mut f, &[v("s", "a", "1"), v("S", "A", "9"), v("t", "A", "8"), v("S", "A", "7"), v("X", "A", "6")]), (true, 0));
+        assert_eq!(String::from_utf8(f.to_bytes()).unwrap(), "[S]\r\nA=1\r\nA=9\r\n[T]\r\nA=8\r\n");
+        assert_eq!(set_values(&mut f, &[v("S", "A", "1")]), (false, 0));
+        // Values that would add lines or lose characters are left out and counted.
+        let bad = [v("S", "A", "1\r\n[Evil]\r\nB=2"), v("S", "A", "\u{65e5}"), v("T", "A", "ok")];
+        assert_eq!(set_values(&mut f, &bad), (true, 2));
+        assert_eq!(String::from_utf8(f.to_bytes()).unwrap(), "[S]\r\nA=1\r\nA=9\r\n[T]\r\nA=ok\r\n");
+
+        let n = 20_000;
+        let text: String = (0..n).map(|i| format!("[Section{}]\r\nKey{i}=0\r\n", i / 100)).collect();
+        let mut f = ini(&text);
+        let values: Vec<_> = (0..n).map(|i| (format!("SECTION{}", i / 100), format!("key{i}"), i.to_string())).collect();
+        let t = std::time::Instant::now();
+        assert_eq!(set_values(&mut f, &values), (true, 0));
+        assert!(t.elapsed() < std::time::Duration::from_secs(1), "{:?}", t.elapsed());
+        assert_eq!(f.entries[n - 1].value, (n - 1).to_string());
+    }
+
+    #[test]
+    fn damaged_file_is_kept() {
+        let sys = std::env::temp_dir().join(format!("sccmm-prof-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&sys);
+        std::fs::create_dir_all(sys.join(crate::install::STATE_DIR)).unwrap();
+        let p = path(&sys);
+        let bad = p.with_file_name("profiles.json.bad");
+        // No file: the default, no error.
+        assert_eq!(Store::try_load(&sys).unwrap().profiles.len(), 1);
+        // BOM and UTF-16 read fine.
+        let json = r#"{"active":"MINE","profiles":[{"name":"DEFAULT"},{"name":"MINE"}]}"#;
+        for b in [[b"\xEF\xBB\xBF".as_slice(), json.as_bytes()].concat(), [vec![0xFF, 0xFE], json.encode_utf16().flat_map(u16::to_le_bytes).collect()].concat()] {
+            std::fs::write(&p, b).unwrap();
+            assert_eq!(Store::try_load(&sys).unwrap().active, "MINE");
+        }
+        // Truncated: set aside, Err, and the next save leaves the copy alone.
+        let cut = &json[..json.len() - 3];
+        std::fs::write(&p, cut).unwrap();
+        let e = Store::try_load(&sys).unwrap_err();
+        assert!(e.contains("profiles.json.bad"), "{e}");
+        assert_eq!(std::fs::read_to_string(&bad).unwrap(), cut);
+        Store::default().save(&sys).unwrap();
+        assert_eq!(std::fs::read_to_string(&bad).unwrap(), cut);
+        // Wrong type, and a .bad already there: a second copy; saving over a damaged file sets
+        // it aside too.
+        std::fs::write(&p, r#"{"active":1}"#).unwrap();
+        assert!(Store::try_load(&sys).is_err());
+        assert_eq!(std::fs::read_to_string(p.with_file_name("profiles.json.bad2")).unwrap(), r#"{"active":1}"#);
+        std::fs::write(&p, "[]").unwrap();
+        assert_eq!(Store::load(&sys).profiles.len(), 1);
+        std::fs::write(&p, "{").unwrap();
+        Store::default().save(&sys).unwrap();
+        assert_eq!(std::fs::read_to_string(p.with_file_name("profiles.json.bad4")).unwrap(), "{");
+        assert!(Store::try_load(&sys).is_ok());
+        std::fs::remove_dir_all(&sys).ok();
     }
 
     #[test]

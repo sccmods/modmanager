@@ -494,7 +494,9 @@ mod tests {
         let mut out = std::collections::BTreeSet::new();
         for f in files {
             let src = std::fs::read_to_string(&f).unwrap();
-            let src = &src[..src.find("#[cfg(test)]").unwrap_or(src.len())];
+            // Up to the test module (a test-only item above it is still scanned).
+            let tests = src.match_indices("#[cfg(test)]").map(|(i, _)| i).find(|&i| src[i + 12..].trim_start().starts_with("mod "));
+            let src = &src[..tests.unwrap_or(src.len())];
             for call in ["tr(", "trf(", "mark("] {
                 for (at, _) in src.match_indices(call) {
                     if src[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') {

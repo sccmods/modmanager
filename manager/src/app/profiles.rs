@@ -17,6 +17,10 @@ pub(super) struct Profiles {
     pub open: bool,
     /// Profile being renamed and the text typed so far.
     pub edit: Option<(usize, TextEdit)>,
+    /// A switch is being written: settings and mods can't change meanwhile.
+    pub switching: bool,
+    /// The switch is written: `switching` ends once the next read of `scripts\` is shown.
+    pub settle: bool,
 }
 
 impl ModManager {
@@ -25,7 +29,18 @@ impl ModManager {
         self.dl.open = false;
         self.saves_open = false;
         self.prof.open = true;
-        self.prof.store = profiles::Store::load(&self.system_dir);
+        self.load_profiles();
+    }
+
+    /// Reads the stored profiles; a damaged file was set aside, and the error says where.
+    pub(super) fn load_profiles(&mut self) {
+        match profiles::Store::try_load(&self.system_dir) {
+            Ok(s) => self.prof.store = s,
+            Err(e) => {
+                self.prof.store = Default::default();
+                self.set_error(e);
+            }
+        }
     }
 
     fn save_profiles(&mut self) -> bool {
@@ -38,62 +53,104 @@ impl ModManager {
         }
     }
 
-    /// Stores what is on disk in the active profile.
-    fn keep_active(&mut self) {
-        let a = self.prof.store.active_index();
-        self.prof.store.profiles[a].mods = profiles::snapshot(&self.scripts);
+    /// Runs `job` on a copy of the profiles in the background (busy meanwhile, settings and mods
+    /// locked), then keeps the copy and calls `done` with the job's result. `job` gets `scripts\`
+    /// and what is on disk now, already stored in the active profile.
+    fn profile_job<T: Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        job: impl FnOnce(&std::path::Path, &mut profiles::Store) -> T + Send + 'static,
+        done: impl FnOnce(&mut Self, T, Result<(), String>) + 'static,
+    ) {
+        self.commit_rename();
+        self.commit_edit();
+        self.capture = None;
+        self.open_choice = None;
+        self.busy = true;
+        self.prof.switching = true;
+        let (scripts, system, mut store) = (self.scripts.clone(), self.system_dir.clone(), self.prof.store.clone());
+        cx.spawn(async move |this, cx| {
+            let (store, out, saved) = cx
+                .background_executor()
+                .spawn(async move {
+                    let a = store.active_index();
+                    store.profiles[a].mods = profiles::snapshot(&scripts);
+                    let out = job(&scripts, &mut store);
+                    let saved = store.save(&system);
+                    (store, out, saved)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.prof.store = store;
+                done(this, out, saved);
+                // Busy until the mods as they are now are shown.
+                this.prof.settle = true;
+                this.disk_gen += 1;
+                this.refresh_disk(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
-    fn use_profile(&mut self, i: usize) {
+    fn use_profile(&mut self, i: usize, cx: &mut Context<Self>) {
         self.commit_rename();
         if self.running || self.busy || i == self.prof.store.active_index() {
             return;
         }
-        self.commit_edit();
-        self.keep_active();
-        let want = self.prof.store.profiles[i].mods.clone();
-        let result = profiles::apply(&self.scripts, &want);
-        self.prof.store.active = self.prof.store.profiles[i].name.clone();
-        let saved = self.save_profiles();
-        self.mods = crate::mods::scan(&self.scripts);
-        if self.selected.is_some_and(|s| s >= self.mods.len()) {
-            self.selected = None;
-        }
-        self.load_selected();
-        if self.live.open {
-            self.refresh_live();
-        }
-        self.refresh_fingerprint();
-        self.kick(format!("prof-{i}"));
-        self.kick("prof-name");
-        if let (Err(e), true) = (result, saved) {
-            self.set_error(e);
-        }
+        self.profile_job(
+            cx,
+            move |scripts, store| {
+                // Only values that differ are written, only mods that differ renamed.
+                let result = profiles::apply(scripts, &store.profiles[i].mods);
+                store.active = store.profiles[i].name.clone();
+                result
+            },
+            move |this, result, saved| {
+                this.kick(format!("prof-{i}"));
+                this.kick("prof-name");
+                match (saved, result) {
+                    (Err(e), _) | (Ok(()), Err(e)) => this.set_error(e),
+                    _ => {}
+                }
+            },
+        );
     }
 
     /// A copy of the current setup, made active and named at once.
-    fn new_profile(&mut self) {
+    fn new_profile(&mut self, cx: &mut Context<Self>) {
         self.commit_rename();
-        self.commit_edit();
-        self.keep_active();
-        let name = self.prof.store.new_name();
-        let mods = profiles::snapshot(&self.scripts);
-        self.prof.store.profiles.push(Profile { name: name.clone(), mods });
-        self.prof.store.active = name.clone();
-        if self.save_profiles() {
-            let i = self.prof.store.profiles.len() - 1;
-            self.kick(format!("prof-{i}"));
-            self.kick("prof-name");
-            self.prof.edit = Some((i, TextEdit::new(&name)));
-            if let Some((_, t)) = self.prof.edit.as_mut() {
-                t.select_all();
-            }
+        if self.busy {
+            return;
         }
+        self.profile_job(
+            cx,
+            |_, store| {
+                let name = store.new_name();
+                let a = store.active_index();
+                let mods = store.profiles[a].mods.clone();
+                store.profiles.push(Profile { name: name.clone(), mods });
+                store.active = name.clone();
+                name
+            },
+            |this, name, saved| match saved {
+                Err(e) => this.set_error(e),
+                Ok(()) => {
+                    let i = this.prof.store.profiles.len() - 1;
+                    this.kick(format!("prof-{i}"));
+                    this.kick("prof-name");
+                    let mut t = TextEdit::new(&name);
+                    t.select_all();
+                    this.prof.edit = Some((i, t));
+                }
+            },
+        );
     }
 
     fn delete_profile(&mut self, i: usize) {
         self.commit_rename();
-        if i == self.prof.store.active_index() || self.prof.store.profiles.len() < 2 {
+        if self.prof.switching || i == self.prof.store.active_index() || self.prof.store.profiles.len() < 2 {
             return;
         }
         self.prof.store.profiles.remove(i);
@@ -101,6 +158,9 @@ impl ModManager {
     }
 
     fn begin_rename(&mut self, i: usize) {
+        if self.prof.switching {
+            return;
+        }
         self.commit_rename();
         let mut t = TextEdit::new(&self.prof.store.profiles[i].name);
         t.select_all();
@@ -235,7 +295,7 @@ impl ModManager {
                 .child(if is_active { self.row_bg("prof-active", true) } else { self.wide_bg() })
                 .child(name);
             if !is_active {
-                let use_ = self.action_button(format!("prof-use-{i}"), tr("USE").into(), can_switch, false, cx, move |this, _, _| this.use_profile(i));
+                let use_ = self.action_button(format!("prof-use-{i}"), tr("USE").into(), can_switch, false, cx, move |this, _, cx| this.use_profile(i, cx));
                 let tip = if can_switch { tr("Switch to this profile. The current one keeps your changes.") } else { tr("Close the game to switch profiles.") };
                 row = row.child(Self::tipped(SharedString::from(format!("prof-use-{i}")), tip, use_, cx));
             }
@@ -247,7 +307,7 @@ impl ModManager {
             }
             panel = panel.child(row);
         }
-        let new = self.action_button("prof-new", tr("NEW PROFILE").into(), true, true, cx, |this, _, _| this.new_profile());
+        let new = self.action_button("prof-new", tr("NEW PROFILE").into(), true, true, cx, |this, _, cx| this.new_profile(cx));
         let new = Self::tipped("prof-new", tr("A copy of your current mods and settings, made the active profile."), new, cx);
         panel = panel.child(div().mt(px(10.)).flex().child(new));
         outer.child(panel.child(div().h(px(24.)).flex_shrink_0()))

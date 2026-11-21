@@ -297,15 +297,11 @@ const FLAGS: &[&str] = &["switch", "field", "key", "adv", "hide", "master", "loc
 
 /// True if the file describes itself with `;@` lines (then the built-in rules are not used).
 pub fn annotated(ini: &IniFile) -> bool {
-    !ini.mod_meta.is_empty() || ini.sections.iter().any(|s| !s.meta.is_empty()) || ini.entries.iter().any(|e| !e.meta.is_empty())
+    ini.annotated()
 }
 
 fn section_words(ini: &IniFile, section: &str) -> Words {
-    ini.sections
-        .iter()
-        .find(|s| s.name == section)
-        .map(|s| read_words(&s.meta, SECTION_WORDS, &mut Vec::new(), ""))
-        .unwrap_or_default()
+    ini.section(section).map(|s| read_words(&s.meta, SECTION_WORDS, &mut Vec::new(), "")).unwrap_or_default()
 }
 
 fn mod_words(ini: &IniFile) -> Words {
@@ -831,17 +827,28 @@ pub fn shown_value(r: &Rule, value: &str) -> (String, bool) {
     }
 }
 
-/// The rows a mod's page shows (Basic and Advanced), in file order.
+/// The rows a mod's page shows (Basic and Advanced), in file order with each section's rows
+/// together (a section named twice in the file is shown once, where it first appears).
 pub fn rows(stem: &str, ini: &IniFile) -> Vec<(usize, Rule)> {
     let own = annotated(ini);
-    ini.entries
+    let mut out: Vec<(usize, Rule)> = ini
+        .entries
         .iter()
         .enumerate()
         // Files without annotations: skip blank values and debug switches automatically.
         .filter(|(_, e)| own || mods::shown(e))
         .map(|(i, e)| (i, rule(stem, ini, e)))
         .filter(|(_, r)| matches!(r.vis, Vis::Basic | Vis::Advanced))
-        .collect()
+        .collect();
+    let mut order: std::collections::HashMap<&str, usize> = Default::default();
+    for (i, _) in &out {
+        let n = order.len();
+        order.entry(ini.entries[*i].section.as_str()).or_insert(n);
+    }
+    if out.windows(2).any(|w| order[ini.entries[w[0].0].section.as_str()] > order[ini.entries[w[1].0].section.as_str()]) {
+        out.sort_by_key(|(i, _)| order[ini.entries[*i].section.as_str()]); // stable
+    }
+    out
 }
 
 /// The mod's own on switch (`master`): entry index and rule.
@@ -1055,8 +1062,39 @@ F=1
         let shown: Vec<&str> = rows(FF, &ini).iter().map(|(i, _)| ini.entries[*i].key.as_str()).collect();
         assert_eq!(shown, ["SkipIntro"]);
         assert_eq!(section_title(FF, &ini, "MAIN"), "GENERAL");
+        // A section named twice: its rows stay together, where it first appears.
+        let ini = parse("[A]\nA1=1\n[B]\nB1=1\n[A]\nA2=1\n[C]\nC1=1\n");
+        let shown: Vec<&str> = rows("X", &ini).iter().map(|(i, _)| ini.entries[*i].key.as_str()).collect();
+        assert_eq!(shown, ["A1", "A2", "B1", "C1"]);
         assert_eq!(mod_title(FF, Some(&ini)), "FUSION FIX");
         assert!(!mod_tip(FF, Some(&ini)).is_empty());
+    }
+
+    /// rows / master / synced / solo / check stay linear: big unannotated files and annotated
+    /// files with a section per key (both were quadratic).
+    #[test]
+    fn scales_to_big_files() {
+        let mut plain = String::new();
+        for k in 0..40_000 {
+            if k % 2_000 == 0 {
+                plain.push_str(&format!("[Section{}]\r\n", k / 2_000));
+            }
+            plain.push_str(&format!("; comment {k}\r\nKey{k}={}\r\n", k % 2));
+        }
+        let mut many = String::from(";@mod title=\"X\" tip=\"t\"\r\n\r\n");
+        for k in 0..20_000 {
+            many.push_str(&format!(";@section title=\"S{k}\"\r\n[S{k}]\r\n;@ label=\"K\" field tip=\"t\"\r\nK={k}\r\n"));
+        }
+        let t = std::time::Instant::now();
+        for (text, n) in [(plain, 40_000), (many, 20_000)] {
+            let ini = parse(&text);
+            assert_eq!(rows("X", &ini).len(), n);
+            assert!(master("X", &ini).is_none());
+            assert_eq!(ini.entries.iter().filter(|e| synced(&ini, e)).count(), n);
+            assert!(!ini.entries.iter().any(|e| solo(&ini, e)));
+            let _ = check(&ini);
+        }
+        assert!(t.elapsed() < std::time::Duration::from_secs(10), "{:?}", t.elapsed());
     }
 
     #[test]

@@ -217,10 +217,17 @@ impl ModManager {
         let keep = self.selected.and_then(|i| self.mods.get(i)).map(|m| m.name.clone());
         self.mods = crate::mods::scan(&self.scripts);
         self.selected = keep.and_then(|n| self.mods.iter().position(|m| m.name == n));
+        // MOD MENU files point into the list, which is sorted by the new names.
+        let mods = &self.mods;
+        self.live.files.retain_mut(|f| {
+            let Some(i) = mods.iter().position(|m| m.ini.as_ref() == Some(&f.ini.path)) else { return false };
+            f.m = i;
+            f.rows = super::live::live_rows(&mods[i].name, &f.ini);
+            true
+        });
         self.load_selected();
-        if self.live.open {
-            self.refresh_live(); // its rows point into the list, which is sorted by the new names
-        }
+        // The background read keeps text from each INI: read them all again in this language.
+        self.disk_changed();
         self.dl.relocalize();
         self.new_page();
     }
