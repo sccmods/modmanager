@@ -37,6 +37,9 @@ use view::{Smooth, FX, TIP_DELAY, TIP_WARM};
 /// How long a footer message stays (errors a little longer).
 const NOTE_LIFE: Duration = Duration::from_secs(5);
 const ERROR_LIFE: Duration = Duration::from_secs(9);
+/// How long a game PLAY asked Ubisoft Connect to start counts as running before it shows up.
+const CONNECT_WAIT: Duration = Duration::from_secs(60);
+const CONNECT_NOTE: &str = crate::i18n::mark("UBISOFT CONNECT IS STARTING THE GAME");
 
 // ---------------------------------------------------------------------------------------------
 // State
@@ -141,6 +144,10 @@ struct ModManager {
     /// what the exe has (None until looked at).
     laa_want: bool,
     laa: Option<crate::laa::State>,
+    /// When PLAY asked Ubisoft Connect to start the game, until the game is up.
+    connect_wait: Option<Instant>,
+    /// The game exe's build (None: unreadable), read at start and by the poll.
+    exe: Option<game::ExeId>,
     /// `fingerprint::disk_stamp` at the last poll.
     disk_stamp: Option<u64>,
     /// `scripts\` should be read again (see `disk`).
@@ -169,7 +176,7 @@ impl ModManager {
             let Ok((d, frames)) = this.update(cx, |this, _| (this.system_dir.clone(), this.frame_stats.take_line())) else { break };
             // File checks run in the background, not on the UI thread, where they cost a frame
             // every second; the UI thread only swaps the results in.
-            let (running, status, report, stamp) = cx
+            let (running, status, report, stamp, exe) = cx
                 .background_executor()
                 .spawn(async move {
                     let pids = game::running_pids(&d);
@@ -178,10 +185,16 @@ impl ModManager {
                         frame::append_log(&scripts, &line);
                     }
                     let stamp = fingerprint::disk_stamp(&scripts);
-                    (!pids.is_empty(), live::SyncStatus::read(&scripts, &pids), crate::guard::read(&scripts), stamp)
+                    (!pids.is_empty(), live::SyncStatus::read(&scripts, &pids), crate::guard::read(&scripts), stamp, game::read_exe_id(&d))
                 })
                 .await;
             let alive = this.update(cx, |this, cx| {
+                let running = running || this.connect_pending(running);
+                // A game update or file check can swap the exe.
+                if this.exe != exe {
+                    this.exe = exe;
+                    this.disk_dirty = true;
+                }
                 // Picks up files changed outside the manager, only when something in scripts\ did
                 // (or a read that couldn't be shown yet is due again).
                 if this.disk_stamp != Some(stamp) || this.disk_dirty {
@@ -270,6 +283,8 @@ impl ModManager {
             search: Default::default(),
             laa_want: backups::laa_wanted(),
             laa: None,
+            connect_wait: None,
+            exe: None,
             disk_stamp: None,
             disk_dirty: true,
             disk: Some(Default::default()),
@@ -305,6 +320,7 @@ impl ModManager {
         self.live.files.clear();
         self.disk_ready = false;
         self.set_running(game::is_running(&self.system_dir));
+        self.exe = game::read_exe_id(&self.system_dir);
         self.disk_gen += 1;
         self.refresh_disk(cx);
         self.refresh_downloads(cx);
@@ -357,6 +373,17 @@ impl ModManager {
             self.kick("game");
         }
         self.running = running;
+    }
+
+    /// Ubisoft Connect is still starting the game: it counts as running for up to CONNECT_WAIT.
+    fn connect_pending(&mut self, running: bool) -> bool {
+        match self.connect_wait {
+            Some(t) if !running && t.elapsed() < CONNECT_WAIT => true,
+            _ => {
+                self.connect_wait = None;
+                false
+            }
+        }
     }
 
     /// Was this mod's ASI loaded by the running game?
@@ -952,8 +979,14 @@ impl ModManager {
                     Err(e) => note = (if note.0.is_empty() { e } else { format!("{} · {e}", note.0) }, true),
                 }
                 match launched {
-                    Ok(()) => {
+                    Ok(started) => {
                         this.set_running(true);
+                        if started == game::Started::Connect {
+                            this.connect_wait = Some(Instant::now());
+                            if note.0.is_empty() {
+                                note.0 = tr(CONNECT_NOTE).into();
+                            }
+                        }
                         this.show_note(note);
                     }
                     Err(e) if note.0.is_empty() => this.set_error(e),
@@ -993,6 +1026,7 @@ impl ModManager {
             return;
         }
         self.busy = true;
+        self.connect_wait = None;
         self.set_status("");
         let dir = self.system_dir.clone();
         let paths = self.save_paths.clone();
@@ -1012,9 +1046,9 @@ impl ModManager {
                     if relaunch {
                         // Same as PLAY: back up and fix the pad type first.
                         let note = saves::before_play(&d, &backups::current_paths(paths));
-                        game::launch(&d).map(|_| note)
+                        game::launch(&d).map(|s| (note, Some(s)))
                     } else {
-                        Ok((String::new(), false))
+                        Ok(((String::new(), false), None))
                     }
                 })
                 .await;
@@ -1025,7 +1059,15 @@ impl ModManager {
                 }
                 this.set_running(game::is_running(&dir) || (relaunch && result.is_ok()));
                 match result {
-                    Ok(note) => this.show_note(note),
+                    Ok((mut note, started)) => {
+                        if started == Some(game::Started::Connect) {
+                            this.connect_wait = Some(Instant::now());
+                            if note.0.is_empty() {
+                                note.0 = tr(CONNECT_NOTE).into();
+                            }
+                        }
+                        this.show_note(note)
+                    }
                     Err(e) => this.set_error(e),
                 }
                 if relaunch {

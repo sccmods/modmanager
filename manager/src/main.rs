@@ -19,6 +19,7 @@ mod laa;
 mod mods;
 mod profiles;
 mod net;
+mod reg;
 mod saves;
 mod schema;
 mod text;
@@ -32,8 +33,8 @@ use schema::{Ctl, Rule, Vis};
 const DEFAULT_SYSTEM_DIR: &str = r"C:\Games\Splinter Cell Conviction\src\system";
 
 /// Game folder: first command-line argument, else `SCCModManager.ini` ([Game] SystemDir) next to the
-/// exe (or the older `ConvictionModManager.ini`), else the default install path.
-fn configured_system_dir() -> PathBuf {
+/// exe (or the older `ConvictionModManager.ini`). None if neither names one.
+fn configured_system_dir() -> Option<PathBuf> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
     while i < args.len() {
@@ -45,7 +46,7 @@ fn configured_system_dir() -> PathBuf {
             i += 1;
             continue;
         }
-        return PathBuf::from(&args[i]);
+        return Some(PathBuf::from(&args[i]));
     }
     if let Ok(exe) = std::env::current_exe() {
         // One-time move from the old SCC Mod Menu name.
@@ -56,21 +57,26 @@ fn configured_system_dir() -> PathBuf {
         for name in ["SCCModManager.ini", "ConvictionModManager.ini"] {
             if let Ok(f) = IniFile::load(&exe.with_file_name(name)) {
                 if let Some(dir) = f.get("Game", "SystemDir").filter(|d| !d.is_empty()) {
-                    return PathBuf::from(dir);
+                    return Some(PathBuf::from(dir));
                 }
             }
         }
     }
-    PathBuf::from(DEFAULT_SYSTEM_DIR)
+    None
 }
 
-/// The game's system folder (the configured or default folder may also be the game root).
-/// false: the game isn't there, so the window asks where it is.
+/// The game's system folder (the configured folder may also be the game root). Nothing
+/// configured: the default path, else a Ubisoft Connect or Steam install. false: the game isn't
+/// there, so the window asks where it is.
 fn find_system_dir() -> (PathBuf, bool) {
     let dir = configured_system_dir();
-    match game::find_system(&dir) {
+    let found = match &dir {
+        Some(d) => game::find_system(d),
+        None => game::find_system(std::path::Path::new(DEFAULT_SYSTEM_DIR)).or_else(game::detect),
+    };
+    match found {
         Some(d) => (d, true),
-        None => (dir, false),
+        None => (dir.unwrap_or_else(|| PathBuf::from(DEFAULT_SYSTEM_DIR)), false),
     }
 }
 

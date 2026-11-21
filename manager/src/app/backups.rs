@@ -27,7 +27,7 @@ pub(super) fn laa_wanted() -> bool {
     f.as_ref().and_then(|f| f.get("Game", "LargeAddressAware")).is_none_or(|v| v.trim() != "0")
 }
 
-const LAA_TIP: &str = mark("Lets the game use 4 GB of memory instead of 2 GB (the large address aware flag in Conviction_game.exe). The original exe is kept as Conviction_game.exe.orig. Set again at every PLAY, since a game update or file check undoes it.");
+const LAA_TIP: &str = mark("Lets the game use 4 GB of memory instead of 2 GB (the large address aware flag in Conviction_game.exe). The original exe is kept as Conviction_game.exe.orig. Set again at every PLAY, since a game update or file check (Ubisoft Connect's VERIFY FILES) undoes it.");
 
 /// An install / removal summary, plus a note if the backup before it failed.
 pub(super) fn with_backup_note(summary: String, saved: Result<Option<String>, String>) -> String {
@@ -126,8 +126,27 @@ impl ModManager {
         }
     }
 
-    /// The 4 GB MEMORY line: a checkbox, or why there is none.
-    fn laa_line(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The game build. An unknown one says what the mods and 4 GB MEMORY need.
+    fn version_line(&self) -> gpui::Div {
+        let line = div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .min_h(px(36.))
+            .text_size(px(15.))
+            .child(div().w(px(130.)).flex_shrink_0().text_color(c(MUTED)).child(tr("GAME VERSION")));
+        match self.exe.map(|id| id.build()) {
+            None => line.child(div().text_color(c(DIM)).child(tr("CAN'T READ THE GAME EXE"))),
+            Some(game::Build::Unknown) => line.child(div().text_color(c(DIM)).child(tr("UNKNOWN: THE MODS NEED RETAIL 1.04 OR UBISOFT CONNECT"))),
+            Some(b) => line.child(tr(b.label())),
+        }
+    }
+
+    /// The 4 GB MEMORY checkbox; none for an unknown build.
+    fn laa_line(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if self.laa == Some(crate::laa::State::Unknown) || self.exe.is_none_or(|id| id.build() == game::Build::Unknown) {
+            return None;
+        }
         let line = div()
             .flex()
             .items_center()
@@ -135,14 +154,11 @@ impl ModManager {
             .min_h(px(36.))
             .text_size(px(15.))
             .child(div().w(px(130.)).flex_shrink_0().text_color(c(MUTED)).child(tr("4 GB MEMORY")));
-        if self.laa == Some(crate::laa::State::Unknown) {
-            return line.child(div().text_color(c(DIM)).child(tr("UNKNOWN GAME VERSION")));
-        }
         let group = SharedString::from("laa-g");
         let lit = self.kb_is("laa");
         let el = div().id("laa").group(group.clone()).h(px(32.)).pr(px(24.)).flex().items_center().cursor_pointer().child(self.mark(&group, "tog-laa", self.laa_want, false, lit));
         let el = self.nav("laa", el, cx, |this, _, cx| this.toggle_laa(cx));
-        line.child(Self::tipped("laa", tr(LAA_TIP), el, cx))
+        Some(line.child(Self::tipped("laa", tr(LAA_TIP), el, cx)))
     }
 
     /// Folder dialog; the choice is kept in SCCModManager.ini ([Game] SaveDir).
@@ -230,9 +246,10 @@ impl ModManager {
         let game = Self::tipped("game-pick", tr("Choose another Splinter Cell Conviction folder, or its src\\system folder (where Conviction_game.exe is)."), game, cx);
         panel = panel
             .child(Self::path_line(tr("GAME FOLDER"), Some(&self.system_dir), "").child(game))
+            .child(self.version_line())
             .child(Self::path_line(tr("SAVE FOLDER"), p.and_then(|p| p.saves.as_ref()), looking).child(pick))
             .child(Self::path_line(tr("GAME SETTINGS"), user_ini, if p.is_none() { tr("LOOKING...") } else { tr("NOT FOUND") }))
-            .child(self.laa_line(cx))
+            .children(self.laa_line(cx))
             .child(div().h(px(14.)).flex_shrink_0());
         if self.backups.is_empty() {
             panel = panel.child(div().text_color(c(MUTED)).child(tr("NO BACKUPS YET: ONE IS MADE THE NEXT TIME YOU PRESS PLAY")));

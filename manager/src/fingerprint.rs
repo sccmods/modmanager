@@ -1,7 +1,9 @@
-//! A short BLAKE3 fingerprint of the mod setup in `scripts\`, shown in the footer so two players
-//! can tell at a glance whether they run the same mods with the same settings.
+//! A short BLAKE3 fingerprint of the game build and the mod setup in `scripts\`, shown in the
+//! footer so two players can tell at a glance whether they run the same game and mods with the
+//! same settings.
 //!
-//! It covers only server mods: enabled `X.asi` files whose `X.ini` carries the `;@mod ... server`
+//! The build is the exe's TimeDateStamp and SizeOfImage (so the 4 GB flag doesn't count). Of the
+//! mods it covers only server mods: enabled `X.asi` files whose `X.ini` carries the `;@mod ... server`
 //! flag (they change the co-op simulation, so both players must match). For each one it hashes the
 //! file name, the ASI bytes and the INI's synced settings (section, key, value), plus the gameplay
 //! files in `scripts\Loose` while ConvictionLoose is on. Left out, so
@@ -34,8 +36,8 @@ pub struct Fingerprint {
 }
 
 impl Fingerprint {
-    /// Fingerprint of the current setup, as `SHOWN` lower-case hex digits.
-    pub fn compute(&mut self, scripts: &Path) -> String {
+    /// Fingerprint of the current setup and game build (`exe`), as `SHOWN` lower-case hex digits.
+    pub fn compute(&mut self, scripts: &Path, exe: Option<crate::game::ExeId>) -> String {
         // Lower-case name -> (path, stamp), from the listing (on Windows that opens no file).
         let files: HashMap<String, (PathBuf, Stamp)> = fs::read_dir(scripts)
             .into_iter()
@@ -52,6 +54,10 @@ impl Fingerprint {
         asis.sort();
 
         let mut all = blake3::Hasher::new();
+        // Two builds aren't known to play together.
+        if let Some(id) = exe {
+            all.update(b"exe\0").update(&id.stamp.to_le_bytes()).update(&id.image_size.to_le_bytes());
+        }
         let mut seen = HashMap::new();
         for &(lower, asi, asi_stamp) in &asis {
             let stem = &lower[..lower.len() - 4];
@@ -243,7 +249,22 @@ fn settings_hash(ini: &IniFile) -> blake3::Hash {
 #[cfg(test)]
 mod tests {
     use super::Fingerprint;
+    use crate::game;
     use std::fs;
+
+    const EXE: Option<game::ExeId> = Some(game::RETAIL);
+
+    #[test]
+    fn game_build_counts() {
+        let dir = std::env::temp_dir().join(format!("cmm-fp-exe-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut fp = Fingerprint::default();
+        let retail = fp.compute(&dir, Some(game::RETAIL));
+        assert_ne!(fp.compute(&dir, Some(game::UBI2015)), retail);
+        assert_ne!(fp.compute(&dir, None), retail);
+        assert_eq!(fp.compute(&dir, Some(game::RETAIL)), retail);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn follows_server_mods_only() {
@@ -264,41 +285,41 @@ mod tests {
         fs::write(dir.join("ConvictionC.asi"), b"no ini").unwrap();
 
         let mut fp = Fingerprint::default();
-        let a = fp.compute(&dir);
+        let a = fp.compute(&dir, EXE);
         assert_eq!(a.len(), super::SHOWN);
-        assert_eq!(fp.compute(&dir), a, "same files, same hash");
-        assert_eq!(Fingerprint::default().compute(&dir), a, "cache doesn't change the result");
+        assert_eq!(fp.compute(&dir, EXE), a, "same files, same hash");
+        assert_eq!(Fingerprint::default().compute(&dir, EXE), a, "cache doesn't change the result");
 
         fs::write(dir.join("ConvictionB.ini"), client(2)).unwrap();
         fs::write(dir.join("ConvictionB.asi"), b"look v2").unwrap();
         fs::write(dir.join("ConvictionC.asi"), b"no ini v2").unwrap();
-        assert_eq!(fp.compute(&dir), a, "client-side mods don't count");
+        assert_eq!(fp.compute(&dir, EXE), a, "client-side mods don't count");
 
         fs::write(dir.join("ConvictionA.ini"), server(2)).unwrap();
-        let b = fp.compute(&dir);
+        let b = fp.compute(&dir, EXE);
         assert_ne!(b, a, "server mod setting change");
 
         fs::write(dir.join("ConvictionB.ini"), client(2).replacen("tip=\"t\"", "tip=\"t\" server", 1)).unwrap();
-        let both = fp.compute(&dir);
+        let both = fp.compute(&dir, EXE);
         assert_ne!(both, b, "a mod flagged server starts counting");
 
         // Only the synced settings count: comments, spacing, key bindings and local settings don't.
         fs::write(dir.join("ConvictionA.ini"), server_local(2, "F1", 90)).unwrap();
-        let with_local = fp.compute(&dir);
+        let with_local = fp.compute(&dir, EXE);
         fs::write(dir.join("ConvictionA.ini"), server_local(2, "F2", 120).replace("; about X\n", "").replace("X = 2", "x=2  ")).unwrap();
-        assert_eq!(fp.compute(&dir), with_local, "key binding, local setting, comment, spacing");
+        assert_eq!(fp.compute(&dir, EXE), with_local, "key binding, local setting, comment, spacing");
         fs::write(dir.join("ConvictionA.ini"), server_local(2, "F2", 120).replace("Beep=1", "Beep=0")).unwrap();
-        assert_eq!(fp.compute(&dir), with_local, "local key");
+        assert_eq!(fp.compute(&dir, EXE), with_local, "local key");
         fs::write(dir.join("ConvictionA.ini"), server_local(3, "F1", 90)).unwrap();
-        assert_ne!(fp.compute(&dir), with_local, "synced setting");
+        assert_ne!(fp.compute(&dir, EXE), with_local, "synced setting");
         fs::write(dir.join("ConvictionA.ini"), server(2)).unwrap();
-        assert_eq!(fp.compute(&dir), both, "back to the same synced settings");
+        assert_eq!(fp.compute(&dir, EXE), both, "back to the same synced settings");
 
         fs::rename(dir.join("ConvictionA.asi"), dir.join("ConvictionA.asi.disabled")).unwrap();
-        let off = fp.compute(&dir);
+        let off = fp.compute(&dir, EXE);
         assert_ne!(off, both, "server mod switched off");
         fs::write(dir.join("ConvictionA.ini"), server(3)).unwrap();
-        assert_eq!(fp.compute(&dir), off, "a switched-off mod's INI doesn't count");
+        assert_eq!(fp.compute(&dir, EXE), off, "a switched-off mod's INI doesn't count");
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -309,28 +330,28 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("Loose").join("System")).unwrap();
         let mut fp = Fingerprint::default();
-        let base = fp.compute(&dir);
+        let base = fp.compute(&dir, EXE);
         fs::write(dir.join("Loose").join("System").join("AiConfig.ini"), b"a=1").unwrap();
-        assert_eq!(fp.compute(&dir), base, "no ConvictionLoose: not counted");
+        assert_eq!(fp.compute(&dir, EXE), base, "no ConvictionLoose: not counted");
 
         fs::write(dir.join("ConvictionLoose.asi"), b"loose").unwrap();
         fs::write(dir.join("ConvictionLoose.ini"), ";@mod title=\"L\" tip=\"t\"\n[Loose]\nEnabled=1\n").unwrap();
-        let on = fp.compute(&dir);
+        let on = fp.compute(&dir, EXE);
         assert_ne!(on, base, "gameplay file counts");
 
         fs::write(dir.join("Loose").join("menu.gfx"), b"art").unwrap();
-        assert_eq!(fp.compute(&dir), on, "local extension");
+        assert_eq!(fp.compute(&dir, EXE), on, "local extension");
 
         fs::write(dir.join("Loose").join("System").join("AiConfig.ini"), b"a=2").unwrap();
-        let edited = fp.compute(&dir);
+        let edited = fp.compute(&dir, EXE);
         assert_ne!(edited, on, "content change");
 
         fs::write(dir.join("ConvictionLoose.ini"), ";@mod title=\"L\" tip=\"t\"\n[Loose]\nEnabled=0\n").unwrap();
-        assert_eq!(fp.compute(&dir), base, "mod switched off in its INI");
+        assert_eq!(fp.compute(&dir, EXE), base, "mod switched off in its INI");
 
         fs::remove_file(dir.join("Loose").join("System").join("AiConfig.ini")).unwrap();
         fs::write(dir.join("ConvictionLoose.ini"), ";@mod title=\"L\" tip=\"t\"\n[Loose]\nEnabled=1\n").unwrap();
-        assert_eq!(fp.compute(&dir), base, "only local files: vanilla code");
+        assert_eq!(fp.compute(&dir, EXE), base, "only local files: vanilla code");
 
         assert!(!super::loose_valid("a\\..\\b") && !super::loose_valid("x:y") && !super::loose_valid("a.\\b"));
         let _ = fs::remove_dir_all(&dir);

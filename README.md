@@ -17,7 +17,9 @@ Download it, point it at the game, pick what you want. Done.
    Then pick the mods and tools you like.
 3. Press **▶** to play.
 
-If your game isn't in `C:\Games\Splinter Cell Conviction`, the manager asks where it is.
+The manager finds the game in `C:\Games\Splinter Cell Conviction` or where Ubisoft Connect or
+Steam installed it; otherwise it asks where it is. On a Ubisoft Connect copy, **▶** starts the game
+through Ubisoft Connect. **SAVES → GAME VERSION** shows which exe you have.
 
 Updates show up on the **+** row. **UPDATE ALL** keeps your settings and leaves switched-off mods off.
 
@@ -38,7 +40,8 @@ Open **MOD MENU → PLAY WITH A FRIEND**.
 3. The other pastes the code and presses **JOIN**.
 4. Start co-op from the game's **LAN** menu.
 
-The **CO-OP CODE** in the corner must be the same on both PCs: that means you have the same mods.
+The **CO-OP CODE** in the corner must be the same on both PCs: that means you have the same game
+version and mods.
 During a match, settings that must match are locked, and the guest uses the host's values.
 
 ## Saves
@@ -51,7 +54,8 @@ Close Ubisoft Connect first so its cloud sync doesn't overwrite the restore.
 
 The manager sets the large address aware flag in `Conviction_game.exe`, so the game can use 4 GB
 instead of 2 GB. The original is kept as `Conviction_game.exe.orig`. It is set again at every PLAY
-(a game update or file check undoes it). To turn it off: **SAVES → 4 GB MEMORY**.
+(a game update or file check, such as Ubisoft Connect's **VERIFY FILES**, undoes it). To turn it
+off: **SAVES → 4 GB MEMORY**.
 
 ## Problems?
 

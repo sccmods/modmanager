@@ -104,7 +104,7 @@ pub(super) struct Disk {
 impl Disk {
     /// The mod list as `mods::scan` gives it, and the rest. `have`: the MOD MENU's files now and
     /// the stamp each was read at.
-    pub fn scan(&mut self, scripts: &Path, have: &HashMap<PathBuf, Stamp>, reloads: &Reloads) -> Scan {
+    pub fn scan(&mut self, scripts: &Path, exe: Option<crate::game::ExeId>, have: &HashMap<PathBuf, Stamp>, reloads: &Reloads) -> Scan {
         let lang = crate::i18n::current();
         if self.scripts != scripts || self.lang != lang {
             *self = Disk { scripts: scripts.to_path_buf(), lang, ..Default::default() };
@@ -181,7 +181,7 @@ impl Disk {
                 masters.insert(m.name.clone(), x);
             }
         }
-        Scan { keys: guard::key_clashes(&mods, &binds), fp: self.fp.compute(scripts), mods, binds, masters, live: slots }
+        Scan { keys: guard::key_clashes(&mods, &binds), fp: self.fp.compute(scripts, exe), mods, binds, masters, live: slots }
     }
 }
 
@@ -231,6 +231,7 @@ impl ModManager {
         self.disk_dirty = false;
         let gen = self.disk_gen;
         let scripts = self.scripts.clone();
+        let exe = self.exe;
         let have: HashMap<PathBuf, Stamp> = self.live.files.iter().map(|f| (f.ini.path.clone(), f.stamp)).collect();
         let reloads = self.live.reload_cache.clone();
         cx.spawn(async move |this, cx| {
@@ -238,7 +239,7 @@ impl ModManager {
             let (disk, scan) = cx
                 .background_executor()
                 .spawn(async move {
-                    let scan = disk.scan(&s, &have, &reloads);
+                    let scan = disk.scan(&s, exe, &have, &reloads);
                     (disk, scan)
                 })
                 .await;
@@ -354,7 +355,7 @@ mod tests {
         fs::write(dir.join("ConvictionB.ini"), ini("B", 1)).unwrap();
         let reloads = Reloads::default();
         let mut d = Disk::default();
-        let s = d.scan(&dir, &HashMap::new(), &reloads);
+        let s = d.scan(&dir, None, &HashMap::new(), &reloads);
         assert!(same(&s.mods, &mods::scan(&dir)));
         assert_eq!(s.mods.len(), 2);
         assert_eq!(s.binds["ConvictionA"][0].canon.as_deref(), Some("f1"));
@@ -365,13 +366,13 @@ mod tests {
         fs::write(dir.join("ConvictionC.ini"), ini("C", 1)).unwrap();
         fs::remove_file(dir.join("ConvictionB.asi.disabled")).unwrap();
         fs::write(dir.join("ConvictionA.ini"), ini("A", 0) + "; longer\n").unwrap();
-        let s = d.scan(&dir, &HashMap::new(), &reloads);
+        let s = d.scan(&dir, None, &HashMap::new(), &reloads);
         assert!(same(&s.mods, &mods::scan(&dir)));
         assert_eq!(s.mods.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["ConvictionA", "ConvictionC"]);
         assert_eq!(s.mods[0].master, Some(false));
         assert!(!d.inis.contains_key("convictionb.ini"));
         fs::write(dir.join("ConvictionA.ini"), ini("A", 1)).unwrap();
-        let s = d.scan(&dir, &HashMap::new(), &reloads);
+        let s = d.scan(&dir, None, &HashMap::new(), &reloads);
         assert_eq!(s.keys.1.len(), 2, "A and C both use F1");
 
         // MOD MENU files: read when new or changed, kept otherwise.
@@ -380,7 +381,7 @@ mod tests {
             let m = fs::metadata(&asi).unwrap();
             reloads.lock().unwrap().insert(asi, (Some((m.modified().unwrap(), m.len())), true));
         }
-        let s = d.scan(&dir, &HashMap::new(), &reloads);
+        let s = d.scan(&dir, None, &HashMap::new(), &reloads);
         let have: HashMap<PathBuf, Stamp> = s
             .live
             .iter()
@@ -390,10 +391,10 @@ mod tests {
             })
             .collect();
         assert_eq!(have.len(), 2);
-        let s = d.scan(&dir, &have, &reloads);
+        let s = d.scan(&dir, None, &have, &reloads);
         assert!(s.live.iter().all(|x| matches!(x, Slot::Keep(..))));
         fs::write(dir.join("ConvictionC.ini"), ini("C", 1).replace("X=1", "X=22")).unwrap();
-        let s = d.scan(&dir, &have, &reloads);
+        let s = d.scan(&dir, None, &have, &reloads);
         assert!(matches!(&s.live[0], Slot::Keep(_, 0)));
         assert!(matches!(&s.live[1], Slot::New(f) if f.ini.get("Main", "X") == Some("22") && f.m == 1));
         let _ = fs::remove_dir_all(&dir);
