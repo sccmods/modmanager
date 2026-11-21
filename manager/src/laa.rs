@@ -1,16 +1,16 @@
 //! 4 GB memory: the large-address-aware flag in Conviction_game.exe (2 GB of address space without
 //! it). Windows reads it from the exe header at start, so the file itself changes: FileHeader
 //! Characteristics bit 0x20 and the header checksum. Size, TimeDateStamp and SizeOfImage stay the
-//! same, so the mods still recognise the exe. A game update or file check undoes it: checked at
-//! start and at every PLAY. See notes\large-address-aware.md.
+//! same, so the mods still recognise the exe. A game update or file check (Ubisoft Connect's
+//! VERIFY FILES) undoes it: checked at start and at every PLAY. Retail 1.04 and Ubisoft Connect
+//! 2015 only; the Ubisoft exe is Authenticode-signed and the patch voids that signature (Windows
+//! doesn't check it for a plain exe). See notes\large-address-aware.md.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::game;
+use crate::game::{self, u16_at, u32_at};
 
-const STAMP: u32 = 0x4BF6_EA5E;
-const IMAGE_SIZE: u32 = 0x0112_1000;
 const FLAG: u16 = 0x20;
 /// The exe as it was before the first patch.
 pub const BACKUP: &str = "Conviction_game.exe.orig";
@@ -19,31 +19,14 @@ pub const BACKUP: &str = "Conviction_game.exe.orig";
 pub enum State {
     On,
     Off,
-    /// Not the retail exe: left alone.
+    /// Not a build the mods know: left alone.
     Unknown,
 }
 
-fn u16_at(b: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
-}
-
-fn u32_at(b: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
-}
-
-/// The PE header offset of the retail exe.
+/// The PE header offset of a known build's exe.
 fn pe(b: &[u8]) -> Option<usize> {
-    if b.get(..2)? != b"MZ" {
-        return None;
-    }
-    let pe = u32_at(b, 0x3C)? as usize;
-    let ok = pe % 4 == 0
-        && b.get(pe..pe + 4)? == b"PE\0\0"
-        && u16_at(b, pe + 0x18)? == 0x10B // PE32
-        && u32_at(b, pe + 8)? == STAMP
-        && u32_at(b, pe + 0x50)? == IMAGE_SIZE
-        && b.len() >= pe + 0x5C;
-    ok.then_some(pe)
+    let (pe, id) = game::exe_id(b)?;
+    (id.build() != game::Build::Unknown && b.len() >= pe + 0x5C).then_some(pe)
 }
 
 pub fn state_of(b: &[u8]) -> State {
@@ -70,7 +53,7 @@ fn checksum(b: &[u8], field: usize) -> u32 {
     sum.wrapping_add(b.len() as u32)
 }
 
-/// `b` with the flag set or cleared (None if it isn't the retail exe).
+/// `b` with the flag set or cleared (None if it isn't a known build).
 pub fn with_flag(b: &[u8], on: bool) -> Option<Vec<u8>> {
     let pe = pe(b)?;
     let mut out = b.to_vec();
@@ -136,13 +119,14 @@ pub fn apply(system_dir: &Path, on: bool) -> Result<State, String> {
         if !backup.exists() {
             replace(&backup, &b).map_err(fail)?;
         }
-        replace(&path, &with_flag(&b, true).ok_or("NOT THE RETAIL EXE")?).map_err(fail)?;
+        replace(&path, &with_flag(&b, true).ok_or("UNKNOWN GAME VERSION")?).map_err(fail)?;
         return Ok(State::On);
     }
-    let orig = fs::read(&backup).ok().filter(|o| o.len() == b.len() && state_of(o) == State::Off);
+    let id = |x: &[u8]| game::exe_id(x).map(|(_, id)| id);
+    let orig = fs::read(&backup).ok().filter(|o| o.len() == b.len() && state_of(o) == State::Off && id(o) == id(&b));
     let data = match orig {
         Some(o) => o,
-        None => with_flag(&b, false).ok_or("NOT THE RETAIL EXE")?,
+        None => with_flag(&b, false).ok_or("UNKNOWN GAME VERSION")?,
     };
     replace(&path, &data).map_err(fail)?;
     Ok(State::Off)
@@ -152,36 +136,69 @@ pub fn apply(system_dir: &Path, on: bool) -> Result<State, String> {
 mod tests {
     use super::*;
 
-    /// A retail-looking header: MZ, e_lfanew 0x80, PE32 with the game's stamp and image size.
-    fn fake(ch: u16) -> Vec<u8> {
+    /// A header: MZ, e_lfanew 0x80, PE32 with the build's stamp and image size.
+    fn fake_of(id: game::ExeId, ch: u16) -> Vec<u8> {
         let mut b = vec![0u8; 0x400];
         b[..2].copy_from_slice(b"MZ");
         b[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes());
         b[0x80..0x84].copy_from_slice(b"PE\0\0");
-        b[0x88..0x8C].copy_from_slice(&STAMP.to_le_bytes());
+        b[0x88..0x8C].copy_from_slice(&id.stamp.to_le_bytes());
         b[0x96..0x98].copy_from_slice(&ch.to_le_bytes());
         b[0x98..0x9A].copy_from_slice(&0x10Bu16.to_le_bytes());
-        b[0xD0..0xD4].copy_from_slice(&IMAGE_SIZE.to_le_bytes());
+        b[0xD0..0xD4].copy_from_slice(&id.image_size.to_le_bytes());
         for (i, x) in b[0x200..].iter_mut().enumerate() {
             *x = (i * 7) as u8;
         }
         b
     }
 
+    fn fake(ch: u16) -> Vec<u8> {
+        fake_of(game::RETAIL, ch)
+    }
+
     #[test]
     fn sets_and_clears_the_flag() {
-        let b = fake(0x103);
-        assert_eq!(state_of(&b), State::Off);
+        for id in [game::RETAIL, game::UBI2015] {
+            let b = fake_of(id, 0x103);
+            assert_eq!(state_of(&b), State::Off);
+            let on = with_flag(&b, true).unwrap();
+            assert_eq!(state_of(&on), State::On);
+            assert_eq!(u16_at(&on, 0x96), Some(0x123));
+            assert_eq!(on.len(), b.len());
+            // Only the flag and the checksum change.
+            let diff: Vec<usize> = (0..b.len()).filter(|&i| b[i] != on[i]).collect();
+            assert!(diff.iter().all(|&i| i == 0x96 || (0xD8..0xDC).contains(&i)), "{diff:x?}");
+            let off = with_flag(&on, false).unwrap();
+            assert_eq!(state_of(&off), State::Off);
+            assert_eq!(u16_at(&off, 0x96), Some(0x103));
+        }
+    }
+
+    /// `SCC_LAA_EXE` = a copy of a real Conviction_game.exe (never the game's own): its stored
+    /// checksum is what `checksum` computes, and on / off changes only the flag and the checksum.
+    #[test]
+    fn real_exe_copy() {
+        let Some(path) = std::env::var_os("SCC_LAA_EXE") else { return };
+        let b = fs::read(&path).unwrap();
+        let (pe, id) = game::exe_id(&b).unwrap();
+        assert_ne!(id.build(), game::Build::Unknown, "{id:x?}");
+        assert_eq!(u32_at(&b, pe + 0x58), Some(checksum(&b, pe + 0x58)), "stored checksum");
         let on = with_flag(&b, true).unwrap();
         assert_eq!(state_of(&on), State::On);
-        assert_eq!(u16_at(&on, 0x96), Some(0x123));
-        assert_eq!(on.len(), b.len());
-        // Only the flag and the checksum change.
         let diff: Vec<usize> = (0..b.len()).filter(|&i| b[i] != on[i]).collect();
-        assert!(diff.iter().all(|&i| i == 0x96 || (0xD8..0xDC).contains(&i)), "{diff:x?}");
-        let off = with_flag(&on, false).unwrap();
-        assert_eq!(state_of(&off), State::Off);
-        assert_eq!(u16_at(&off, 0x96), Some(0x103));
+        assert!(diff.iter().all(|&i| i == pe + 0x16 || (pe + 0x58..pe + 0x5C).contains(&i)), "{diff:x?}");
+        assert_eq!(with_flag(&on, false).unwrap(), b, "off gives the original bytes back");
+        // apply() on a folder holding the copy.
+        let dir = std::env::temp_dir().join(format!("sccmm-laa-real-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(game::GAME_EXE), &b).unwrap();
+        assert_eq!(apply(&dir, true), Ok(State::On));
+        assert_eq!(fs::read(dir.join(game::GAME_EXE)).unwrap(), on);
+        assert_eq!(fs::read(dir.join(BACKUP)).unwrap(), b);
+        assert_eq!(game::read_exe_id(&dir), Some(id), "the mods still see the same build");
+        assert_eq!(apply(&dir, false), Ok(State::Off));
+        assert_eq!(fs::read(dir.join(game::GAME_EXE)).unwrap(), b);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

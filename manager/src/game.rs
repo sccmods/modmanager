@@ -21,6 +21,73 @@ fn exe_path(system_dir: &Path) -> PathBuf {
     system_dir.join(GAME_EXE)
 }
 
+/// Which exe it is: the PE header's TimeDateStamp and SizeOfImage (the 4 GB flag doesn't change
+/// them).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExeId {
+    pub stamp: u32,
+    pub image_size: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Build {
+    Retail,
+    Ubi2015,
+    Unknown,
+}
+
+/// The builds the mods know (scc::GameBuild in common\scc.h).
+pub const RETAIL: ExeId = ExeId { stamp: 0x4BF6_EA5E, image_size: 0x0112_1000 };
+pub const UBI2015: ExeId = ExeId { stamp: 0x55DC_9376, image_size: 0x0112_2000 };
+
+impl ExeId {
+    pub fn build(self) -> Build {
+        match self {
+            RETAIL => Build::Retail,
+            UBI2015 => Build::Ubi2015,
+            _ => Build::Unknown,
+        }
+    }
+}
+
+impl Build {
+    pub fn label(self) -> &'static str {
+        match self {
+            Build::Retail => "RETAIL 1.04",
+            Build::Ubi2015 => "UBISOFT CONNECT 2015",
+            Build::Unknown => "UNKNOWN",
+        }
+    }
+}
+
+pub(crate) fn u16_at(b: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
+}
+
+pub(crate) fn u32_at(b: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
+}
+
+/// The PE header offset and the id of a 32-bit exe's bytes.
+pub fn exe_id(b: &[u8]) -> Option<(usize, ExeId)> {
+    if b.get(..2)? != b"MZ" {
+        return None;
+    }
+    let pe = u32_at(b, 0x3C)? as usize;
+    if pe % 4 != 0 || b.get(pe..pe + 4)? != b"PE\0\0" || u16_at(b, pe + 0x18)? != 0x10B {
+        return None;
+    }
+    Some((pe, ExeId { stamp: u32_at(b, pe + 8)?, image_size: u32_at(b, pe + 0x50)? }))
+}
+
+/// The game exe's id, from its first 4 KB.
+pub fn read_exe_id(system_dir: &Path) -> Option<ExeId> {
+    use std::io::Read;
+    let mut b = Vec::with_capacity(4096);
+    std::fs::File::open(exe_path(system_dir)).ok()?.take(4096).read_to_end(&mut b).ok()?;
+    exe_id(&b).map(|(_, id)| id)
+}
+
 /// Case-insensitive path comparison after resolving `.`/`..` and symlinks where possible.
 fn same_file(a: &Path, b: &Path) -> bool {
     let norm = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
@@ -117,6 +184,25 @@ pub fn find_system(dir: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_builds_apart() {
+        let mut b = vec![0u8; 0x200];
+        b[..2].copy_from_slice(b"MZ");
+        b[0x3C..0x40].copy_from_slice(&0x120u32.to_le_bytes());
+        b[0x120..0x124].copy_from_slice(b"PE\0\0");
+        b[0x138..0x13A].copy_from_slice(&0x10Bu16.to_le_bytes());
+        let with = |id: ExeId| {
+            let mut b = b.clone();
+            b[0x128..0x12C].copy_from_slice(&id.stamp.to_le_bytes());
+            b[0x170..0x174].copy_from_slice(&id.image_size.to_le_bytes());
+            exe_id(&b).map(|(pe, id)| (pe, id.build()))
+        };
+        assert_eq!(with(RETAIL), Some((0x120, Build::Retail)));
+        assert_eq!(with(UBI2015), Some((0x120, Build::Ubi2015)));
+        assert_eq!(with(ExeId { stamp: RETAIL.stamp, image_size: UBI2015.image_size }), Some((0x120, Build::Unknown)));
+        assert_eq!(exe_id(b"MZ"), None);
+    }
 
     #[test]
     fn finds_the_system_folder() {
