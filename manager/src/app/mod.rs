@@ -143,6 +143,8 @@ struct ModManager {
     laa: Option<crate::laa::State>,
     /// When PLAY asked Ubisoft Connect to start the game, until the game is up.
     connect_wait: Option<Instant>,
+    /// The game exe's build (None: unreadable), read at start and by the poll.
+    exe: Option<game::ExeId>,
     /// `fingerprint::disk_stamp` at the last poll; dirty until the change has been read.
     disk_stamp: Option<u64>,
     disk_dirty: bool,
@@ -158,7 +160,7 @@ impl ModManager {
             cx.background_executor().timer(Duration::from_millis(1000)).await;
             let Ok((d, frames)) = this.update(cx, |this, _| (this.system_dir.clone(), this.frame_stats.take_line())) else { break };
             // File checks run here, not on the UI thread, where they cost a frame every second.
-            let (running, status, report, stamp) = cx
+            let (running, status, report, stamp, exe) = cx
                 .background_executor()
                 .spawn(async move {
                     let pids = game::running_pids(&d);
@@ -167,11 +169,16 @@ impl ModManager {
                         frame::append_log(&scripts, &line);
                     }
                     let stamp = fingerprint::disk_stamp(&scripts);
-                    (!pids.is_empty(), live::SyncStatus::read(&scripts, &pids), crate::guard::read(&scripts), stamp)
+                    (!pids.is_empty(), live::SyncStatus::read(&scripts, &pids), crate::guard::read(&scripts), stamp, game::read_exe_id(&d))
                 })
                 .await;
             let alive = this.update(cx, |this, cx| {
                 let running = running || this.connect_pending(running);
+                // A game update or file check can swap the exe.
+                if this.exe != exe {
+                    this.exe = exe;
+                    this.disk_dirty = true;
+                }
                 // Picks up files changed outside the manager, only when something in scripts\ did.
                 if this.disk_stamp != Some(stamp) {
                     this.disk_stamp = Some(stamp);
@@ -272,6 +279,7 @@ impl ModManager {
             laa_want: backups::laa_wanted(),
             laa: None,
             connect_wait: None,
+            exe: None,
             disk_stamp: None,
             disk_dirty: true,
             frame_stats: frame::Stats::new(frame::log_wanted()),
@@ -298,6 +306,7 @@ impl ModManager {
         self.dl = picker::Downloads::new(&self.system_dir);
         self.mods = mods::scan(&self.scripts);
         self.set_running(game::is_running(&self.system_dir));
+        self.exe = game::read_exe_id(&self.system_dir);
         self.refresh_fingerprint();
         self.refresh_downloads(cx);
         self.find_saves(cx);
@@ -430,7 +439,7 @@ impl ModManager {
 
     /// Recomputes the setup fingerprint. Returns true if it changed.
     fn refresh_fingerprint(&mut self) -> bool {
-        let new = self.fp.compute(&self.scripts);
+        let new = self.fp.compute(&self.scripts, self.exe);
         let changed = std::mem::replace(&mut self.fp_text, new) != self.fp_text;
         // Key bindings aren't in the fingerprint: their own check.
         self.key_clashes_tick() || changed

@@ -1091,7 +1091,7 @@ impl ModManager {
             .flex()
             .items_center()
             .gap(px(16.))
-            .when(!self.need_game, |d| d.child(Self::tipped("fingerprint", "Same code on both PCs = same mods.", fp, cx)))
+            .when(!self.need_game, |d| d.child(Self::tipped("fingerprint", "Same code on both PCs = same game version and mods.", fp, cx)))
             .children(msg)
     }
 
