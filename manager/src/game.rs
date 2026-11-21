@@ -166,14 +166,36 @@ pub fn wait_stopped(system_dir: &Path, timeout_ms: u64) -> bool {
     true
 }
 
-/// Starts the game from its system folder (the exe needs that as working directory). No shell is
-/// involved and no arguments are passed.
-pub fn launch(system_dir: &Path) -> Result<(), String> {
+/// How PLAY started the game.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Started {
+    Direct,
+    /// Ubisoft Connect starts it; the game shows up a few seconds later.
+    Connect,
+}
+
+/// Opens `uplay://launch/<id>/0` (what Connect's own shortcuts point at) through its URL handler.
+fn launch_connect(product: u32) -> bool {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (verb, url) = (wide("open"), wide(&format!("uplay://launch/{product}/0")));
+    let r = unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), url.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+    r as isize > 32
+}
+
+/// Starts the game. A Ubisoft Connect install goes through Connect: its exe started directly only
+/// asks Connect to start it and quits. Otherwise the exe runs from its system folder (its working
+/// directory), with no shell and no arguments.
+pub fn launch(system_dir: &Path) -> Result<Started, String> {
     let exe = exe_path(system_dir);
     if !std::fs::metadata(&exe).is_ok_and(|m| m.is_file()) {
         return Err("GAME NOT FOUND".to_string());
     }
-    Command::new(&exe).current_dir(system_dir).spawn().map(|_| ()).map_err(|e| format!("LAUNCH FAILED: {e}"))
+    if ubisoft_product(system_dir).is_some_and(launch_connect) {
+        return Ok(Started::Connect);
+    }
+    Command::new(&exe).current_dir(system_dir).spawn().map(|_| Started::Direct).map_err(|e| format!("LAUNCH FAILED: {e}"))
 }
 
 /// The system folder for a folder the player picked: the game root, `src`, or `src\system` itself.

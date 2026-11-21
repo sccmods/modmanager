@@ -34,6 +34,9 @@ use view::{Smooth, FX, TIP_DELAY, TIP_WARM};
 /// How long a footer message stays (errors a little longer).
 const NOTE_LIFE: Duration = Duration::from_secs(5);
 const ERROR_LIFE: Duration = Duration::from_secs(9);
+/// How long a game PLAY asked Ubisoft Connect to start counts as running before it shows up.
+const CONNECT_WAIT: Duration = Duration::from_secs(60);
+const CONNECT_NOTE: &str = "UBISOFT CONNECT IS STARTING THE GAME";
 
 // ---------------------------------------------------------------------------------------------
 // State
@@ -138,6 +141,8 @@ struct ModManager {
     /// what the exe has (None until looked at).
     laa_want: bool,
     laa: Option<crate::laa::State>,
+    /// When PLAY asked Ubisoft Connect to start the game, until the game is up.
+    connect_wait: Option<Instant>,
     /// `fingerprint::disk_stamp` at the last poll; dirty until the change has been read.
     disk_stamp: Option<u64>,
     disk_dirty: bool,
@@ -166,6 +171,7 @@ impl ModManager {
                 })
                 .await;
             let alive = this.update(cx, |this, cx| {
+                let running = running || this.connect_pending(running);
                 // Picks up files changed outside the manager, only when something in scripts\ did.
                 if this.disk_stamp != Some(stamp) {
                     this.disk_stamp = Some(stamp);
@@ -265,6 +271,7 @@ impl ModManager {
             search: Default::default(),
             laa_want: backups::laa_wanted(),
             laa: None,
+            connect_wait: None,
             disk_stamp: None,
             disk_dirty: true,
             frame_stats: frame::Stats::new(frame::log_wanted()),
@@ -342,6 +349,17 @@ impl ModManager {
             self.kick("game");
         }
         self.running = running;
+    }
+
+    /// Ubisoft Connect is still starting the game: it counts as running for up to CONNECT_WAIT.
+    fn connect_pending(&mut self, running: bool) -> bool {
+        match self.connect_wait {
+            Some(t) if !running && t.elapsed() < CONNECT_WAIT => true,
+            _ => {
+                self.connect_wait = None;
+                false
+            }
+        }
     }
 
     /// Was this mod's ASI loaded by the running game?
@@ -925,8 +943,14 @@ impl ModManager {
                     Err(e) => note = (if note.0.is_empty() { e } else { format!("{} · {e}", note.0) }, true),
                 }
                 match launched {
-                    Ok(()) => {
+                    Ok(started) => {
                         this.set_running(true);
+                        if started == game::Started::Connect {
+                            this.connect_wait = Some(Instant::now());
+                            if note.0.is_empty() {
+                                note.0 = CONNECT_NOTE.into();
+                            }
+                        }
                         this.show_note(note);
                     }
                     Err(e) if note.0.is_empty() => this.set_error(e),
@@ -966,6 +990,7 @@ impl ModManager {
             return;
         }
         self.busy = true;
+        self.connect_wait = None;
         self.set_status("");
         let dir = self.system_dir.clone();
         let paths = self.save_paths.clone();
@@ -985,9 +1010,9 @@ impl ModManager {
                     if relaunch {
                         // Same as PLAY: back up and fix the pad type first.
                         let note = saves::before_play(&d, &backups::current_paths(paths));
-                        game::launch(&d).map(|_| note)
+                        game::launch(&d).map(|s| (note, Some(s)))
                     } else {
-                        Ok((String::new(), false))
+                        Ok(((String::new(), false), None))
                     }
                 })
                 .await;
@@ -998,7 +1023,15 @@ impl ModManager {
                 }
                 this.set_running(game::is_running(&dir) || (relaunch && result.is_ok()));
                 match result {
-                    Ok(note) => this.show_note(note),
+                    Ok((mut note, started)) => {
+                        if started == Some(game::Started::Connect) {
+                            this.connect_wait = Some(Instant::now());
+                            if note.0.is_empty() {
+                                note.0 = CONNECT_NOTE.into();
+                            }
+                        }
+                        this.show_note(note)
+                    }
                     Err(e) => this.set_error(e),
                 }
                 if relaunch {
