@@ -3445,19 +3445,6 @@ ru=НЕ УДАЛОСЬ ИСПРАВИТЬ ТИП ГЕЙМПАДА: {0}
 uk=НЕ ВДАЛОСЯ ВИПРАВИТИ ТИП ГЕЙМПАДА: {0}
 zh=无法修复手柄类型：{0}
 
-en=Skips the logo videos at start-up.
-fr=Passe les vidéos des logos au démarrage.
-it=Salta i video dei loghi all'avvio.
-de=Überspringt die Logovideos beim Start.
-es=Salta los vídeos de logotipos al iniciar.
-nb=Hopper over logovideoene ved oppstart.
-nl=Slaat de logovideo's bij het opstarten over.
-sv=Hoppar över logovideorna vid start.
-da=Springer logovideoerne over ved opstart.
-ru=Пропуск роликов с логотипами при запуске.
-uk=Пропуск відео з логотипами під час запуску.
-zh=跳过启动时的 Logo 视频。
-
 en=Mouse turns the same at any speed.
 fr=La souris tourne pareil quelle que soit la vitesse.
 it=Il mouse gira allo stesso modo a qualsiasi velocità.

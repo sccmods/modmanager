@@ -149,9 +149,11 @@ const FF: &str = "SplinterCellConviction.FusionFix";
 /// First match wins: "" = any mod, "*" = any section / key.
 const RULES: &[Rule] = &[
     Rule::new("", "*", "LiveReload").hide(),
-    // FusionFix (WindowedMode must stay on for the Windowed mod)
+    // FusionFix (WindowedMode must stay on for the Windowed mod; SkipIntro stays off: its Press Start
+    // skip leaves the any-key listeners alive, so the first click later starts a Deniable Ops match.
+    // ConvictionSystem skips the intro and Press Start instead.)
     Rule::new(FF, "*", "WindowedMode").hide(),
-    Rule::new(FF, "*", "SkipIntro").sw().t(mark("Skips the logo videos at start-up.")),
+    Rule::new(FF, "*", "SkipIntro").hide(),
     Rule::new(FF, "*", "DisableNegativeMouseAcceleration").sw().t(mark("Mouse turns the same at any speed.")),
     Rule::new(FF, "*", "UltraWideSupport").sw().t(mark("Correct picture on ultrawide screens.")),
     Rule::new(FF, "*", "DisableDOF").l(mark("DISABLE DEPTH OF FIELD")).sw().t(mark("No blur on things far away or close up.")),
@@ -1057,10 +1059,10 @@ F=1
 
     #[test]
     fn unannotated_files_use_builtin_rules() {
-        let ini = parse("[MAIN]\nSkipIntro=1\nWindowedMode=1\nLiveReload=1\nLog=1\n");
+        let ini = parse("[MAIN]\nSkipIntro=1\nDisableDOF=1\nWindowedMode=1\nLiveReload=1\nLog=1\n");
         assert!(!annotated(&ini));
         let shown: Vec<&str> = rows(FF, &ini).iter().map(|(i, _)| ini.entries[*i].key.as_str()).collect();
-        assert_eq!(shown, ["SkipIntro"]);
+        assert_eq!(shown, ["DisableDOF"]);
         assert_eq!(section_title(FF, &ini, "MAIN"), "GENERAL");
         // A section named twice: its rows stay together, where it first appears.
         let ini = parse("[A]\nA1=1\n[B]\nB1=1\n[A]\nA2=1\n[C]\nC1=1\n");
