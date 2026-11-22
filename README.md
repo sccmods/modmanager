@@ -84,6 +84,7 @@ It is saved next to the exe and only sent to `api.github.com`.
 | LOUD TAKEDOWNS | Once reinforcements are called, unsilenced pistol takedowns can shoot. | ✔ |
 | REAL MAGAZINES | Reloading drops the old magazine and its rounds. | ✔ |
 | STASH-ONLY ATTACHMENTS | Guns picked up in the field have no attachments. | ✔ |
+| REMOVABLE ATTACHMENTS | Take bought attachments off at a weapon stash, and put them back on. Solo only. | |
 | SHOOTABLE BODIES | Bullets hit bodies on the floor. | ✔ |
 | INSTANT RAGDOLL | Guards go limp the moment they die. | ✔ |
 | SMOOTH STAIRS | Characters walk smoothly on stairs. | ✔ |

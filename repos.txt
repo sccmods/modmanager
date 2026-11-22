@@ -1,4 +1,5 @@
 # Mod folder -> its repo. clone.bat clones each one into mods\<Folder>; the release workflow builds them all.
+Attachments sccmods/attachments
 BenchUpgrades sccmods/benchupgrades
 Bloom sccmods/bloom
 Chatter sccmods/chatter
