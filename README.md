@@ -61,7 +61,7 @@ off: **SAVES → 4 GB MEMORY**.
 
 | Problem | Fix |
 |---|---|
-| Game closes right away | Install **FUSION FIX** or **LAN FIX** from **+** (both skip the system check that crashes on new PCs). |
+| Game closes right away | Install **SYSTEM** with **NO HARDWARE POPUP** on: it skips the system check that crashes on new PCs. |
 | Controller buttons are wrong | Press **▶** in the manager once with the controller plugged in; it fixes the saved controller type. |
 | Stutter | Install **DXVK** from **+**. |
 | A mod does nothing | Make sure **ASI LOADER** is installed and the mod is ticked. Mod logs are in `src\system\scripts\.log\`. |
@@ -144,9 +144,9 @@ It is saved next to the exe and only sent to `api.github.com`.
 | Tool | From | What it does |
 |---|---|---|
 | ASI LOADER | [ThirteenAG](https://github.com/ThirteenAG/Ultimate-ASI-Loader) | Loads the mods. Needed. |
-| FUSION FIX | [ThirteenAG](https://github.com/ThirteenAG/WidescreenFixesPack/releases/tag/scc) | Widescreen, windowed, skip intros, DLC, controllers. |
+| FUSION FIX | [ThirteenAG](https://github.com/ThirteenAG/WidescreenFixesPack/releases/tag/scc) | Not needed: SYSTEM, WINDOWED, WIDESCREEN, INPUT, BLOOM and LOOSE FILES do all of it. Its Press Start skip starts a Deniable Ops match on the next click. |
 | DXVK | [doitsujin](https://github.com/doitsujin/dxvk) | Smoother frame pacing on modern GPUs. Your `dxvk.conf` is kept. |
-| LAN FIX | [Maksidrol](https://github.com/Maksidrol/scc-lan-fix) | LAN co-op without Ubisoft's servers. |
+| LAN FIX | [Maksidrol](https://github.com/Maksidrol/scc-lan-fix) | Not needed: LAN CO-OP and SYSTEM do all of it. |
 | ZEROTIER | [zerotier.com](https://www.zerotier.com) | Virtual LAN for playing over the internet (official installer). |
 
 Removing a tool puts back whatever it replaced.
