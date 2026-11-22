@@ -60,7 +60,8 @@
 //! `;@mod` (anywhere) needs `title` and `tip`. Add the flag `server` if the mod changes the co-op
 //! simulation (AI, weapons, physics, rules: anything both players must match); it gets a server
 //! icon and its settings count towards the footer fingerprint (all but the `local` ones, and the
-//! file's comments and layout never count). Look-and-sound-only mods leave it off.
+//! file's comments and layout never count). Look-and-sound-only mods leave it off. Add the flag
+//! `experimental` to a mod that is unfinished: the list shows a yellow EXPERIMENTAL tag.
 //!
 //! [`check`] lists everything missing or malformed; `check-ini.exe` runs it from every mod's
 //! build.bat, so a mod can't be built without it. INIs with no `;@` lines at all (third-party
@@ -292,7 +293,7 @@ fn has(words: &Words, name: &str) -> bool {
     words.iter().any(|(n, _)| n == name)
 }
 
-const MOD_WORDS: &[&str] = &["title", "tip", "server"];
+const MOD_WORDS: &[&str] = &["title", "tip", "server", "experimental"];
 const SECTION_WORDS: &[&str] = &["title", "hide", "local", "solo"];
 const KEY_WORDS: &[&str] = &["label", "tip", "unit", "zero", "range", "choice", "switch", "field", "key", "adv", "hide", "master", "local", "solo", "restart"];
 const FLAGS: &[&str] = &["switch", "field", "key", "adv", "hide", "master", "local", "solo", "restart"];
@@ -426,8 +427,10 @@ pub fn check(ini: &IniFile) -> Vec<String> {
                 p.push(format!(";@mod: needs {n}=\"...\""));
             }
         }
-        if word(&w, "server").is_some_and(|v| !v.is_empty()) {
-            p.push(";@mod: 'server' takes no value".to_string());
+        for f in ["server", "experimental"] {
+            if word(&w, f).is_some_and(|v| !v.is_empty()) {
+                p.push(format!(";@mod: '{f}' takes no value"));
+            }
         }
     }
     for s in &ini.sections {
@@ -777,6 +780,11 @@ pub fn mod_server(ini: &IniFile) -> bool {
     has(&mod_words(ini), "server")
 }
 
+/// True if the mod is marked unfinished (`;@mod ... experimental`): shown with a yellow tag.
+pub fn mod_experimental(ini: &IniFile) -> bool {
+    has(&mod_words(ini), "experimental")
+}
+
 /// True if both co-op players need the same value for this entry: everything except key bindings
 /// and settings marked `local` (on the key or its section). Files without annotations: everything.
 pub fn synced(ini: &IniFile, e: &Entry) -> bool {
@@ -957,6 +965,12 @@ P=7
         let srv = parse(&GOOD.replacen("tip=\"Does a thing.\"", "tip=\"Does a thing.\" server", 1));
         assert!(check(&srv).is_empty(), "{:#?}", check(&srv));
         assert!(mod_server(&srv));
+        assert!(!mod_experimental(&ini) && !mod_experimental(&srv));
+        let exp = parse(&GOOD.replacen("tip=\"Does a thing.\"", "tip=\"Does a thing.\" server experimental", 1));
+        assert!(check(&exp).is_empty(), "{:#?}", check(&exp));
+        assert!(mod_experimental(&exp) && mod_server(&exp));
+        let bad = parse(&GOOD.replacen("tip=\"Does a thing.\"", "tip=\"Does a thing.\" experimental=\"yes\"", 1));
+        assert!(check(&bad).iter().any(|x| x.contains("experimental")), "{:#?}", check(&bad));
         assert_eq!(ini.header, "header");
         assert_eq!(ini.entries[1].desc, "F1-F12, A-Z ...");
         assert_eq!(section_title("X", &ini, "Keys"), "THE KEYS");

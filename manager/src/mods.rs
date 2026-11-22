@@ -18,6 +18,8 @@ pub struct Mod {
     pub tip: &'static str,
     /// Changes the co-op simulation (`;@mod ... server`): shown with a server icon.
     pub server: bool,
+    /// Unfinished (`;@mod ... experimental`): shown with a yellow EXPERIMENTAL tag.
+    pub experimental: bool,
     pub dir: PathBuf,
     pub enabled: bool,
     /// Value of its `master` switch, if it has one.
@@ -204,6 +206,7 @@ pub fn unreadable(dir: &Path, stem: &str, on: bool) -> Mod {
         title: crate::schema::mod_title(stem, None),
         tip: "",
         server: false,
+        experimental: false,
         name: stem.to_string(),
         dir: dir.to_path_buf(),
         enabled: on,
@@ -223,6 +226,7 @@ pub fn from_ini(dir: &Path, stem: &str, on: bool, file: &IniFile) -> Option<Mod>
         title: crate::schema::mod_title(stem, Some(file)),
         tip: crate::schema::mod_tip(stem, Some(file)),
         server: crate::schema::mod_server(file),
+        experimental: crate::schema::mod_experimental(file),
         name: stem.to_string(),
         dir: dir.to_path_buf(),
         enabled: on,

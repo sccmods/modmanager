@@ -191,6 +191,7 @@ fn same_mod(a: &Mod, b: &Mod) -> bool {
         && a.title == b.title
         && a.tip == b.tip
         && a.server == b.server
+        && a.experimental == b.experimental
         && a.enabled == b.enabled
         && a.master == b.master
         && a.ini == b.ini

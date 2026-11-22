@@ -274,7 +274,9 @@ mod tests {
         assert_eq!(items[0].kind, Kind::Menu);
         assert_eq!(items[1].asset, "ConvictionSights.zip");
         assert_eq!((items[1].repo.as_str(), items[1].home.as_str()), (c.repo.as_str(), "sccmods/sights"));
-        assert!(items.iter().any(|i| i.id == "fusionfix"));
+        assert!(items.iter().any(|i| i.id == "dxvk"));
+        // Fusion Fix and scc-lan-fix are not offered: our mods do their jobs.
+        assert!(!items.iter().any(|i| i.id == "fusionfix" || i.id == "lan-fix"));
     }
 
     #[test]

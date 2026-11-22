@@ -824,7 +824,26 @@ mod tests {
         let _ = fs::remove_dir_all(&sys);
     }
 
-    /// Fusion Fix's DLC unlock crashes the Ubisoft Connect build: switched off there only.
+    /// The built-in catalog plus two test packages shaped like the third-party ones it used to
+    /// offer (a set that depends on the game build; a file that replaces a game file).
+    fn fixture_catalog() -> Catalog {
+        let mut v: serde_json::Value = serde_json::from_str(crate::catalog::BUILTIN).unwrap();
+        let ini = "scripts/SplinterCellConviction.FusionFix.ini";
+        v["packages"].as_array_mut().unwrap().extend([
+            serde_json::json!({ "id": "fusionfix", "title": "FUSION FIX", "tip": "test", "repo": "ThirteenAG/WidescreenFixesPack",
+                "tag": "scc", "asset": "SplinterCellConviction.FusionFix.zip", "files": [{ "from": "src/system/", "to": "" }],
+                "set": [{ "file": ini, "section": "SPLITSCREEN", "key": "Enable", "value": "0" },
+                        { "file": ini, "section": "UNLOCKS", "key": "UnlockDLC", "value": "0", "build": "ubi2015" }],
+                "detect": { "files": ["scripts/SplinterCellConviction.FusionFix.asi"] } }),
+            serde_json::json!({ "id": "lan-fix", "title": "LAN FIX", "tip": "test", "repo": "Maksidrol/scc-lan-fix",
+                "asset": "systemdetection.dll", "files": [{ "from": "systemdetection.dll", "to": "systemdetection.dll" }],
+                "set": [{ "file": ini, "section": "LAN", "key": "FixLAN", "value": "0" }],
+                "detect": { "files": ["systemdetection.dll"], "marker": "FusionFix" } }),
+        ]);
+        Catalog::parse(v.to_string().as_bytes()).unwrap()
+    }
+
+    /// A set limited to one game build (as Fusion Fix's DLC unlock was, off on Ubisoft Connect).
     #[test]
     fn set_by_game_build() {
         use crate::game;
@@ -838,7 +857,7 @@ mod tests {
             b[0xD0..0xD4].copy_from_slice(&id.image_size.to_le_bytes());
             b
         };
-        let item = Catalog::builtin().items(&[]).into_iter().find(|i| i.id == "fusionfix").unwrap();
+        let item = fixture_catalog().items(&[]).into_iter().find(|i| i.id == "fusionfix").unwrap();
         let ini = "[UNLOCKS]\r\nUnlockDLC = 1 // Unlocks all DLC\r\n[SPLITSCREEN]\r\nEnable = 1\r\n";
         let ff = "scripts/SplinterCellConviction.FusionFix.ini";
         for (name, id, dlc) in [("ff-ubi", Some(game::UBI2015), "0"), ("ff-retail", Some(game::RETAIL), "1"), ("ff-noexe", None, "1")] {
@@ -864,8 +883,7 @@ mod tests {
         let sys = tmp("pkg");
         fs::write(sys.join("systemdetection.dll"), b"original").unwrap();
         fs::write(sys.join("scripts/SplinterCellConviction.FusionFix.ini"), "[LAN]\nFixLAN = 1\n").unwrap();
-        let c = Catalog::builtin();
-        let item = c.items(&[]).into_iter().find(|i| i.id == "lan-fix").unwrap();
+        let item = fixture_catalog().items(&[]).into_iter().find(|i| i.id == "lan-fix").unwrap();
         let (r, a) = release("v1.4", "systemdetection.dll", 7);
         let out = install(&sys, &item, &r, &a, b"MZ lan fix FusionFix").unwrap();
         assert!(out.summary.contains("FIXLAN = 0"), "{}", out.summary);

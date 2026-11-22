@@ -31,6 +31,7 @@ pub(super) const FIELD_BORDER: u32 = 0x333336;
 pub(super) const RED: u32 = 0xb00000;
 pub(super) const RED_HOVER: u32 = 0xd40000;
 pub(super) const GREEN: u32 = 0x6fbf4a;
+pub(super) const YELLOW: u32 = 0xe8c547;
 // The game's checkboxes, radios and sliders.
 pub(super) const BOX: u32 = 0xcccccc;
 pub(super) const BOX_IN: u32 = 0x999999;
@@ -496,6 +497,23 @@ impl ModManager {
         Self::tipped(key, tr("Both players need this mod."), tag, cx)
     }
 
+    /// Yellow tag for a mod marked `experimental` (unfinished, may not work as described).
+    pub(super) fn experimental_tag(id: impl Into<ElementId>, cx: &mut Context<Self>) -> impl IntoElement {
+        let id = id.into();
+        let key = SharedString::from(format!("{id}"));
+        let tag = div()
+            .id(id)
+            .flex_shrink_0()
+            .px(px(4.))
+            .border_1()
+            .border_color(c(YELLOW))
+            .text_size(px(11.))
+            .line_height(px(15.))
+            .text_color(c(YELLOW))
+            .child(tr("EXPERIMENTAL"));
+        Self::tipped(key, tr("Not finished: it may not work as described."), tag, cx)
+    }
+
     pub(super) fn logo() -> impl IntoElement {
         let dot = |x: f32, y: f32| div().absolute().left(px(x)).top(px(y)).size(px(9.)).rounded_full().bg(c(0xd40000));
         div().relative().w(px(26.)).h(px(22.)).child(dot(8.5, 0.)).child(dot(0., 12.)).child(dot(17., 12.))
@@ -615,8 +633,8 @@ impl ModManager {
     /// A list title, cut with an ellipsis when it doesn't fit (true if cut). GPUI's own
     /// `truncate` measures a flex item before its width is known and keeps that, so the title is
     /// cut here to the width its box had last frame (a guess the first time).
-    fn list_title(&self, name: &str, title: &str, server: bool, cx: &App) -> (AnyElement, bool) {
-        let guess = TAB_W - 52. - if server { 60. } else { 0. };
+    fn list_title(&self, name: &str, title: &str, server: bool, experimental: bool, cx: &App) -> (AnyElement, bool) {
+        let guess = TAB_W - 52. - if server { 60. } else { 0. } - if experimental { 110. } else { 0. };
         let w = TITLE_W.with(|t| t.borrow().get(name).copied()).unwrap_or(guess);
         let font = gpui::font(self.font.clone());
         let mut runs = vec![gpui::TextRun { len: title.len(), font: font.clone(), color: c(TEXT), background_color: None, underline: None, strikethrough: None }];
@@ -645,7 +663,7 @@ impl ModManager {
         let m = &self.mods[i];
         let selected = self.selected == Some(i) && !self.live.open && !self.dl.open && !self.saves_open && !self.prof.open;
         let key = SharedString::from(format!("mod-{i}"));
-        let (title, cut) = self.list_title(&m.name, &m.title, m.server, cx);
+        let (title, cut) = self.list_title(&m.name, &m.title, m.server, m.experimental, cx);
         let name = div()
             .id(("mod-name", i))
             .relative()
@@ -662,7 +680,8 @@ impl ModManager {
             .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, _| this.select(i)))
             .child(title)
             .children(self.guard_tag(i, cx))
-            .when(m.server, |d| d.child(Self::coop_tag(("coop", i), cx)));
+            .when(m.server, |d| d.child(Self::coop_tag(("coop", i), cx)))
+            .when(m.experimental, |d| d.child(Self::experimental_tag(("experimental", i), cx)));
         // A title cut short shows in full in the tooltip.
         let tip = match (cut, m.tip.is_empty()) {
             (false, _) => m.tip,

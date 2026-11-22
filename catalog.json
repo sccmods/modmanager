@@ -34,36 +34,6 @@
       "detect": { "files": ["version.dll", "dinput8.dll", "winmm.dll", "dsound.dll", "d3d9.dll", "xinput1_3.dll"], "marker": "Ultimate-ASI-Loader" }
     },
     {
-      "id": "fusionfix",
-      "title": "FUSION FIX",
-      "tip": "ThirteenAG's Fusion Fix: widescreen and ultrawide, windowed mode, skip intros, all CPU cores, DLC unlocks, LAN, Blacklist controls. Bundles Xidi as dinput8.dll for controllers.",
-      "tr": {
-        "fr": ["FUSION FIX", "Fusion Fix de ThirteenAG : écran large et ultra-large, mode fenêtré, intros passées, tous les cœurs CPU, DLC débloqués, LAN, commandes façon Blacklist. Inclut Xidi en dinput8.dll pour les manettes."],
-        "it": ["FUSION FIX", "Fusion Fix di ThirteenAG: widescreen e ultrawide, modalità finestra, salto dei filmati iniziali, tutti i core della CPU, sblocco DLC, LAN, comandi stile Blacklist. Include Xidi come dinput8.dll per i controller."],
-        "de": ["FUSION FIX", "Fusion Fix von ThirteenAG: Breitbild und Ultrawide, Fenstermodus, Intros überspringen, alle CPU-Kerne, DLC-Freischaltungen, LAN, Blacklist-Steuerung. Liefert Xidi als dinput8.dll für Controller mit."],
-        "es": ["FUSION FIX", "Fusion Fix de ThirteenAG: panorámico y ultrapanorámico, modo ventana, salto de introducciones, todos los núcleos de CPU, DLC desbloqueado, LAN y controles de Blacklist. Incluye Xidi como dinput8.dll para los mandos."],
-        "nb": ["FUSION FIX", "ThirteenAGs Fusion Fix: widescreen og ultrawide, vindusmodus, hopp over intro, alle CPU-kjerner, DLC-opplåsing, LAN, Blacklist-kontrolloppsett. Inkluderer Xidi som dinput8.dll for håndkontroller."],
-        "nl": ["FUSION FIX", "Fusion Fix van ThirteenAG: breedbeeld en ultrawide, venstermodus, intro's overslaan, alle cpu-kernen, DLC ontgrendelen, LAN, besturing als in Blacklist. Bevat Xidi als dinput8.dll voor controllers."],
-        "sv": ["FUSION FIX", "ThirteenAG:s Fusion Fix: bredbild och ultrabred, fönsterläge, hoppa över intron, alla CPU-kärnor, upplåst DLC, LAN, Blacklist-kontroller. Inkluderar Xidi som dinput8.dll för handkontroller."],
-        "da": ["FUSION FIX", "ThirteenAGs Fusion Fix: widescreen og ultrawide, vinduestilstand, spring intro over, alle CPU-kerner, oplåst DLC, LAN, Blacklist-styring. Leveres med Xidi som dinput8.dll til controllere."],
-        "ru": ["FUSION FIX", "Fusion Fix от ThirteenAG: широкие и сверхширокие экраны, оконный режим, пропуск заставок, все ядра ЦП, открытие DLC, LAN, управление как в Blacklist. Включает Xidi в виде dinput8.dll для геймпадов."],
-        "uk": ["FUSION FIX", "Fusion Fix від ThirteenAG: широкі й ультраширокі екрани, віконний режим, пропуск заставок, усі ядра процесора, розблокування DLC, LAN, керування як у Blacklist. Містить Xidi як dinput8.dll для геймпадів."],
-        "zh": ["FUSION FIX", "ThirteenAG 的 Fusion Fix：宽屏与超宽屏、窗口模式、跳过片头、全部 CPU 核心、DLC 解锁、局域网、Blacklist 式操作。附带 Xidi（作为 dinput8.dll）以支持手柄。"],
-        "ar": ["FUSION FIX", "Fusion Fix من ThirteenAG: شاشة عريضة وفائقة العرض، ووضع النافذة، وتخطي المقدمات، وكل أنوية المعالج، وفتح DLC، وLAN، وتحكم بنمط Blacklist. يتضمن Xidi باسم dinput8.dll لوحدات التحكم."]
-      },
-      "repo": "ThirteenAG/WidescreenFixesPack",
-      "tag": "scc",
-      "asset": "SplinterCellConviction.FusionFix.zip",
-      "files": [{ "from": "src/system/", "to": "" }],
-      "set": [
-        { "file": "scripts/SplinterCellConviction.FusionFix.ini", "section": "GENERAL", "key": "SkipIntro", "value": "0" },
-        { "file": "scripts/SplinterCellConviction.FusionFix.ini", "section": "DISPLAY", "key": "WindowedMode", "value": "1" },
-        { "file": "scripts/SplinterCellConviction.FusionFix.ini", "section": "SPLITSCREEN", "key": "Enable", "value": "0" },
-        { "file": "scripts/SplinterCellConviction.FusionFix.ini", "section": "UNLOCKS", "key": "UnlockDLC", "value": "0", "build": "ubi2015" }
-      ],
-      "detect": { "files": ["scripts/SplinterCellConviction.FusionFix.asi"] }
-    },
-    {
       "id": "dxvk",
       "title": "DXVK",
       "tip": "Runs the game's Direct3D 9 on Vulkan (doitsujin/dxvk). Smoother frame pacing on modern GPUs; replaces d3d9.dll in the game folder only.",
@@ -86,30 +56,6 @@
       "skip_asset": "*native*",
       "files": [{ "from": "*/x32/d3d9.dll", "to": "d3d9.dll" }],
       "detect": { "files": ["d3d9.dll"], "marker": "DXVK" }
-    },
-    {
-      "id": "lan-fix",
-      "title": "LAN FIX",
-      "tip": "Maksidrol's scc-lan-fix: LAN co-op without Ubisoft's servers, steadier multiplayer timing, crash fixes. Replaces systemdetection.dll (the original is backed up). Sets Fusion Fix's own LAN fix off, as its readme says.",
-      "tr": {
-        "fr": ["LAN FIX", "scc-lan-fix de Maksidrol : coop en LAN sans les serveurs d'Ubisoft, synchronisation multijoueur plus stable, correctifs de plantages. Remplace systemdetection.dll (l'original est sauvegardé). Désactive le correctif LAN propre à Fusion Fix, comme l'indique son readme."],
-        "it": ["LAN FIX", "scc-lan-fix di Maksidrol: co-op in LAN senza i server Ubisoft, tempi multigiocatore più stabili, correzioni di crash. Sostituisce systemdetection.dll (l'originale viene salvato). Disattiva la correzione LAN di Fusion Fix, come indica il suo readme."],
-        "de": ["LAN FIX", "scc-lan-fix von Maksidrol: LAN-Koop ohne Ubisoft-Server, stabileres Multiplayer-Timing, Absturz-Fixes. Ersetzt systemdetection.dll (das Original wird gesichert). Schaltet den eigenen LAN-Fix von Fusion Fix ab, wie dessen Readme es vorsieht."],
-        "es": ["LAN FIX", "scc-lan-fix de Maksidrol: cooperativo LAN sin los servidores de Ubisoft, sincronización multijugador más estable y arreglos de fallos. Sustituye systemdetection.dll (se guarda copia del original). Desactiva el arreglo LAN propio de Fusion Fix, como indica su readme."],
-        "nb": ["LAN FIX", "Maksidrols scc-lan-fix: LAN-co-op uten Ubisofts servere, stødigere flerspillertiming, krasjfikser. Erstatter systemdetection.dll (originalen sikkerhetskopieres). Slår av Fusion Fix' egen LAN-fiks, slik readme-filen sier."],
-        "nl": ["LAN FIX", "scc-lan-fix van Maksidrol: LAN-coöp zonder de servers van Ubisoft, stabielere multiplayertiming, crashfixes. Vervangt systemdetection.dll (er wordt een back-up van het origineel gemaakt). Zet de eigen LAN-fix van Fusion Fix uit, zoals de readme aangeeft."],
-        "sv": ["LAN FIX", "Maksidrols scc-lan-fix: LAN-co-op utan Ubisofts servrar, stabilare flerspelartiming, kraschfixar. Ersätter systemdetection.dll (originalet säkerhetskopieras). Stänger av Fusion Fix:s egen LAN-fix, som dess readme säger."],
-        "da": ["LAN FIX", "Maksidrols scc-lan-fix: LAN-co-op uden Ubisofts servere, mere stabil multiplayer-timing, nedbrudsrettelser. Erstatter systemdetection.dll (originalen sikkerhedskopieres). Slår Fusion Fix' egen LAN-rettelse fra, som dens readme siger."],
-        "ru": ["LAN FIX", "scc-lan-fix от Maksidrol: кооператив по LAN без серверов Ubisoft, стабильнее тайминги сетевой игры, исправления сбоев. Заменяет systemdetection.dll (оригинал сохраняется в резервной копии). Отключает собственный LAN-фикс Fusion Fix, как сказано в его readme."],
-        "uk": ["LAN FIX", "scc-lan-fix від Maksidrol: LAN-кооператив без серверів Ubisoft, стабільніший мережевий таймінг, виправлення збоїв. Замінює systemdetection.dll (оригінал зберігається в резервній копії). Вимикає власний LAN-фікс Fusion Fix, як радить його readme."],
-        "zh": ["LAN FIX", "Maksidrol 的 scc-lan-fix：无需 Ubisoft 服务器的局域网合作、更稳定的多人联机时序、崩溃修复。替换 systemdetection.dll（原文件会备份）。按其说明文档，关闭 Fusion Fix 自带的局域网修复。"],
-        "ar": ["LAN FIX", "scc-lan-fix من Maksidrol: لعب تعاوني عبر LAN دون خوادم Ubisoft، وتوقيت أثبت للعب الجماعي، وإصلاحات للأعطال. يستبدل systemdetection.dll (مع نسخة احتياطية من الأصلي). يوقف إصلاح LAN المدمج في Fusion Fix، كما يذكر ملف readme الخاص به."]
-      },
-      "repo": "Maksidrol/scc-lan-fix",
-      "asset": "systemdetection.dll",
-      "files": [{ "from": "systemdetection.dll", "to": "systemdetection.dll" }],
-      "set": [{ "file": "scripts/SplinterCellConviction.FusionFix.ini", "section": "LAN", "key": "FixLAN", "value": "0" }],
-      "detect": { "files": ["systemdetection.dll"], "marker": "FusionFix" }
     }
   ]
 }
