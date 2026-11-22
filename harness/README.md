@@ -84,6 +84,10 @@ delete `out\obj\harness\runs\` when you like. Several harness runs at once are f
   top-level filter prints the crash (it also notices when Guard / System sit on top of it). The parent
   kills a child that is still alive 30 s after `--wait` (hang).
 
+The game's user config is copied to `<run dir>\ProgramData\Ubisoft\Conviction\ConvictionUserPC.ini` and
+the child gets `SCC_PROGRAMDATA=<run dir>\ProgramData`; a mod that writes that file (MAX QUALITY
+[Video]) uses it instead of the real `C:\ProgramData`.
+
 The game folder is only opened for reading. Nothing of the game runs: no entry point, no DllMain of a
 game DLL. Only the mods' DllMain and their threads run.
 

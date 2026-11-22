@@ -726,6 +726,22 @@ static int Parent(int argc, wchar_t** argv) {
     printf("game exe : %s (TimeDateStamp %08lX, SizeOfImage %lX)\n", Narrow(exe).c_str(), pe.stamp, pe.sizeOfImage);
     printf("run dir  : %s\n", Narrow(run).c_str());
 
+    // The game's user config (ProgramData\Ubisoft\Conviction): a copy in the run dir, which mods that
+    // write it use through SCC_PROGRAMDATA, so a run never changes the real one.
+    std::wstring pd = run + L"\\ProgramData";
+    {
+        std::wstring d = pd + L"\\Ubisoft\\Conviction";
+        CreateDirectoryW(pd.c_str(), nullptr);
+        CreateDirectoryW((pd + L"\\Ubisoft").c_str(), nullptr);
+        CreateDirectoryW(d.c_str(), nullptr);
+        wchar_t real[MAX_PATH];
+        DWORD n = GetEnvironmentVariableW(L"ProgramData", real, MAX_PATH);
+        if (n && n < MAX_PATH)
+            CopyFileW((std::wstring(real) + L"\\Ubisoft\\Conviction\\ConvictionUserPC.ini").c_str(),
+                      (d + L"\\ConvictionUserPC.ini").c_str(), FALSE);
+        SetEnvironmentVariableW(L"SCC_PROGRAMDATA", pd.c_str());
+    }
+
     // child command line
     std::wstring cmd = L"\"" + child + L"\" --child --exe \"" + exe + L"\" --wait " + std::to_wstring(waitS);
     cmd += L" --render " + std::to_wstring(renderMs);
