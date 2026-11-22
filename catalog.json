@@ -56,6 +56,7 @@
       "asset": "SplinterCellConviction.FusionFix.zip",
       "files": [{ "from": "src/system/", "to": "" }],
       "set": [
+        { "file": "scripts/SplinterCellConviction.FusionFix.ini", "section": "DISPLAY", "key": "WindowedMode", "value": "1" },
         { "file": "scripts/SplinterCellConviction.FusionFix.ini", "section": "SPLITSCREEN", "key": "Enable", "value": "0" },
         { "file": "scripts/SplinterCellConviction.FusionFix.ini", "section": "UNLOCKS", "key": "UnlockDLC", "value": "0", "build": "ubi2015" }
       ],
