@@ -157,8 +157,9 @@ fn now_stamp() -> String {
 /// Files of a folder (not its subfolders), sorted by name.
 fn read_files(dir: &Path) -> std::io::Result<Vec<(String, Vec<u8>)>> {
     let mut v = Vec::new();
-    for e in fs::read_dir(dir)?.flatten() {
-        if !e.file_type().is_ok_and(|t| t.is_file()) {
+    for e in fs::read_dir(dir)? {
+        let e = e?;
+        if !e.file_type()?.is_file() {
             continue;
         }
         let Ok(name) = e.file_name().into_string() else { continue };
@@ -177,10 +178,21 @@ struct Snapshot {
 
 fn snapshot(p: &Paths) -> Result<Snapshot, String> {
     let saves = match &p.saves {
-        Some(d) if d.is_dir() => read_files(d).map_err(|e| trf("CAN'T READ THE SAVES: {0}", &[&e]))?,
+        Some(d) => match read_files(d) {
+            Ok(files) => files,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(trf("CAN'T READ THE SAVES: {0}", &[&e])),
+        },
         _ => Vec::new(),
     };
-    let user_ini = p.user_ini.as_ref().and_then(|f| fs::read(f).ok());
+    let user_ini = match &p.user_ini {
+        Some(f) => match fs::read(f) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(trf("CAN'T READ {0}: {1}", &[&f.display(), &e])),
+        },
+        None => None,
+    };
     let mut h = blake3::Hasher::new();
     let mut add = |name: &str, data: &[u8]| {
         h.update(name.as_bytes());
@@ -233,7 +245,11 @@ fn backup_of(system: &Path, p: &Paths, snap: &Snapshot, keep: Option<&str>) -> R
     }
     let root = root(system);
     let existing = list(system);
-    if existing.first().and_then(|b| manifest(&root.join(&b.name), "Hash")).as_deref() == Some(snap.hash.as_str()) {
+    if existing.first().is_some_and(|b| {
+        let dir = root.join(&b.name);
+        manifest(&dir, "Hash").as_deref() == Some(snap.hash.as_str())
+            && snapshot(&Paths { saves: Some(dir.join("saves")), user_ini: Some(dir.join(USER_INI)) }).is_ok_and(|saved| saved.hash == snap.hash)
+    }) {
         return Ok(None);
     }
     fs::create_dir_all(&root).map_err(|e| trf("CAN'T CREATE {0}: {1}", &[&root.display(), &e]))?;
@@ -312,8 +328,11 @@ pub fn restore(system: &Path, name: &str, p: &Paths) -> Result<String, String> {
     if !is_stamp(name) || !dir.is_dir() {
         return Err(tr("THAT BACKUP IS GONE").into());
     }
-    let saves = if dir.join("saves").is_dir() { read_files(&dir.join("saves")).map_err(|e| trf("CAN'T READ THE BACKUP: {0}", &[&e]))? } else { Vec::new() };
-    let user_ini = fs::read(dir.join(USER_INI)).ok();
+    let Snapshot { saves, user_ini, hash } = snapshot(&Paths { saves: Some(dir.join("saves")), user_ini: Some(dir.join(USER_INI)) })
+        .map_err(|e| trf("CAN'T READ THE BACKUP: {0}", &[&e]))?;
+    if manifest(&dir, "Hash").is_some_and(|expected| expected != hash) {
+        return Err(tr("THAT BACKUP IS DAMAGED: NOTHING WAS CHANGED").into());
+    }
     if saves.is_empty() && user_ini.is_none() {
         return Err(tr("THAT BACKUP IS EMPTY").into());
     }
@@ -672,6 +691,49 @@ mod tests {
         assert!(l.windows(2).all(|w| order(&w[0].name) > order(&w[1].name)));
         assert!(!fs::read_dir(root(&sys)).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".tmp")));
         assert_eq!(restore(&sys, "nope", &p), Err("THAT BACKUP IS GONE".into()));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn damaged_backup_is_refused_and_replaced_by_a_fresh_copy() {
+        let d = tmp("damaged");
+        let sys = d.join("system");
+        let saves = d.join("2");
+        fs::create_dir_all(&saves).unwrap();
+        fs::write(saves.join("1.save"), b"original").unwrap();
+        fs::write(saves.join("2.save"), b"second").unwrap();
+        let p = Paths { saves: Some(saves.clone()), user_ini: None };
+        let first = backup(&sys, &p).unwrap().unwrap();
+        // A missing file is corruption too; restoring it must not delete that current save.
+        fs::remove_file(root(&sys).join(&first).join("saves/2.save")).unwrap();
+        assert!(restore(&sys, &first, &p).unwrap_err().contains("DAMAGED"));
+        assert_eq!(fs::read(saves.join("2.save")).unwrap(), b"second");
+        assert_eq!(list(&sys).len(), 1, "failure must precede safety backup/pruning");
+        // Matching manifest hashes alone must not suppress a new, intact backup.
+        let fresh = backup(&sys, &p).unwrap().unwrap();
+        assert_ne!(first, fresh);
+        fs::write(saves.join("1.save"), b"current").unwrap();
+        fs::write(root(&sys).join(&fresh).join("saves/1.save"), b"truncated").unwrap();
+        assert!(restore(&sys, &fresh, &p).unwrap_err().contains("DAMAGED"));
+        assert_eq!(fs::read(saves.join("1.save")).unwrap(), b"current");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn unreadable_player_settings_never_count_as_a_complete_backup() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = tmp("unreadable");
+        let sys = d.join("system");
+        let ini = d.join(USER_INI);
+        fs::write(&ini, b"settings").unwrap();
+        let p = Paths { saves: None, user_ini: Some(ini.clone()) };
+        let first = backup(&sys, &p).unwrap().unwrap();
+        let handle = fs::OpenOptions::new().read(true).share_mode(0).open(&ini).unwrap();
+        assert!(backup(&sys, &p).is_err());
+        assert!(restore(&sys, &first, &p).unwrap_err().contains("CAN'T BACK UP"));
+        drop(handle);
+        assert_eq!(fs::read(&ini).unwrap(), b"settings");
+        assert_eq!(list(&sys).len(), 1);
         let _ = fs::remove_dir_all(&d);
     }
 
