@@ -82,7 +82,16 @@ impl State {
         let p = state_path(system);
         let b = match fs::read(&p) {
             Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(State::default()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                // A failed attempt already set a damaged record aside. Retrying must not
+                // mistake installed package files for foreign files and replace their backups.
+                let bad = p.with_extension("json.bad");
+                return match fs::read(&bad) {
+                    Ok(b) => Self::parse(&b).map_err(|e| trf("{0} IS DAMAGED ({1})", &[&bad.display(), &e])),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(State::default()),
+                    Err(e) => Err(trf("CAN'T READ {0}: {1}", &[&bad.display(), &e])),
+                };
+            }
             Err(e) => return Err(trf("CAN'T READ {0}: {1}", &[&format!("{STATE_DIR}\\state.json"), &e])),
         };
         Self::parse(&b).map_err(|e| match fs::rename(&p, p.with_extension("json.bad")) {
@@ -661,6 +670,10 @@ mod tests {
         let e = put(&sys, &item, "v3", &[("ConvictionC.asi", b"MZ v3")]).err().unwrap();
         assert!(e.contains("state.json.bad"), "{e}");
         assert!(!p.exists() && p.with_extension("json.bad").exists());
+        let damaged = fs::read(p.with_extension("json.bad")).unwrap();
+        assert!(put(&sys, &item, "v3", &[("ConvictionC.asi", b"MZ v3")]).is_err());
+        assert!(remove(&sys, &item).is_err());
+        assert_eq!(fs::read(p.with_extension("json.bad")).unwrap(), damaged);
         assert_eq!(read(&sys, "scripts/ConvictionC.asi").as_deref(), Some("MZ v2"));
         let _ = fs::remove_dir_all(&sys);
     }
