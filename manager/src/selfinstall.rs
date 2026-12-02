@@ -342,10 +342,18 @@ fn vc_missing() -> bool {
     !std::fs::read_dir(sxs).is_ok_and(|d| d.flatten().any(|e| e.file_name().to_string_lossy().to_lowercase().starts_with("x86_microsoft.vc80.crt_1fc8b3b9a1e18e3b_")))
 }
 
-/// The DirectX June 2010 DLLs the game imports (32-bit).
+/// The game imports these x86 DirectX DLLs and creates XAudio 2.4 through COM.
+/// Having only the imported DLLs is insufficient: audio startup can fault when
+/// the legacy XAudio COM server is missing or points at a deleted file.
 fn dx_missing() -> bool {
     let sys = windows_dir().join("SysWOW64");
-    !["d3dx9_41.dll", "d3dx10_41.dll", "xinput1_3.dll", "X3DAudio1_6.dll"].iter().all(|f| sys.join(f).is_file())
+    let dlls = ["d3dx9_41.dll", "d3dx10_41.dll", "xinput1_3.dll", "X3DAudio1_6.dll", "XAudio2_4.dll", "XAPOFX1_3.dll"];
+    let audio = reg::string(
+        windows_sys::Win32::System::Registry::HKEY_CLASSES_ROOT,
+        r"WOW6432Node\CLSID\{03219E78-5BC3-44D1-B92E-F63D89CC6526}\InprocServer32",
+        "",
+    );
+    !dlls.iter().all(|f| sys.join(f).is_file()) || !audio.is_some_and(|path| Path::new(&path).is_file())
 }
 
 /// Offers the missing runtimes and installs the ones accepted. Problems are said, not fatal: the
