@@ -147,14 +147,22 @@ fn install(src: &Path) -> Result<(), String> {
 fn copy_exe(src: &Path, to: &Path) -> Result<(), String> {
     let new = to.with_extension("exe.new");
     std::fs::copy(src, &new).map_err(|e| e.to_string())?;
-    if to.exists() {
-        let old = to.with_extension("exe.old");
+    let old = to.with_extension("exe.old");
+    let replacing = to.exists();
+    if replacing {
         let _ = std::fs::remove_file(&old);
-        if std::fs::remove_file(to).is_err() {
-            std::fs::rename(to, &old).map_err(|e| e.to_string())?;
+        if let Err(e) = std::fs::rename(to, &old) {
+            let _ = std::fs::remove_file(&new);
+            return Err(e.to_string());
         }
     }
-    std::fs::rename(&new, to).map_err(|e| e.to_string())
+    if let Err(e) = std::fs::rename(&new, to) {
+        if replacing { let _ = std::fs::rename(&old, to); }
+        let _ = std::fs::remove_file(&new);
+        return Err(e.to_string());
+    }
+    let _ = std::fs::remove_file(&old);
+    Ok(())
 }
 
 /// The Apps / Control Panel entry and App Paths.
@@ -510,4 +518,33 @@ fn ask_yes_no(text: &str) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_ICONQUESTION, MB_YESNO};
     let (t, c) = (wide(text), wide(APP_NAME));
     unsafe { MessageBoxW(null_mut(), t.as_ptr(), c.as_ptr(), MB_YESNO | MB_ICONQUESTION) == IDYES }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    #[test]
+    fn replacing_the_manager_preserves_the_old_copy_on_failure() {
+        let dir = std::env::temp_dir().join(format!("sccmm-setup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("setup.exe");
+        let to = dir.join(EXE_NAME);
+        std::fs::write(&src, b"new manager").unwrap();
+        std::fs::write(&to, b"old manager").unwrap();
+        let new = to.with_extension("exe.new");
+        std::fs::write(&new, b"staging").unwrap();
+        // Allow copying into the staged file, but deny renaming it into place.
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(3).open(&new).unwrap();
+        assert!(copy_exe(&src, &to).is_err());
+        assert_eq!(std::fs::read(&new).unwrap(), b"new manager", "copy succeeded before replacement failed");
+        assert_eq!(std::fs::read(&to).unwrap(), b"old manager");
+        assert!(!to.with_extension("exe.old").exists());
+        drop(lock);
+        copy_exe(&src, &to).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"new manager");
+        assert!(!new.exists() && !to.with_extension("exe.old").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
