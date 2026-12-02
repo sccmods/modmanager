@@ -527,6 +527,7 @@ pub fn remove(system: &Path, item: &Item) -> Result<String, String> {
     let mut undo = Undo::new(system);
     let mut emptied = Vec::new();
     let mut used_backups = Vec::new();
+    let mut notes = Vec::new();
     let result = (|| -> Result<(), String> {
         // Keep every changed file until the new ownership record is safely on disk.
         for f in &rec.files {
@@ -560,7 +561,16 @@ pub fn remove(system: &Path, item: &Item) -> Result<String, String> {
                 continue;
             }
             let from = rel(&backup_root, b);
-            let bytes = fs::read(&from).map_err(|e| trf("CAN'T READ {0}: {1}", &[&from.display(), &e]))?;
+            let bytes = match fs::read(&from) {
+                Ok(bytes) => bytes,
+                // A deleted original cannot be recovered by retrying removal. Report it,
+                // but let the player remove the package instead of trapping it in the UI.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    notes.push(trf("CAN'T READ {0}: {1}", &[&from.display(), &e]));
+                    continue;
+                }
+                Err(e) => return Err(trf("CAN'T READ {0}: {1}", &[&from.display(), &e])),
+            };
             undo.write(&rel(system, b), &bytes)?;
             used_backups.push(from);
         }
@@ -568,7 +578,7 @@ pub fn remove(system: &Path, item: &Item) -> Result<String, String> {
             let path = rel(system, &u.file);
             let mut f = match IniFile::load(&path) {
                 Ok(f) => f,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData) => continue,
                 Err(e) => return Err(trf("CAN'T READ {0}: {1}", &[&u.file, &e])),
             };
             if let Some(i) = f.entries.iter().position(|e| e.section.eq_ignore_ascii_case(&u.section) && e.key.eq_ignore_ascii_case(&u.key)) {
@@ -593,7 +603,12 @@ pub fn remove(system: &Path, item: &Item) -> Result<String, String> {
     for p in &emptied {
         prune(system, p);
     }
-    Ok(trf("{0} REMOVED", &[&item.title]))
+    let mut summary = trf("{0} REMOVED", &[&item.title]);
+    for note in notes {
+        summary.push_str(" · ");
+        summary.push_str(&note);
+    }
+    Ok(summary)
 }
 
 /// Replaces the running exe with `bytes` and starts the new one. The old exe is renamed (Windows
@@ -862,6 +877,52 @@ mod tests {
             assert!(!sys.join("scripts/extra.bin").exists());
             assert!(!State::load(&sys).packages.contains_key(&item.id));
             let _ = fs::remove_dir_all(&sys);
+        }
+    }
+
+    #[test]
+    fn missing_original_does_not_trap_a_package_in_the_manager() {
+        let sys = tmp("remove-missing-backup");
+        let item = mod_item("ConvictionMissing");
+        let asi = "scripts/ConvictionMissing.asi";
+        fs::write(sys.join(asi), b"original").unwrap();
+        put(&sys, &item, "v1", &[("ConvictionMissing.asi", b"installed")]).unwrap();
+        fs::remove_file(sys.join(STATE_DIR).join("backup").join(asi)).unwrap();
+        let summary = remove(&sys, &item).unwrap();
+        assert!(summary.contains("REMOVED") && summary.contains("CAN'T READ") && summary.contains("ConvictionMissing.asi"), "{summary}");
+        assert!(!sys.join(asi).exists());
+        assert!(!State::load(&sys).packages.contains_key(&item.id));
+        let _ = fs::remove_dir_all(sys);
+    }
+
+    #[test]
+    fn removal_keeps_unsupported_settings_but_rolls_back_for_locked_settings() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let item = fixture_catalog().items(&[]).into_iter().find(|i| i.id == "lan-fix").unwrap();
+        let ini = "scripts/SplinterCellConviction.FusionFix.ini";
+        for (name, bytes) in [("wide", b"\xFF\xFE[\0L\0A\0N\0]\0".as_slice()), ("binary", b"\0settings"), ("missing", b""), ("locked", b"[LAN]\nFixLAN=0\n")] {
+            let sys = tmp(&format!("remove-settings-{name}"));
+            let path = sys.join(ini);
+            fs::write(&path, b"[LAN]\nFixLAN=1\n").unwrap();
+            let (release, asset) = release("v1", "systemdetection.dll", 1);
+            install(&sys, &item, &release, &asset, b"MZ installed").unwrap();
+            assert_eq!(State::load(&sys).packages[&item.id].sets.len(), 1);
+            if name == "missing" { fs::remove_file(&path).unwrap(); } else { fs::write(&path, bytes).unwrap(); }
+            if name == "locked" {
+                let lock = fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+                assert!(remove(&sys, &item).is_err());
+                drop(lock);
+                assert!(State::load(&sys).packages.contains_key(&item.id));
+                assert_eq!(fs::read(sys.join("systemdetection.dll")).unwrap(), b"MZ installed");
+                remove(&sys, &item).unwrap();
+                assert_eq!(IniFile::load(&path).unwrap().get("LAN", "FixLAN"), Some("1"));
+            } else {
+                remove(&sys, &item).unwrap();
+                if name == "missing" { assert!(!path.exists()); } else { assert_eq!(fs::read(&path).unwrap(), bytes); }
+            }
+            assert!(!State::load(&sys).packages.contains_key(&item.id));
+            assert!(!sys.join("systemdetection.dll").exists());
+            let _ = fs::remove_dir_all(sys);
         }
     }
 
