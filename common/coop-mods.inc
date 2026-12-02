@@ -1,6 +1,7 @@
 // Known SCC mod classification. Generated from shipped INI metadata; audit keeps it checked.
 SCC_COOP_MOD("Conviction.Guard", false)
 SCC_COOP_MOD("Conviction.Sync", false)
+SCC_COOP_MOD("ConvictionAttachments", false)
 SCC_COOP_MOD("ConvictionBenchUpgrades", true)
 SCC_COOP_MOD("ConvictionBloom", false)
 SCC_COOP_MOD("ConvictionChatter", true)
