@@ -137,14 +137,20 @@ a test save-account UUID and a local adapter IP. It passes the test paths only t
 process. Give the two test players different UUIDs; seed saves go in `<test root>\seed-saves`.
 The supported game still needs Ubisoft's `Launcher\InstallDir` registry entry in a clean guest.
 For VM setup, use the same isolated launcher metadata the installed game expects; no account
-credentials or launcher process are needed by the local adapter.
+credentials or launcher process are needed by the local adapter. The guest also needs the legacy x86
+DirectX audio runtime registered: the game creates XAudio 2.4 through COM. The imported graphics
+and input DLLs alone are insufficient. Missing XAudio registration caused a startup fault even
+with Sync removed; provisioning the guest runtime fixed startup. Use Microsoft's full runtime
+installer for ordinary installations.
 
 `coop\control.ps1` finds only the process launched from the marked copy. `MessageKey` and
 `MessageClick` send menu input directly to that window without moving desktop focus.
 `WindowCapture` can capture the desktop game's window; avoid it in the GPU-virtualized guest,
 where a synchronous window capture or restore can hang rendering. Capture the guest desktop
 from inside the VM instead. The normal `Key`, `Click` and `Screenshot` actions refuse to proceed
-unless the test game actually has focus.
+unless the test game actually has focus. Native input may wake the physical monitors; when
+they must stay off, use message input and VM captures instead. Allow a frame for the Flash menu
+to update hover before clicking. Desktop window captures may remain stale with the monitors off.
 
 The host's copied executable may need a firewall exception. `coop\firewall-lease.ps1` requires
 Windows administrator consent. It temporarily suspends only that executable's existing inbound
@@ -160,47 +166,42 @@ the host's GPU and CPU also cannot establish compatibility across different GPU/
 ### Local VM result, 2026-12-02
 
 Tested the Ubisoft Connect 2015 executable on the desktop and in Windows Sandbox, with separate
-game copies, settings trees and save-account UUIDs. Both used the same seven built mods: System,
-LAN, Sync, No Connect, Windowed, Desync Fix and Guard. The desktop's temporary inbound rule allowed
-only the guest IP over the Default Switch adapter.
+game copies, settings trees and save-account UUIDs. Both used System, LAN, Sync, No Connect,
+Windowed, Desync Fix and Guard. A temporary inbound rule allowed only the guest IP over the
+Default Switch adapter. The test isolation module and diagnostic builds are never packaged.
 
-| Configuration on both peers | Discovery | Join | Mission and movement |
-| --- | --- | --- | --- |
-| Production Sync enabled | Passed | Failed immediately: connection is not responding | Not reached |
-| Only Sync disabled | Passed | Passed; both players visible in the VM-hosted lobby | Both loaded St Petersburg Banya / Canal Entrance; desktop movement confirmed while VM remained connected |
-| Test-only Sync build with its traffic gate bypassed | Passed | Same immediate failure | Not reached |
+| Check | Observed result |
+| --- | --- |
+| Native LAN discovery and join | Both players visible in the same lobby |
+| Sync preflight before loading | Host and guest both reported CompatReady=1 |
+| Quiet lobby | Still compatible after more than a minute with membership tied to native game traffic |
+| Mission | Both loaded St Petersburg Banya / Canal Entrance; actual movement observed on both players |
+| Return to the same lobby | Match=0 and the agreed settings remained locked |
+| Leave | Role=solo, Locked=0, empty HostSettings; personal settings restored |
+| Reconnect without restarting either game | Recreated the game's story lobby, joined again, and both confirmed compatibility |
 
-This is a production blocker for the full tested setup. The successful control run establishes
-that these copies and the VM network can run real co-op. Bypassing the traffic gate alone did not
-resolve the failure; it does not identify which other Sync behavior causes it. Neither failed run
-logged a game peer or compatibility acknowledgement. The bypass build was used only in marked
-test copies and was replaced with the production binary after testing.
+The original Sync lifecycle began negotiation only when the native networked-level flag became
+true. On this build that happens inside a blocking LoadMap wait, preventing the Tick hook from
+making progress while the send barrier waits for compatibility. Sync now negotiates using the
+native joined-lobby flag, resolved from agreeing create/join writers anchored to IsHost. The
+transport barrier remains tied to the narrower networked-level flag, and negotiation continues
+through teardown until both flags clear. Departed peers require recent native game traffic;
+HELLO packets cannot keep unrelated old lobbies connected.
 
-Evidence is kept locally in `out\vm-coop\test-results.json`, `with-sync\`, `without-sync\`,
-`gate-bypass-diagnostic\`, `guest-logs\`, `baseline-no-sync-desktop.png`,
-`baseline-no-sync-vm.png` and `diagnostic-gate-bypass-desktop.png`. Reconnect, a full mission,
-different game releases and different hardware remain untested.
+Earlier runs had two independent failures. Broken advertised address lists and startup crashes
+were confounded by a missing legacy audio COM registration in the guest; a no-Sync startup
+comparison reproduced the fault. After the guest runtime was provisioned, both advertised the
+normal two-address list, then the Sync blocking-load issue reproduced and was fixed. The old
+bypass builds and their logs remain historical diagnostics, not product candidates or current
+failures.
 
-Cleanup verified that the VM and desktop test game stopped, the temporary firewall exception was
-removed, its previous block rules were restored, the test copy's production Sync binary was
-restored, and the three original save files and installed video settings retained their original
-SHA-256 hashes. Nothing was installed into the original game or published.
+The final native offline suites also cover missing/extra mods, binary/build/protocol mismatch,
+restart-only inheritance, malformed manifests, failed reloads and settings recovery. Retail
+session signatures have fixture coverage but were not checked against a retail executable.
+This local VM run does not establish full-mission, WAN/ZeroTier, mixed-release or cross-vendor
+hardware compatibility. Those remain separate validation limits.
 
-Review of the saved logs narrowed the original failure to the host's advertised address list:
-the failing VM replies were 568 bytes with one `0.0.0.0` entry, while the successful control
-reply was 576 bytes with two entries, starting with the VM's real address. The game detected its
-local adapters in both cases. The advertised port was not logged, so a zero port remains a
-hypothesis. No specific remaining Sync hook has been established as the cause.
-
-A separate Sync bug was fixed in its repository on `fix/live-only-networking`, commit `387b891`:
-`[Sync] Enabled=0` with live settings enabled no longer requires an acknowledgement from a
-negotiation thread that is disabled. The Sync build and offline suite passed, including checks
-that disabling Sync permits gameplay and enabling it still blocks unverified gameplay. This
-change does not establish that the enabled-Sync VM join failure is fixed.
-
-A fresh follow-up VM was discarded as a diagnostic comparison: the game raised the same startup
-general protection fault with Sync enabled and with Sync removed, before the test reached a
-lobby. Its logs and captures are under `out\vm-coop\followup-*`. Desktop-only probes reached a
-hosted lobby with all Sync hooks and a bypassed traffic gate, and observed the normal game UDP
-port with the production build; these are not multiplayer passes. No additional host firewall
-exception was created for these follow-up probes.
+Local evidence is under `out\vm-coop\patched-sync`, `final-sync`, `final-current` and
+`test-results.json`. The original game files, three save files and installed video settings are
+outside both writable test roots. The cleanup record verifies their hashes and temporary rule
+restoration after the test. Nothing is published by this harness.
