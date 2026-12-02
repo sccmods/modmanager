@@ -185,3 +185,22 @@ Cleanup verified that the VM and desktop test game stopped, the temporary firewa
 removed, its previous block rules were restored, the test copy's production Sync binary was
 restored, and the three original save files and installed video settings retained their original
 SHA-256 hashes. Nothing was installed into the original game or published.
+
+Review of the saved logs narrowed the original failure to the host's advertised address list:
+the failing VM replies were 568 bytes with one `0.0.0.0` entry, while the successful control
+reply was 576 bytes with two entries, starting with the VM's real address. The game detected its
+local adapters in both cases. The advertised port was not logged, so a zero port remains a
+hypothesis. No specific remaining Sync hook has been established as the cause.
+
+A separate Sync bug was fixed in its repository on `fix/live-only-networking`, commit `387b891`:
+`[Sync] Enabled=0` with live settings enabled no longer requires an acknowledgement from a
+negotiation thread that is disabled. The Sync build and offline suite passed, including checks
+that disabling Sync permits gameplay and enabling it still blocks unverified gameplay. This
+change does not establish that the enabled-Sync VM join failure is fixed.
+
+A fresh follow-up VM was discarded as a diagnostic comparison: the game raised the same startup
+general protection fault with Sync enabled and with Sync removed, before the test reached a
+lobby. Its logs and captures are under `out\vm-coop\followup-*`. Desktop-only probes reached a
+hosted lobby with all Sync hooks and a bypassed traffic gate, and observed the normal game UDP
+port with the production build; these are not multiplayer passes. No additional host firewall
+exception was created for these follow-up probes.
