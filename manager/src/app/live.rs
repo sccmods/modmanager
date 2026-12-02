@@ -291,6 +291,7 @@ impl ModManager {
     /// Why this setting can't be changed right now, if it can't: a server mod's shared setting
     /// during a co-op match, or one the co-op host decides.
     pub(super) fn lock_reason(&self, id: usize) -> Option<&'static str> {
+        if self.operation_busy() { return Some(tr("Working...")); }
         if !self.running {
             return None;
         }

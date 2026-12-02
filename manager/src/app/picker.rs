@@ -317,7 +317,7 @@ impl ModManager {
 
     /// Downloads and installs `item` at `tag` (None = newest) off the UI thread.
     pub(super) fn install_item(&mut self, item_idx: usize, tag: Option<String>, cx: &mut Context<Self>) {
-        if self.dl.job.is_some() {
+        if self.operation_busy() {
             return;
         }
         let Some(item) = self.dl.items.get(item_idx).cloned() else { return };
@@ -335,6 +335,10 @@ impl ModManager {
             self.set_error(tr("NO DOWNLOAD FOR THAT VERSION"));
             return;
         };
+        self.commit_edit();
+        self.commit_rename();
+        self.capture = None;
+        self.open_choice = None;
         let job = Job {
             id: item.id.clone(),
             done: Arc::new(AtomicU64::new(0)),
@@ -369,9 +373,15 @@ impl ModManager {
                         }
                         !cancel.load(Ordering::Relaxed)
                     })?;
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(tr("cancelled").to_string());
+                    }
                     if menu {
                         install::self_update(&bytes).map(|_| None)
                     } else {
+                        if crate::game::is_running(&system) {
+                            return Err(tr("STOP THE GAME FIRST").to_string());
+                        }
                         let saved = crate::saves::backup(&system, &super::backups::current_paths(paths));
                         install::install(&system, &item, &release, &asset, &bytes).map(|o| Some(super::backups::with_backup_note(o.summary, saved)))
                     }
@@ -395,24 +405,47 @@ impl ModManager {
         .detach();
     }
 
-    pub(super) fn remove_item(&mut self, item_idx: usize) {
+    pub(super) fn remove_item(&mut self, item_idx: usize, cx: &mut Context<Self>) {
+        if self.operation_busy() { return; }
         if self.running {
             self.set_error(tr("STOP THE GAME FIRST"));
             return;
         }
         let Some(item) = self.dl.items.get(item_idx).cloned() else { return };
-        let saved = crate::saves::backup(&self.system_dir, &super::backups::current_paths(self.save_paths.clone()));
-        match install::remove(&self.system_dir, &item) {
-            Ok(s) => {
-                self.set_status(super::backups::with_backup_note(s, saved));
-                self.after_install();
-            }
-            Err(e) => self.set_error(e),
-        }
+        self.commit_edit();
+        self.commit_rename();
+        self.capture = None;
+        self.open_choice = None;
+        self.busy = true;
+        let system = self.system_dir.clone();
+        let paths = self.save_paths.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_executor().spawn(async move {
+                if crate::game::is_running(&system) {
+                    return Err(tr("STOP THE GAME FIRST").to_string());
+                }
+                let saved = crate::saves::backup(&system, &super::backups::current_paths(paths));
+                install::remove(&system, &item).map(|s| super::backups::with_backup_note(s, saved))
+            }).await;
+            this.update(cx, |this, cx| {
+                this.busy = false;
+                match result {
+                    Ok(s) => { this.set_status(s); this.after_install(); }
+                    Err(e) => this.set_error(e),
+                }
+                cx.notify();
+            }).ok();
+        }).detach();
     }
 
     /// Installs every tracked item that has an update, one after another.
     fn update_all(&mut self, cx: &mut Context<Self>) {
+        if self.operation_busy() { return; }
+        if self.running {
+            self.update_queue = false;
+            self.set_error(tr("STOP THE GAME FIRST"));
+            return;
+        }
         let next = (0..self.dl.items.len())
             .find(|&i| self.dl.items[i].kind != Kind::Menu && self.dl.status(&self.system_dir, &self.dl.items[i]).1.is_some());
         if let Some(i) = next {
@@ -474,7 +507,10 @@ impl ModManager {
     }
 
     fn forget_token(&mut self, cx: &mut Context<Self>) {
-        let _ = save_token("");
+        if let Err(e) = save_token("") {
+            self.set_error(trf("CAN'T SAVE THE TOKEN: {0}", &[&e]));
+            return;
+        }
         self.dl.client.token = None;
         self.set_status(tr("TOKEN REMOVED"));
         self.refresh_downloads(cx);
@@ -593,7 +629,7 @@ impl ModManager {
         let have = d.status(&self.system_dir, item).0;
         let versions = d.versions(item);
         let tracked = d.state.packages.contains_key(&item.id);
-        let busy = d.job.is_some();
+        let busy = self.operation_busy();
         let chosen = d.version.clone().or_else(|| versions.iter().find(|(r, _)| !r.prerelease).or(versions.first()).map(|(r, _)| r.tag.clone()));
         let installed_tag = match &item.kind {
             Kind::Menu => Some(format!("v{}", env!("CARGO_PKG_VERSION"))),
@@ -663,7 +699,7 @@ impl ModManager {
             this.install_item(i, tag.clone(), cx)
         }));
         if tracked && item.kind != Kind::Menu {
-            actions = actions.child(self.action_button("dl-remove", tr("REMOVE").into(), !busy && !self.running, false, cx, move |this, _, _| this.remove_item(i)));
+            actions = actions.child(self.action_button("dl-remove", tr("REMOVE").into(), !busy && !self.running, false, cx, move |this, _, cx| this.remove_item(i, cx)));
         }
         panel = panel.child(actions);
         if self.running && item.kind != Kind::Menu {
@@ -702,6 +738,7 @@ impl ModManager {
                             if let Some(j) = &this.dl.job {
                                 j.cancel.store(true, Ordering::Relaxed);
                             }
+                            this.update_queue = false;
                         },
                     ),
                 ));
@@ -739,7 +776,7 @@ impl ModManager {
         let refresh = Self::tipped("dl-refresh", if d.loading { tr("Checking GitHub...") } else { tr("Check GitHub again.") }, refresh, cx);
         let mut row = div().flex().gap(px(6.)).mt(px(8.)).pr(px(6.)).justify_end();
         if n > 0 {
-            let all = self.action_button("dl-update-all", trf("UPDATE ALL ({0})", &[&n]), d.job.is_none() && !self.running, true, cx, |this, _, cx| this.update_all(cx));
+            let all = self.action_button("dl-update-all", trf("UPDATE ALL ({0})", &[&n]), !self.operation_busy() && !self.running, true, cx, |this, _, cx| this.update_all(cx));
             row = row.child(all.flex_1().justify_center());
         }
         row.child(refresh)

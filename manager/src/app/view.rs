@@ -565,17 +565,18 @@ impl ModManager {
     }
 
     fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (tip, color) = match (self.busy, self.running) {
+        let busy = self.operation_busy();
+        let (tip, color) = match (busy, self.running) {
             (true, _) => (tr("Working..."), MUTED),
             (false, true) => (tr("The game is running."), GREEN),
             (false, false) => (tr("The game isn't running."), DIM),
         };
         let dot = Self::tipped("game-dot", tip, div().id("game-dot").size(px(10.)).mr(px(14.)).rounded_full().bg(c(color)), cx);
         // A gentle pulse while the game runs (only while the window is in front: it redraws).
-        let dot = if (self.busy || self.running) && window.is_window_active() && !super::nav::still() {
-            let period = if self.busy { 900 } else { 1800 };
+        let dot = if (busy || self.running) && window.is_window_active() && !super::nav::still() {
+            let period = if busy { 900 } else { 1800 };
             dot.with_animation(
-                ("pulse", self.busy as u64),
+                ("pulse", busy as u64),
                 Animation::new(Duration::from_millis(period)).repeat().with_easing(pulsating_between(0.35, 1.)),
                 |d, t| d.opacity(t),
             )
@@ -583,7 +584,7 @@ impl ModManager {
         } else {
             dot.into_any_element()
         };
-        let idle = !self.busy;
+        let idle = !busy;
         let mut buttons = div().flex().mirror().items_center().gap(px(6.));
         if self.running {
             buttons = buttons
@@ -632,7 +633,7 @@ impl ModManager {
             .flex()
             .flex_shrink_0()
             .items_center()
-            .when(lock.is_some(), |d| d.opacity(0.4))
+            .when(lock.is_some() || self.operation_busy(), |d| d.opacity(0.4))
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, Self::press(cx, move |this, _, _| this.toggle_mod(i)))
             .child(bx);

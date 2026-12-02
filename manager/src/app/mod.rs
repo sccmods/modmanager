@@ -309,6 +309,11 @@ impl ModManager {
         me
     }
 
+    /// Serializes game/file operations, including downloads that will install files.
+    pub(super) fn operation_busy(&self) -> bool {
+        self.busy || self.dl.job.is_some()
+    }
+
     /// Reads the game folder: mods, then fingerprint, MOD MENU, saves, and GitHub in the background
     /// (so the "+" button can show how many updates there are).
     fn start(&mut self, cx: &mut Context<Self>) {
@@ -339,7 +344,7 @@ impl ModManager {
     /// Folder dialog (first run, or CHANGE under SAVES); the game root, `src` or `src\system`
     /// is accepted and kept in SCCModManager.ini ([Game] SystemDir).
     pub(super) fn pick_game(&mut self, cx: &mut Context<Self>) {
-        if self.running || self.busy {
+        if self.running || self.operation_busy() {
             return;
         }
         let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
@@ -347,7 +352,7 @@ impl ModManager {
             let Ok(Ok(Some(picked))) = rx.await else { return };
             let Some(dir) = picked.into_iter().next() else { return };
             this.update(cx, |this, cx| {
-                if this.running || this.busy {
+                if this.running || this.operation_busy() {
                     return;
                 }
                 match game::find_system(&dir) {
@@ -542,7 +547,7 @@ impl ModManager {
     /// Saves one setting. `id` is an entry id (see `live::FILE`): the selected mod's page or the
     /// MOD MENU page.
     fn write_value(&mut self, id: usize, value: String) {
-        if self.prof.switching {
+        if self.operation_busy() || self.prof.switching {
             return;
         }
         if !text::valid_value(&value) {
@@ -583,7 +588,7 @@ impl ModManager {
     }
 
     fn begin_edit(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.prof.switching || self.edit.as_ref().is_some_and(|e| e.idx == idx) {
+        if self.operation_busy() || self.prof.switching || self.edit.as_ref().is_some_and(|e| e.idx == idx) {
             return;
         }
         self.commit_edit();
@@ -618,7 +623,7 @@ impl ModManager {
     }
 
     fn start_capture(&mut self, idx: usize, cx: &mut Context<Self>) {
-        if self.prof.switching {
+        if self.operation_busy() || self.prof.switching {
             return;
         }
         self.commit_edit();
@@ -720,7 +725,7 @@ impl ModManager {
     /// the game runs, the master reaches it at once (through Conviction.Sync) if the game loaded
     /// the mod and the mod re-reads its INI; the ASI change applies next start.
     fn toggle_mod(&mut self, i: usize) {
-        if self.prof.switching {
+        if self.operation_busy() || self.prof.switching {
             return;
         }
         self.commit_edit();
@@ -952,7 +957,7 @@ impl ModManager {
     /// Backs up the saves, fixes the pad type, then starts the game, off the UI thread. A failed
     /// backup or fix only shows in the status line; the game still starts.
     fn launch(&mut self, cx: &mut Context<Self>) {
-        if self.running || self.busy {
+        if self.running || self.operation_busy() {
             return;
         }
         if self.coop.active().is_some() && !self.coop_mods_ready(false, cx) { return; }
@@ -1030,7 +1035,7 @@ impl ModManager {
 
     /// Stops the game (and optionally launches it again) off the UI thread.
     fn run_game_job(&mut self, relaunch: bool, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.operation_busy() {
             return;
         }
         self.busy = true;

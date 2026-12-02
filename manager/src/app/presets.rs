@@ -18,6 +18,7 @@ impl ModManager {
 
     /// Writes preset `p`'s values into the selected mod's INI (one save).
     fn apply_preset(&mut self, p: usize) {
+        if self.operation_busy() { return; }
         self.commit_edit();
         self.open_choice = None;
         self.capture = None;

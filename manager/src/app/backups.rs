@@ -63,7 +63,7 @@ impl ModManager {
             self.set_error(tr("STOP THE GAME FIRST"));
             return;
         }
-        if self.busy {
+        if self.operation_busy() {
             return;
         }
         self.busy = true;
@@ -163,11 +163,13 @@ impl ModManager {
 
     /// Folder dialog; the choice is kept in SCCModManager.ini ([Game] SaveDir).
     fn pick_save_folder(&mut self, cx: &mut Context<Self>) {
+        if self.operation_busy() { return; }
         let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(picked))) = rx.await else { return };
             let Some(dir) = picked.into_iter().next() else { return };
             this.update(cx, |this, cx| {
+                if this.operation_busy() { return; }
                 let saved = picker::save_setting("Game", "SaveDir", &dir.display().to_string(), "; Folder with the game's saves (1.save, 2.save ...), picked under SAVES.");
                 let mut p = this.save_paths.clone().unwrap_or_default();
                 p.saves = Some(dir.clone());
@@ -268,9 +270,9 @@ impl ModManager {
         let p = self.save_paths.as_ref();
         let looking = if p.is_none() { tr("LOOKING...") } else { tr("NOT FOUND: PICK THE FOLDER") };
         let user_ini = p.and_then(|p| p.user_ini.as_ref()).filter(|f| f.is_file());
-        let pick = self.action_button("saves-pick", tr("CHANGE").into(), true, false, cx, |this, _, cx| this.pick_save_folder(cx));
+        let pick = self.action_button("saves-pick", tr("CHANGE").into(), !self.operation_busy(), false, cx, |this, _, cx| this.pick_save_folder(cx));
         let pick = Self::tipped("saves-pick", tr("Pick your save folder if this one is wrong."), pick, cx);
-        let game = self.action_button("game-pick", tr("CHANGE").into(), !self.running && !self.busy, false, cx, |this, _, cx| this.pick_game(cx));
+        let game = self.action_button("game-pick", tr("CHANGE").into(), !self.running && !self.operation_busy(), false, cx, |this, _, cx| this.pick_game(cx));
         let game = Self::tipped("game-pick", tr("Pick a different game folder."), game, cx);
         let w = self.info_label_w(cx);
         panel = panel
@@ -283,7 +285,7 @@ impl ModManager {
         if self.backups.is_empty() {
             panel = panel.child(div().text_color(c(MUTED)).child(tr("NO BACKUPS YET")));
         }
-        let can = !self.running && !self.busy;
+        let can = !self.running && !self.operation_busy();
         for (i, b) in self.backups.iter().enumerate() {
             let name = b.name.clone();
             let restore = self.action_button(format!("saves-restore-{i}"), tr("RESTORE").into(), can, false, cx, move |this, _, cx| this.restore_saves(name.clone(), cx));
