@@ -380,14 +380,15 @@ impl ModManager {
             let ren = self.action_button(format!("prof-ren-{i}"), tr("RENAME").into(), can_edit, false, cx, move |this, _, _| this.begin_rename(i));
             row = row.child(ren);
             if !is_active {
-                // Asked once: DELETE (highlighted) deletes, CANCEL keeps it.
+                // Asked once: CANCEL takes DELETE's place (so a double-click keeps the profile)
+                // and DELETE, highlighted after it, deletes.
                 let asked = self.prof.confirm_delete.as_deref() == Some(p.name.as_str());
-                let del = self.action_button(format!("prof-del-{i}"), tr("DELETE").into(), can_edit, asked, cx, move |this, _, _| this.delete_profile(i));
-                row = row.child(del);
                 if asked {
                     let keep = self.action_button(format!("prof-keep-{i}"), tr("CANCEL").into(), true, false, cx, |this, _, _| this.prof.confirm_delete = None);
                     row = row.child(keep);
                 }
+                let del = self.action_button(format!("prof-del-{i}"), tr("DELETE").into(), can_edit, asked, cx, move |this, _, _| this.delete_profile(i));
+                row = row.child(del);
             }
             panel = panel.child(row);
         }

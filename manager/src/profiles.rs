@@ -589,8 +589,11 @@ mod tests {
         assert!(e.contains("COULDN'T SWITCH"), "{e}");
         unchanged(&store);
 
-        // The profiles can't be saved: everything applied is taken back.
+        // The profiles can't be saved: everything applied is taken back. Nor read: an Err, but
+        // the file is not taken for damaged and set aside.
         let held = lock(&path(&sys));
+        assert!(Store::try_load(&sys).is_err());
+        assert!(!path(&sys).with_file_name("profiles.json.bad").exists());
         assert!(switch(&scripts, &sys, &mut store, 1).is_err());
         assert!(copy_active(&scripts, &sys, &mut store).is_err());
         drop(held);
