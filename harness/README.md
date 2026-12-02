@@ -156,3 +156,32 @@ A successful VM boot, rendered menu, or hosted lobby is not a multiplayer pass. 
 both players joining the same lobby, compatibility acknowledgement, actual gameplay, leaving and
 rejoining separately. Keep VM-specific failures distinct from game/mod failures. A guest sharing
 the host's GPU and CPU also cannot establish compatibility across different GPU/CPU vendors.
+
+### Local VM result, 2026-12-02
+
+Tested the Ubisoft Connect 2015 executable on the desktop and in Windows Sandbox, with separate
+game copies, settings trees and save-account UUIDs. Both used the same seven built mods: System,
+LAN, Sync, No Connect, Windowed, Desync Fix and Guard. The desktop's temporary inbound rule allowed
+only the guest IP over the Default Switch adapter.
+
+| Configuration on both peers | Discovery | Join | Mission and movement |
+| --- | --- | --- | --- |
+| Production Sync enabled | Passed | Failed immediately: connection is not responding | Not reached |
+| Only Sync disabled | Passed | Passed; both players visible in the VM-hosted lobby | Both loaded St Petersburg Banya / Canal Entrance; desktop movement confirmed while VM remained connected |
+| Test-only Sync build with its traffic gate bypassed | Passed | Same immediate failure | Not reached |
+
+This is a production blocker for the full tested setup. The successful control run establishes
+that these copies and the VM network can run real co-op. Bypassing the traffic gate alone did not
+resolve the failure; it does not identify which other Sync behavior causes it. Neither failed run
+logged a game peer or compatibility acknowledgement. The bypass build was used only in marked
+test copies and was replaced with the production binary after testing.
+
+Evidence is kept locally in `out\vm-coop\test-results.json`, `with-sync\`, `without-sync\`,
+`gate-bypass-diagnostic\`, `guest-logs\`, `baseline-no-sync-desktop.png`,
+`baseline-no-sync-vm.png` and `diagnostic-gate-bypass-desktop.png`. Reconnect, a full mission,
+different game releases and different hardware remain untested.
+
+Cleanup verified that the VM and desktop test game stopped, the temporary firewall exception was
+removed, its previous block rules were restored, the test copy's production Sync binary was
+restored, and the three original save files and installed video settings retained their original
+SHA-256 hashes. Nothing was installed into the original game or published.
