@@ -183,6 +183,9 @@ Default Switch adapter. The test isolation module and diagnostic builds are neve
 | Abrupt host disconnect | Remaining player returned to solo; lock and saved host overrides cleared |
 | Missing gameplay mod | Guest missing Desync Fix stayed at CompatReady=0 with a specific install/restart message |
 | Solo Deniable Ops | Hunter mission ran with Role=solo and Locked=0 |
+| Friendly player names | Native lobby showed SCCPCHost and SCCVMGuest; existing copied saves stayed byte-identical through login/join |
+| Rename matching another save prefix | Existing profile4 loaded; real mission saving allocated slot6 while protected slot5 stayed unchanged |
+| Same name on both players | Both SCCSame players joined and loaded the mission; VM movement passed while both remained compatible |
 
 The original Sync lifecycle began negotiation only when the native networked-level flag became
 true. On this build that happens inside a blocking LoadMap wait, preventing the Tick hook from
