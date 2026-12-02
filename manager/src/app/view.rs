@@ -370,7 +370,16 @@ impl ModManager {
         let key = key.into();
         el.on_hover(cx.listener(move |this, on: &bool, window, cx| {
             this.mouse = window.mouse_position();
-            this.hover_tip(key.clone(), text, *on, cx);
+            this.hover_tip(key.clone(), text.into(), false, *on, cx);
+        }))
+    }
+
+    /// `tipped` for text known only at run time (a path), shown in a monospaced font.
+    pub(super) fn tipped_mono<E: StatefulInteractiveElement>(key: impl Into<SharedString>, text: SharedString, el: E, cx: &mut Context<Self>) -> E {
+        let key = key.into();
+        el.on_hover(cx.listener(move |this, on: &bool, window, cx| {
+            this.mouse = window.mouse_position();
+            this.hover_tip(key.clone(), text.clone(), true, *on, cx);
         }))
     }
 
@@ -396,7 +405,7 @@ impl ModManager {
             this.hover_row(key.clone(), *on);
             if !tip.is_empty() {
                 this.mouse = window.mouse_position();
-                this.hover_tip(key.clone(), tip, *on, cx);
+                this.hover_tip(key.clone(), tip.into(), false, *on, cx);
             }
             cx.notify();
         }))
@@ -1070,12 +1079,21 @@ impl ModManager {
             (stem, &self.search.words, crate::i18n::current()).hash(&mut h);
             h.finish()
         };
+        // A first section titled like the mod itself (BLOOM in BLOOM) or with a name that says
+        // nothing (MAIN, GENERAL...) gets no header: its rows are simply the mod's own.
+        let mod_title = self.selected.map(|i| self.mods[i].title.as_str()).unwrap_or("");
+        let says_nothing = |sec: &str| {
+            let t = schema::section_title(stem, ini, sec);
+            t.eq_ignore_ascii_case(mod_title)
+                || t == tr("GENERAL")
+                || ["", "main", "general", "options", "settings", "config"].iter().any(|g| sec.eq_ignore_ascii_case(g))
+        };
         // (row, starts a section: is it the first one)
         let mut items: Vec<(&(usize, Rule), Option<bool>)> = Vec::with_capacity(rows.len());
         let mut last: Option<&str> = None;
         for &r in rows {
             let sec = ini.entries[r.0].section.as_str();
-            let head = (headers && last != Some(sec)).then_some(last.is_none());
+            let head = (headers && last != Some(sec)).then_some(last.is_none()).filter(|&first| !(first && says_nothing(sec)));
             last = Some(sec);
             items.push((r, head));
         }
@@ -1216,7 +1234,16 @@ impl ModManager {
             .justify_center()
             .gap(px(18.))
             .child(div().text_size(px(38.)).child(tr("WHERE IS THE GAME?")))
-            .child(Self::tipped("pick-game", tr("The Splinter Cell Conviction folder, or its src\\system folder (where Conviction_game.exe is)."), pick, cx))
+            // Said up front, not in a tooltip: a first-time user doesn't know what to pick.
+            .child(
+                div()
+                    .max_w(px(560.))
+                    .text_size(px(17.))
+                    .text_color(c(MUTED))
+                    .text_center()
+                    .child(tr("Pick the folder Splinter Cell: Conviction is installed in.")),
+            )
+            .child(pick)
     }
 
     fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1297,7 +1324,7 @@ impl ModManager {
     }
 
     fn render_tip(&mut self, window: &Window) -> Option<AnyElement> {
-        let (_, text) = *self.tips.last()?;
+        let (_, text, mono) = self.tips.last()?.clone();
         if !window.is_window_active() || self.menu.is_some() || self.tip_since.elapsed() < TIP_DELAY {
             return None;
         }
@@ -1311,7 +1338,7 @@ impl ModManager {
             .border_color(c(FIELD_BORDER))
             .text_color(c(TEXT))
             .text_size(px(16.))
-            .font_family(self.font.clone())
+            .map(|d| if mono { d.max_w(px(640.)).text_size(px(14.)).font_family("Consolas") } else { d.font_family(self.font.clone()) })
             .child(text);
         Some(deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(tip)).with_priority(2).into_any_element())
     }

@@ -15,6 +15,27 @@ use crate::mods;
 pub const DEFAULT: &str = crate::i18n::mark("DEFAULT");
 pub const MAX_NAME: usize = 24;
 
+/// Display names only: never used as a path, command, or account identifier.
+pub fn sanitize_username(value: &str) -> String {
+    let mut out = String::new();
+    for c in value.chars() {
+        if out.len() >= MAX_NAME { break; }
+        if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') {
+            out.push(c);
+        } else if c == ' ' && !out.is_empty() && !out.ends_with(' ') {
+            out.push(c);
+        }
+    }
+    let out = out.trim_end();
+    if out.is_empty() { "Player".into() } else { out.into() }
+}
+
+fn default_username() -> String { "Player".into() }
+
+fn read_username<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    String::deserialize(d).map(|s| sanitize_username(&s))
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ModState {
     pub on: bool,
@@ -26,6 +47,8 @@ pub struct ModState {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Profile {
     pub name: String,
+    #[serde(default = "default_username", deserialize_with = "read_username")]
+    pub username: String,
     /// Mod file stem -> its state. Empty until the profile is first left.
     #[serde(default)]
     pub mods: BTreeMap<String, ModState>,
@@ -39,12 +62,42 @@ pub struct Store {
 
 impl Default for Store {
     fn default() -> Self {
-        Store { active: DEFAULT.into(), profiles: vec![Profile { name: DEFAULT.into(), mods: BTreeMap::new() }] }
+        Store { active: DEFAULT.into(), profiles: vec![Profile { name: DEFAULT.into(), username: default_username(), mods: BTreeMap::new() }] }
     }
 }
 
 fn path(system: &Path) -> PathBuf {
     system.join(crate::install::STATE_DIR).join("profiles.json")
+}
+
+/// Applies the selected display name to the game's existing player settings. Does not
+/// change account identifiers, save locations, or the remote co-op player's name.
+pub fn prepare_player(system: &Path, user_ini: Option<&Path>) -> Result<String, String> {
+    let store = Store::try_load(system)?;
+    let username = sanitize_username(&store.profiles[store.active_index()].username);
+    let mut paths = vec![system.join("ConvictionUser.ini"), system.join("ConvictionUserPC.ini")];
+    if let Some(p) = user_ini { if !paths.iter().any(|q| q == p) { paths.push(p.to_path_buf()); } }
+    for p in paths {
+        let mut ini = match IniFile::load(&p) {
+            Ok(ini) => ini,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(trf("CAN'T READ {0}: {1}", &[&p.display(), &e])),
+        };
+        let indices: Vec<_> = ini.entries.iter().enumerate().filter(|(_, e)|
+            e.section.eq_ignore_ascii_case("DefaultPlayer") && e.key.eq_ignore_ascii_case("Name")
+        ).map(|(i, _)| i).collect();
+        // These files normally have this key. Avoid inventing new sections in an
+        // unfamiliar user configuration.
+        if indices.is_empty() { continue; }
+        if indices.iter().all(|&i| ini.entries[i].value == username) { continue; }
+        let backup = p.with_extension("ini.username-original");
+        if !backup.exists() {
+            std::fs::copy(&p, &backup).map_err(|e| trf("CAN'T READ {0}: {1}", &[&p.display(), &e]))?;
+        }
+        for i in indices { ini.set(i, &username); }
+        ini.save().map_err(|e| trf("CAN'T READ {0}: {1}", &[&p.display(), &e]))?;
+    }
+    Ok(username)
 }
 
 /// The file's JSON, after a UTF-8 BOM or as UTF-16 with a BOM (as some editors save it).
@@ -106,7 +159,9 @@ impl Store {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(trf("CAN'T READ {0}: {1}", &[&p.display(), &e])),
             _ => {}
         }
-        crate::install::write_atomic(&p, &serde_json::to_vec_pretty(self).unwrap())
+        let mut clean = self.clone();
+        for profile in &mut clean.profiles { profile.username = sanitize_username(&profile.username); }
+        crate::install::write_atomic(&p, &serde_json::to_vec_pretty(&clean).unwrap())
     }
 
     pub fn find(&self, name: &str) -> Option<usize> {
@@ -310,10 +365,50 @@ mod tests {
     fn names() {
         let mut s = Store::default();
         assert_eq!(s.new_name(), "PROFILE 2");
-        s.profiles.push(Profile { name: "PROFILE 2".into(), mods: BTreeMap::new() });
+        s.profiles.push(Profile { name: "PROFILE 2".into(), username: default_username(), mods: BTreeMap::new() });
         assert_eq!(s.new_name(), "PROFILE 3");
         assert!(s.bad_name(1, "default").is_some());
         assert!(s.bad_name(0, "Default").is_none());
         assert!(s.bad_name(1, "").is_some());
+    }
+
+    #[test]
+    fn usernames_are_bounded_and_cannot_inject_ini_or_paths() {
+        for raw in ["", "../\\:\r\n", "\u{202e}\u{1f600}", "a\r\n[Evil]\nX=1", "  Sam   Fisher  ", &"a".repeat(200)] {
+            let clean = sanitize_username(raw);
+            assert!(!clean.is_empty() && clean.len() <= MAX_NAME);
+            assert!(clean.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '-')));
+            assert_eq!(clean, sanitize_username(&clean));
+        }
+        assert_eq!(sanitize_username("  Sam   Fisher  "), "Sam Fisher");
+        assert_eq!(sanitize_username("\r\n/\\"), "Player");
+        let old = parse(br#"{"active":"DEFAULT","profiles":[{"name":"DEFAULT"}]}"#).unwrap();
+        assert_eq!(old.profiles[0].username, "Player");
+        let hostile = parse(br#"{"active":"DEFAULT","profiles":[{"name":"DEFAULT","username":"Sam\n[Bad]\\/"}]}"#).unwrap();
+        assert_eq!(hostile.profiles[0].username, "SamBad");
+    }
+
+    #[test]
+    fn player_settings_follow_active_profile_without_moving_saves() {
+        let sys = std::env::temp_dir().join(format!("sccmm-username-{}", std::process::id()));
+        std::fs::create_dir_all(sys.join(crate::install::STATE_DIR)).unwrap();
+        let user = sys.join("ConvictionUserPC.ini");
+        let original = b"[DefaultPlayer]\r\nName=Original\r\nTeam=1\r\n[NetPlayer]\r\nName=Friend\r\n";
+        std::fs::write(&user, original).unwrap();
+        let mut store = Store::default();
+        store.profiles[0].username = "Sam\n[Bad]/\\".into();
+        store.profiles.push(Profile { name: "SECOND".into(), username: "Archer".into(), mods: BTreeMap::new() });
+        store.save(&sys).unwrap();
+        assert_eq!(prepare_player(&sys, Some(&user)).unwrap(), "SamBad");
+        let current = IniFile::load(&user).unwrap();
+        assert_eq!(current.get("DefaultPlayer", "Name"), Some("SamBad"));
+        assert_eq!(current.get("NetPlayer", "Name"), Some("Friend"));
+        assert_eq!(current.get("DefaultPlayer", "Team"), Some("1"));
+        store.active = "SECOND".into();
+        store.save(&sys).unwrap();
+        assert_eq!(prepare_player(&sys, Some(&user)).unwrap(), "Archer");
+        assert_eq!(std::fs::read(user.with_extension("ini.username-original")).unwrap(), original);
+        assert!(!sys.join("Archer").exists());
+        std::fs::remove_dir_all(&sys).unwrap();
     }
 }

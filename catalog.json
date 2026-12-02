@@ -13,7 +13,7 @@
     {
       "id": "asi-loader",
       "title": "ASI LOADER",
-      "tip": "Ultimate ASI Loader (ThirteenAG). Loads the .asi mods in scripts\\. Every mod here needs it.",
+      "tip": "Loads the mods. Every mod needs it.",
       "tr": {
         "fr": ["ASI LOADER", "Ultimate ASI Loader (ThirteenAG). Charge les mods .asi de scripts\\. Tous les mods d'ici en ont besoin."],
         "it": ["ASI LOADER", "Ultimate ASI Loader (ThirteenAG). Carica le mod .asi in scripts\\. Serve a tutte le mod qui."],
@@ -36,7 +36,7 @@
     {
       "id": "dxvk",
       "title": "DXVK",
-      "tip": "Runs the game's Direct3D 9 on Vulkan (doitsujin/dxvk). Smoother frame pacing on modern GPUs; replaces d3d9.dll in the game folder only.",
+      "tip": "Smoother frame pacing on modern graphics cards.",
       "tr": {
         "fr": ["DXVK", "Fait tourner le Direct3D 9 du jeu sur Vulkan (doitsujin/dxvk). Cadence d'images plus régulière sur les GPU récents ; remplace d3d9.dll dans le dossier du jeu uniquement."],
         "it": ["DXVK", "Esegue il Direct3D 9 del gioco su Vulkan (doitsujin/dxvk). Cadenza dei frame più regolare sulle GPU moderne; sostituisce d3d9.dll solo nella cartella del gioco."],

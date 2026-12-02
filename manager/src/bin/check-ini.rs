@@ -11,6 +11,8 @@
 
 #[path = "../i18n.rs"]
 mod i18n;
+#[path = "../coop_registry.rs"]
+mod coop_registry;
 #[path = "../ini.rs"]
 mod ini;
 #[path = "../mods.rs"]

@@ -10,7 +10,7 @@ use super::{picker, ModManager};
 use crate::i18n::{mark, tr, trf};
 use crate::{game, saves};
 
-const RESTORE_TIP: &str = mark("Put these saves and game settings back. Yours are backed up first. Close Ubisoft Connect before you do this, or its cloud sync may overwrite the restored saves.");
+const RESTORE_TIP: &str = mark("Puts these saves back (yours are backed up first). Close Ubisoft Connect first.");
 
 /// The cached paths, or a fresh look when no save folder was found yet (the game may have made
 /// one since).
@@ -27,7 +27,7 @@ pub(super) fn laa_wanted() -> bool {
     f.as_ref().and_then(|f| f.get("Game", "LargeAddressAware")).is_none_or(|v| v.trim() != "0")
 }
 
-const LAA_TIP: &str = mark("Lets the game use 4 GB of memory instead of 2 GB (the large address aware flag in Conviction_game.exe). The original exe is kept as Conviction_game.exe.orig. Set again at every PLAY, since a game update or file check (Ubisoft Connect's VERIFY FILES) undoes it.");
+const LAA_TIP: &str = mark("Lets the game use 4 GB of memory instead of 2 GB.");
 
 /// An install / removal summary, plus a note if the backup before it failed.
 pub(super) fn with_backup_note(summary: String, saved: Result<Option<String>, String>) -> String {
@@ -127,14 +127,14 @@ impl ModManager {
     }
 
     /// The game build. An unknown one says what the mods and 4 GB MEMORY need.
-    fn version_line(&self) -> gpui::Div {
+    fn version_line(&self, w: f32) -> gpui::Div {
         let line = div()
             .flex()
             .items_center()
             .gap(px(10.))
             .min_h(px(36.))
             .text_size(px(15.))
-            .child(div().w(px(130.)).flex_shrink_0().text_color(c(MUTED)).child(tr("GAME VERSION")));
+            .child(Self::info_label(w, tr("GAME VERSION")));
         match self.exe.map(|id| id.build()) {
             None => line.child(div().text_color(c(DIM)).child(tr("CAN'T READ THE GAME EXE"))),
             Some(game::Build::Unknown) => line.child(div().text_color(c(DIM)).child(tr("UNKNOWN: THE MODS NEED RETAIL 1.04 OR UBISOFT CONNECT"))),
@@ -143,7 +143,7 @@ impl ModManager {
     }
 
     /// The 4 GB MEMORY checkbox; none for an unknown build.
-    fn laa_line(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    fn laa_line(&self, w: f32, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         if self.laa == Some(crate::laa::State::Unknown) || self.exe.is_none_or(|id| id.build() == game::Build::Unknown) {
             return None;
         }
@@ -153,7 +153,7 @@ impl ModManager {
             .gap(px(10.))
             .min_h(px(36.))
             .text_size(px(15.))
-            .child(div().w(px(130.)).flex_shrink_0().text_color(c(MUTED)).child(tr("4 GB MEMORY")));
+            .child(Self::info_label(w, tr("4 GB MEMORY")));
         let group = SharedString::from("laa-g");
         let lit = self.kb_is("laa");
         let el = div().id("laa").group(group.clone()).h(px(32.)).pr(px(24.)).flex().items_center().cursor_pointer().child(self.mark(&group, "tog-laa", self.laa_want, false, lit));
@@ -214,23 +214,51 @@ impl ModManager {
         let el = self.nav("saves-open", el, cx, |this, _, _| if this.saves_open && !this.prof.open { this.close_overlay() } else { this.open_saves() });
         Self::tipped(
             "saves-open",
-            tr("Backups of your saves and game settings, made before every PLAY, install, update and removal when they have changed. The newest 20 are kept."),
+            tr("Backups of your saves, made automatically."),
             el,
             cx,
         )
     }
 
-    fn path_line(label: &'static str, path: Option<&PathBuf>, missing: &'static str) -> gpui::Div {
+    /// Width of the label column at the top of SAVES: 130 px, wider when a label (in a long
+    /// language) wouldn't fit on one line, so no label breaks mid-word.
+    fn info_label_w(&self, cx: &Context<Self>) -> f32 {
+        let font = gpui::font(self.font.clone());
+        let labels = [tr("GAME FOLDER"), tr("GAME VERSION"), tr("SAVE FOLDER"), tr("GAME SETTINGS"), tr("4 GB MEMORY")];
+        let mut wrapper = cx.text_system().line_wrapper(font.clone(), px(15.));
+        let fits = |w: f32, wrapper: &mut gpui::LineWrapper| {
+            labels.iter().all(|l| {
+                let mut runs = vec![gpui::TextRun { len: l.len(), font: font.clone(), color: c(TEXT), background_color: None, underline: None, strikethrough: None }];
+                wrapper.truncate_line(SharedString::from(*l), px(w), "", &mut runs).as_ref() == *l
+            })
+        };
+        let mut w = 130.;
+        while w < 260. && !fits(w, &mut wrapper) {
+            w += 10.;
+        }
+        w
+    }
+
+    fn info_label(w: f32, text: &'static str) -> gpui::Div {
+        div().w(px(w)).flex_shrink_0().whitespace_nowrap().text_color(c(MUTED)).child(text)
+    }
+
+    /// A label and a path. A path too long for the row is cut off: hovering it shows all of it.
+    fn path_line(id: &'static str, w: f32, label: &'static str, path: Option<&PathBuf>, missing: &'static str, cx: &mut Context<Self>) -> gpui::Div {
         div()
             .flex()
             .items_center()
             .gap(px(10.))
             .min_h(px(36.))
             .text_size(px(15.))
-            .child(div().w(px(130.)).flex_shrink_0().text_color(c(MUTED)).child(label))
+            .child(Self::info_label(w, label))
             .child(match path {
-                Some(p) => div().flex_1().min_w_0().truncate().font_family("Consolas").child(p.display().to_string()),
-                None => div().flex_1().text_color(c(DIM)).child(missing),
+                Some(p) => {
+                    let text = SharedString::from(p.display().to_string());
+                    let el = div().id(id).flex_1().min_w_0().truncate().font_family("Consolas").child(text.clone());
+                    Self::tipped_mono(id, text, el, cx).into_any_element()
+                }
+                None => div().flex_1().text_color(c(DIM)).child(missing).into_any_element(),
             })
     }
 
@@ -241,18 +269,19 @@ impl ModManager {
         let looking = if p.is_none() { tr("LOOKING...") } else { tr("NOT FOUND: PICK THE FOLDER") };
         let user_ini = p.and_then(|p| p.user_ini.as_ref()).filter(|f| f.is_file());
         let pick = self.action_button("saves-pick", tr("CHANGE").into(), true, false, cx, |this, _, cx| this.pick_save_folder(cx));
-        let pick = Self::tipped("saves-pick", tr("Choose the folder that holds your saves (1.save, 2.save ...) if the one found is wrong or none was found."), pick, cx);
+        let pick = Self::tipped("saves-pick", tr("Pick your save folder if this one is wrong."), pick, cx);
         let game = self.action_button("game-pick", tr("CHANGE").into(), !self.running && !self.busy, false, cx, |this, _, cx| this.pick_game(cx));
-        let game = Self::tipped("game-pick", tr("Choose another Splinter Cell Conviction folder, or its src\\system folder (where Conviction_game.exe is)."), game, cx);
+        let game = Self::tipped("game-pick", tr("Pick a different game folder."), game, cx);
+        let w = self.info_label_w(cx);
         panel = panel
-            .child(Self::path_line(tr("GAME FOLDER"), Some(&self.system_dir), "").child(game))
-            .child(self.version_line())
-            .child(Self::path_line(tr("SAVE FOLDER"), p.and_then(|p| p.saves.as_ref()), looking).child(pick))
-            .child(Self::path_line(tr("GAME SETTINGS"), user_ini, if p.is_none() { tr("LOOKING...") } else { tr("NOT FOUND") }))
-            .children(self.laa_line(cx))
+            .child(Self::path_line("path-game", w, tr("GAME FOLDER"), Some(&self.system_dir), "", cx).child(game))
+            .child(self.version_line(w))
+            .child(Self::path_line("path-saves", w, tr("SAVE FOLDER"), p.and_then(|p| p.saves.as_ref()), looking, cx).child(pick))
+            .child(Self::path_line("path-ini", w, tr("GAME SETTINGS"), user_ini, if p.is_none() { tr("LOOKING...") } else { tr("NOT FOUND") }, cx))
+            .children(self.laa_line(w, cx))
             .child(div().h(px(14.)).flex_shrink_0());
         if self.backups.is_empty() {
-            panel = panel.child(div().text_color(c(MUTED)).child(tr("NO BACKUPS YET: ONE IS MADE THE NEXT TIME YOU PRESS PLAY")));
+            panel = panel.child(div().text_color(c(MUTED)).child(tr("NO BACKUPS YET")));
         }
         let can = !self.running && !self.busy;
         for (i, b) in self.backups.iter().enumerate() {

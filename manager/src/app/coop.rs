@@ -81,7 +81,7 @@ impl Coop {
     }
 
     /// The network we're in now: (hosting?, network).
-    fn active(&self) -> Option<(bool, &zt::Net)> {
+    pub(super) fn active(&self) -> Option<(bool, &zt::Net)> {
         let nets = &self.snap.as_ref()?.nets;
         let find = |id: &Option<String>| id.as_ref().and_then(|id| nets.iter().find(|n| n.id == *id));
         find(&self.hosted).map(|n| (true, n)).or_else(|| find(&self.joined).map(|n| (false, n)))
@@ -276,6 +276,7 @@ impl ModManager {
     }
 
     fn host(&mut self, cx: &mut Context<Self>) {
+        if !self.coop_mods_ready(true, cx) { return; }
         let (hosted, joined) = (self.coop.hosted.clone(), self.coop.joined.clone());
         self.coop_job(tr("STARTING YOUR NETWORK..."), cx, move |_| {
             let api = Self::api()?;
@@ -297,6 +298,7 @@ impl ModManager {
     }
 
     fn join(&mut self, cx: &mut Context<Self>) {
+        if !self.coop_mods_ready(true, cx) { return; }
         let Some(id) = self.coop.paste.clone() else {
             self.set_error(tr("PASTE YOUR FRIEND'S NETWORK ID FIRST"));
             return;
@@ -365,6 +367,23 @@ impl ModManager {
 
     // ---- rendering
 
+    pub(super) fn coop_mods_ready(&mut self, check_running: bool, cx: &mut Context<Self>) -> bool {
+        let scripts = self.system_dir.join("scripts");
+        if crate::game::read_exe_id(&self.system_dir).is_none_or(|id| id.build() == crate::game::Build::Unknown) {
+            self.set_error(tr("CO-OP NEEDS RETAIL 1.04 OR UBISOFT CONNECT"));
+            return false;
+        }
+        let enabled = super::live::supports_coop(&scripts)
+            && crate::ini::IniFile::load(&scripts.join("Conviction.Sync.ini")).ok()
+                .is_some_and(|ini| ini.get("Sync", "Enabled").is_some_and(|value| value.trim() == "1"))
+            && (!check_running || !self.running || self.live.status.as_ref().is_some_and(|status| !status.compatibility.is_empty()));
+        if !enabled {
+            self.set_error(tr("CO-OP NEEDS THE LIVE SETTINGS & CO-OP SYNC MOD, THEN A GAME RESTART"));
+            self.open_downloads(cx);
+        }
+        enabled
+    }
+
     fn msg(text: impl Into<SharedString>, color: u32) -> gpui::Div {
         div().text_size(px(15.)).text_color(c(color)).child(text.into())
     }
@@ -423,6 +442,11 @@ impl ModManager {
     fn coop_body(&self, cx: &mut Context<Self>) -> gpui::Div {
         let co = &self.coop;
         let mut body = div().relative().flex().flex_col().gap(px(10.)).px(px(10.)).py(px(10.)).text_size(px(17.)).child(self.wide_bg());
+        if let Some(status) = &self.live.status {
+            if status.role != super::live::Role::Solo && !status.compatibility.is_empty() {
+                body = body.child(Self::msg(status.compatibility.clone(), if status.compatible { TEXT } else { ERROR }));
+            }
+        }
         if let Some(j) = &co.job {
             let text = match (j.what, j.stage.load(Ordering::Relaxed)) {
                 ("", STAGE_DOWNLOAD) => {
@@ -438,7 +462,7 @@ impl ModManager {
             return body.child(div().flex().mirror().child(self.tip_button(
                     "coop-install",
                     tr("INSTALL ZEROTIER"),
-                    tr("Both players need ZeroTier (free, no account): it links your two PCs like one LAN. Downloads ZeroTier One from zerotier.com and installs it only if it is signed by ZeroTier, Inc. It adds a network driver and needs admin rights: one Windows prompt. Also lets the game through Windows Firewall."),
+                    tr("Both players need it. Free, no account. Windows will ask for permission."),
                     true,
                     true,
                     cx,
@@ -450,7 +474,7 @@ impl ModManager {
                 div().flex().mirror().child(self.tip_button(
                     "coop-setup",
                     tr("FINISH SETUP"),
-                    tr("One Windows prompt (admin): copies ZeroTier's access key to your user folder and allows Conviction_game.exe through Windows Firewall on all network types."),
+                    tr("Windows asks for permission once, then the game can get through the firewall."),
                     true,
                     true,
                     cx,
@@ -473,13 +497,13 @@ impl ModManager {
                         None => div().text_color(c(MUTED)).child(tr("CLICK TO PASTE YOUR FRIEND'S NETWORK ID")),
                     });
                 let field = self.nav("coop-paste", field, cx, |this, _, cx| this.paste_id(cx));
-                let field = Self::tipped("coop-paste", tr("Pastes the 16-character network id your friend copied from their card."), field, cx);
+                let field = Self::tipped("coop-paste", tr("Paste the network id your friend sent you."), field, cx);
                 body = body
                     .child(
                         div().flex().mirror().items_center().gap(px(12.)).child(self.tip_button(
                             "coop-host",
                             tr("HOST"),
-                            tr("Makes a private network on this PC (the same one each time) and shows its id to send your friend. Friends who join are let in while this card is open."),
+                            tr("Start a network and send its id to your friend."),
                             co.err.is_none(),
                             true,
                             cx,
@@ -487,14 +511,14 @@ impl ModManager {
                         ))
                         .child(Self::msg(tr("OR"), DIM))
                         .child(div().flex_1().min_w(px(0.)).flex().child(field))
-                        .child(self.tip_button("coop-join", tr("JOIN"), tr("Joins your friend's network. Their card must be open so they can let you in."), pasted.is_some() && co.err.is_none(), true, cx, |this, _, cx| this.join(cx))),
+                        .child(self.tip_button("coop-join", tr("JOIN"), tr("Join your friend's network. They must have this card open."), pasted.is_some() && co.err.is_none(), true, cx, |this, _, cx| this.join(cx))),
                     );
             }
             Some((true, n)) => {
                 let stop = self.tip_button(
                     "coop-leave",
                     tr("STOP HOSTING"),
-                    tr("Takes this PC off your network. The network is kept, so the id stays the same next time."),
+                    tr("Leave your network. Its id stays the same next time."),
                     true,
                     false,
                     cx,
@@ -539,7 +563,7 @@ impl ModManager {
             }
         }
         if let Some(ip) = co.ip() {
-            body = body.child(self.copy_row("coop-copy-ip", tr("YOUR CO-OP ADDRESS"), ip, 24., tr("Copy your address on the co-op network (what your friend's game connects to). Also saved in my_ip.txt for the LAN mods."), cx));
+            body = body.child(self.copy_row("coop-copy-ip", tr("YOUR CO-OP ADDRESS"), ip, 24., tr("Copy your co-op address."), cx));
         }
         body
     }
@@ -564,7 +588,7 @@ impl ModManager {
             .child(div().flex().mirror().items_center().gap(px(10.)).text_size(px(22.)).child(div().w(px(30.)).flex().justify_center().child(self.chevron("fold:coop", open, -90., 0., 16., MUTED))).child(tr("PLAY WITH A FRIEND")))
             .children(summary.map(|(t, col)| div().text_size(px(14.)).text_color(c(col)).child(t)));
         let head = self.nav("coop-head", head, cx, |this, _, cx| this.toggle_coop(cx));
-        let head = Self::tipped("coop-head", tr("Co-op over the internet without accounts: one player hosts and sends the network id, the other joins with it."), head, cx);
+        let head = Self::tipped("coop-head", tr("Play co-op over the internet: one hosts, the other joins."), head, cx);
         let mut card = div().flex().flex_col().flex_shrink_0().mb(px(18.)).child(head);
         if open {
             card = card.child(div().h(px(6.)).flex_shrink_0()).child(self.fade_in("fold:coop", self.coop_body(cx)));

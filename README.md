@@ -11,8 +11,14 @@ Download it, point it at the game, pick what you want. Done.
 
 ## Get started
 
-1. Download **`SCCModManager-Setup.exe`** (installs it with Start menu shortcut, no admin) or the bare
-   **`SCCModManager.exe`** from the [latest release](../../releases/latest) and run it.
+1. Download **`SCCModManager-Setup.exe`** from the [latest release](../../releases/latest) and run it.
+   It installs in one go (no admin, no questions), adds Start menu and desktop shortcuts and opens
+   the manager. If the PC lacks the game's Microsoft runtimes (Visual C++ 2005, DirectX June 2010)
+   it offers to install them. Prefer no install? The bare **`SCCModManager.exe`** runs from anywhere.
+
+   To uninstall: **Settings → Apps** (or Control Panel → Programs) → **SCC Mod Manager** →
+   **Uninstall**. That removes the manager, its settings and shortcuts. The game, its mods and your
+   saves stay; Visual C++ 2005 has its own entry in Apps, DirectX can't be uninstalled.
 2. Press **+** at the bottom of the mod list and install **ASI LOADER** (needed by every mod).
    Then pick the mods and tools you like.
 3. Press **▶** to play.
@@ -30,6 +36,19 @@ Updates show up on the **+** row. **UPDATE ALL** keeps your settings and leaves 
 - **MOD MENU** (top of the list) shows every setting you can change while the game is running, on one page.
 - Hover anything for a short explanation.
 - Settings marked **NEXT START** apply the next time the game starts.
+
+**PROFILES** also keeps a **USERNAME** for each mod setup. Click it to edit; Enter saves,
+Escape cancels. Usernames are limited to 24 ASCII letters, digits, spaces, `_` and `-`;
+other characters are removed, repeated spaces collapse, and an empty name becomes `Player`.
+The selected name is applied to the game's `[DefaultPlayer] Name` at the next PLAY or
+RESTART, preserving the original settings as `.ini.username-original`. It does not rename
+your Ubisoft account or move your saves. Ubisoft services may still use the account's name.
+
+The local **SKIP UBISOFT CONNECT** mod uses direct launch when its checkbox and
+Enabled setting are on. It supplies local profile/save callbacks using the existing
+save directory and the profile's username. Turning it off restores the normal launch
+path through Connect, including its cloud sync. The mod supports the Ubisoft Connect
+2015 executable; it backs up save files before replacing them.
 
 ## Playing with a friend
 
@@ -67,8 +86,14 @@ off: **SAVES → 4 GB MEMORY**.
 | A mod does nothing | Make sure **ASI LOADER** is installed and the mod is ticked. Mod logs are in `src\system\scripts\.log\`. |
 | Friend can't join | Both of you must use the same code in **PLAY WITH A FRIEND**, and the same **CO-OP CODE**. |
 
-While this project is private, downloads need a GitHub token: press **PASTE TOKEN** in the **+** panel.
+Public catalog and release downloads work without a login. An optional GitHub token in **PASTE TOKEN** in the **+** panel raises the rate limit and permits access to private releases. A rejected token falls back to anonymous access for public downloads.
 It is saved next to the exe and only sent to `api.github.com`.
+
+The current **LIVE SETTINGS & CO-OP SYNC** mod checks missing/extra gameplay mods, full binary hashes, game builds and running settings before confirming compatibility. Guests inherit shared host settings by default; local effects, keys and solo-only options stay personal. Restart-only changes must be applied before compatibility is confirmed. Both managers show the reason when a setup cannot match. See the [Sync behavior and testing limits](https://github.com/sccmods/sync#install).
+
+Shipped defaults: Media Mix, Smooth Stairs and Taser are off; sound propagation uses SUBTLE. Tinnitus starts faint (0.2 sensitivity, 8% ringing, 5% muffling, 4-second fade, silenced shots ignored, explosions worth two shots). Existing custom profiles keep their values.
+
+`python tools/audit-mods.py` checks every shipped mod INI for repeated sections/keys and redundant shared-mod flags, and verifies the co-op classification used by both the manager and Sync. `check-ini` additionally validates presets, metadata and translations. Repeated hidden LiveReload options are intentional standalone fallbacks; `common/scc.h` coordinates shared hooks and Fusion Fix overlap.
 
 ## What's included
 
@@ -89,8 +114,8 @@ It is saved next to the exe and only sent to `api.github.com`.
 | INSTANT RAGDOLL | Guards go limp the moment they die. | ✔ |
 | SMOOTH STAIRS | Characters walk smoothly on stairs. | ✔ |
 | AIM & FOV | Accuracy, crosshair and field of view. | ✔ |
-| TASER | A key that turns your gun into a taser that shorts out lights. Solo only. | ✔ |
-| WHISTLE | A key that makes Sam whistle to lure the nearest guard. Solo only. | ✔ |
+| TASER | A key that turns your gun into a taser that shorts out lights. Solo only. | |
+| WHISTLE | A key that makes Sam whistle to lure the nearest guard. Solo only. | |
 | SPLIT SCREEN | Two players on one PC in co-op, each with half the screen. Offline only. | |
 
 **Enemies**
@@ -134,7 +159,7 @@ It is saved next to the exe and only sent to `api.github.com`.
 |---|---|---|
 | LIVE SETTINGS & CO-OP SYNC | Settings apply while you play; co-op guests use the host's settings. | |
 | CHECKPOINTS | Save, reload and jump between checkpoints. | ✔ |
-| CHEATS | God mode, invisibility, unlimited ammo and gadgets, points. Solo only. | ✔ |
+| CHEATS | God mode, invisibility, unlimited ammo and gadgets, points. Solo only. | |
 | ENGINE INI OVERRIDES | Change the game's own INI settings. | ✔ |
 | LOOSE FILES | Files in scripts\Loose replace the game's packed files; fixes a crash on files read out of order. | |
 | DISCORD STATUS | Shows what you're playing on Discord. | |

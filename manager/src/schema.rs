@@ -777,6 +777,9 @@ pub fn mod_tip(stem: &str, ini: Option<&IniFile>) -> &'static str {
 /// True if the mod changes the shared co-op simulation (`;@mod ... server`), so both players need
 /// the same copy. Only these count towards the footer fingerprint.
 pub fn mod_server(ini: &IniFile) -> bool {
+    if let Some(server) = ini.path.file_stem().and_then(|s| s.to_str()).and_then(crate::coop_registry::server) {
+        return server;
+    }
     has(&mod_words(ini), "server")
 }
 
@@ -791,7 +794,7 @@ pub fn synced(ini: &IniFile, e: &Entry) -> bool {
     if !annotated(ini) {
         return true;
     }
-    if has(&section_words(ini, &e.section), "local") {
+    if has(&section_words(ini, &e.section), "local") || solo(ini, e) {
         return false;
     }
     let w = read_words(&e.meta, KEY_WORDS, &mut Vec::new(), "");

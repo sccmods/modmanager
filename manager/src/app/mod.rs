@@ -30,6 +30,9 @@ mod nav;
 mod picker;
 mod presets;
 mod profiles;
+
+/// Sets the language (saved choice, else Windows') before any window exists.
+pub(crate) use lang::startup as lang_startup;
 pub(crate) mod view;
 
 use view::{Smooth, FX, TIP_DELAY, TIP_WARM};
@@ -103,7 +106,8 @@ struct ModManager {
     capture: Option<Capture>,
     _capture_task: Option<Task<()>>,
     /// Hovered elements that have a tooltip, innermost last: (element key, text).
-    tips: Vec<(SharedString, &'static str)>,
+    /// Hovered tooltips, innermost last: (key, text, monospaced).
+    tips: Vec<(SharedString, SharedString, bool)>,
     tip_since: Instant,
     /// Where the shown tip sits: the pointer when it appeared (it doesn't follow the pointer).
     tip_at: Option<Point<Pixels>>,
@@ -801,7 +805,7 @@ impl ModManager {
             cx.notify();
             return;
         }
-        if self.prof.edit.is_some() && self.rename_key(ev) {
+        if self.prof.edit.is_some() && self.rename_key(ev, cx) {
             cx.stop_propagation();
             cx.notify();
             return;
@@ -917,12 +921,12 @@ impl ModManager {
 
     // ---- tooltips
 
-    fn hover_tip(&mut self, key: SharedString, text: &'static str, on: bool, cx: &mut Context<Self>) {
+    fn hover_tip(&mut self, key: SharedString, text: SharedString, mono: bool, on: bool, cx: &mut Context<Self>) {
         let top = self.tips.last().map(|t| t.0.clone());
         let shown = top.is_some() && self.tip_at.is_some();
         self.tips.retain(|t| t.0 != key);
         if on {
-            self.tips.push((key, text));
+            self.tips.push((key, text, mono));
         }
         if self.tips.last().map(|t| t.0.clone()) != top {
             let now = Instant::now();
@@ -951,6 +955,8 @@ impl ModManager {
         if self.running || self.busy {
             return;
         }
+        if self.coop.active().is_some() && !self.coop_mods_ready(false, cx) { return; }
+        self.commit_rename();
         self.commit_edit();
         self.busy = true;
         self.set_status("");
@@ -1016,6 +1022,8 @@ impl ModManager {
     }
 
     fn restart(&mut self, cx: &mut Context<Self>) {
+        if self.coop.active().is_some() && !self.coop_mods_ready(false, cx) { return; }
+        self.commit_rename();
         self.commit_edit();
         self.run_game_job(true, cx);
     }

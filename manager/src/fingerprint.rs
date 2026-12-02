@@ -61,8 +61,16 @@ impl Fingerprint {
         let mut seen = HashMap::new();
         for &(lower, asi, asi_stamp) in &asis {
             let stem = &lower[..lower.len() - 4];
-            // No INI means no flag: a client-side mod.
-            let Some((ini, ini_stamp)) = files.get(&format!("{stem}.ini")) else { continue };
+            if crate::coop_registry::server(stem) == Some(false) { continue; }
+            // Known gameplay mods remain visible when their schema is missing.
+            let Some((ini, ini_stamp)) = files.get(&format!("{stem}.ini")) else {
+                if crate::coop_registry::server(stem) == Some(true) {
+                    all.update(stem.as_bytes()).update(b"\0missing-ini\0");
+                    all.update(self.file_hash(asi, asi_stamp).0.as_bytes());
+                    seen.insert(asi.clone(), ());
+                }
+                continue;
+            };
             seen.insert(ini.clone(), ());
             let (ini_hash, true) = self.file_hash(ini, *ini_stamp) else { continue };
             all.update(stem.as_bytes()).update(&[0]);
@@ -135,7 +143,11 @@ impl Fingerprint {
         let is_ini = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ini"));
         let (h, srv) = if is_ini {
             let Ok(ini) = IniFile::load(path) else { return unreadable };
-            (settings_hash(&ini), crate::schema::mod_server(&ini))
+            let disabled = crate::schema::master("", &ini).is_some_and(|(index, _)| {
+                let entry = &ini.entries[index];
+                crate::schema::synced(&ini, entry) && entry.value.trim() == "0"
+            });
+            (settings_hash(&ini), crate::schema::mod_server(&ini) && !disabled)
         } else {
             let Ok(bytes) = fs::read(path) else { return unreadable };
             (blake3::hash(&bytes), false)
@@ -263,6 +275,29 @@ mod tests {
         assert_ne!(fp.compute(&dir, Some(game::UBI2015)), retail);
         assert_ne!(fp.compute(&dir, None), retail);
         assert_eq!(fp.compute(&dir, Some(game::RETAIL)), retail);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_schema_and_disabled_master_are_distinct() {
+        let dir = std::env::temp_dir().join(format!("cmm-fp-schema-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut fp = Fingerprint::default();
+        let empty = fp.compute(&dir, EXE);
+        fs::write(dir.join("ConvictionStairs.asi"), b"gameplay").unwrap();
+        assert_ne!(fp.compute(&dir, EXE), empty, "missing known gameplay INI remains visible");
+        let schema = ";@mod title=\"STAIRS\" tip=\"t\" server\n[Main]\n;@ switch master\nEnable=0\n;@ field\nX=1\n";
+        fs::write(dir.join("ConvictionStairs.ini"), schema).unwrap();
+        assert_eq!(fp.compute(&dir, EXE), empty, "master off has no gameplay effect");
+        fs::write(dir.join("ConvictionStairs.ini"), schema.replace("Enable=0", "Enable=1")).unwrap();
+        let enabled = fp.compute(&dir, EXE);
+        assert_ne!(enabled, empty);
+        fs::write(dir.join("ConvictionStairs.ini"), schema.replace("Enable=0", "Enable=1").replace("X=1", "X=2")).unwrap();
+        assert_ne!(fp.compute(&dir, EXE), enabled);
+        fs::write(dir.join("ConvictionTaser.asi"), b"solo").unwrap();
+        let before = fp.compute(&dir, EXE);
+        fs::write(dir.join("ConvictionTaser.ini"), ";@mod server\n[Taser]\nEnable=1\n").unwrap();
+        assert_eq!(fp.compute(&dir, EXE), before, "known solo mod cannot become shared through stale metadata");
         let _ = fs::remove_dir_all(&dir);
     }
 

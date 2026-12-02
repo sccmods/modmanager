@@ -59,6 +59,9 @@ pub(super) struct SyncStatus {
     pub host_settings: Vec<String>,
     /// Mods whose host values only apply after a restart.
     pub restart: Vec<String>,
+    pub compatible: bool,
+    pub compatibility: String,
+    pub restore_restart: Vec<String>,
 }
 
 impl SyncStatus {
@@ -84,6 +87,9 @@ impl SyncStatus {
                 "Locked" => s.locked = v == "1",
                 "HostSettings" => s.host_settings = list(),
                 "Restart" => s.restart = list(),
+                "CompatReady" => s.compatible = v == "1",
+                "Compatibility" => s.compatibility = v.chars().filter(|c| !c.is_control()).take(3000).collect(),
+                "RestoreRestart" => s.restore_restart = list(),
                 _ => {}
             }
         }
@@ -135,6 +141,12 @@ fn exports(b: &[u8]) -> Vec<&[u8]> {
 // ---------------------------------------------------------------------------------------------
 // State
 // ---------------------------------------------------------------------------------------------
+
+pub(super) fn supports_coop(scripts: &Path) -> bool {
+    std::fs::read(scripts.join("Conviction.Sync.asi")).ok().is_some_and(|bytes| {
+        exports(&bytes).iter().any(|name| *name == b"ConvictionSyncProtocol2")
+    })
+}
 
 /// One mod on the page.
 pub(super) struct LiveFile {
@@ -296,16 +308,16 @@ impl ModManager {
     pub(super) fn lock_flags(&self, m: &Mod, solo: bool, synced: bool) -> Option<&'static str> {
         let st = self.live.status.as_ref().filter(|_| self.running)?;
         if st.role != Role::Solo && solo {
-            return Some(tr("Only works outside co-op, so it's switched off in this co-op session."));
+            return Some(tr("Single player only: off in co-op."));
         }
         if !m.server || !synced {
             return None;
         }
         if st.locked {
-            return Some(tr("Locked until the co-op match ends: both players must keep the same value."));
+            return Some(tr("Locked until the co-op match ends."));
         }
         if st.role == Role::Guest && st.host_settings.iter().any(|s| s.eq_ignore_ascii_case(&m.name)) {
-            return Some(tr("The co-op host decides this one. Shown is the host's value."));
+            return Some(tr("Set by the co-op host."));
         }
         None
     }
@@ -393,7 +405,7 @@ impl ModManager {
             ..Default::default()
         };
         let el = self.nav_keys("live-open", el, cx, acts);
-        self.hov("live-open", tr("Every setting you can change while playing, from all your mods, on one page."), el, cx)
+        self.hov("live-open", tr("Settings you can change while playing."), el, cx)
     }
 
     /// Lines at the top of the page, only when they change what you can do: saving doesn't
@@ -403,22 +415,29 @@ impl ModManager {
         if !self.running {
             return out;
         }
+        let titles = |ids: &[String]| -> String {
+            ids.iter()
+                .map(|r| self.mods.iter().find(|m| m.name.eq_ignore_ascii_case(r)).map(|m| m.title.clone()).unwrap_or_else(|| r.to_uppercase()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
         match &self.live.status {
             None => out.push((tr("CHANGES APPLY NEXT START: LIVE CHANGES NEED THE LIVE SETTINGS & CO-OP SYNC MOD").to_string(), ERROR)),
             Some(s) if !s.live => out.push((tr("LIVE SETTINGS ARE SWITCHED OFF: CHANGES APPLY NEXT START").to_string(), ERROR)),
             Some(s) => {
+                if !s.restore_restart.is_empty() {
+                    out.push((trf("RESTART THE GAME TO GET YOUR OWN SETTINGS BACK FOR {0}", &[&titles(&s.restore_restart)]), ERROR));
+                }
+                if s.role != Role::Solo && !s.compatible && !s.compatibility.is_empty() {
+                    out.push((s.compatibility.clone(), ERROR));
+                }
                 if s.locked {
                     out.push((tr("CO-OP MATCH: SHARED SETTINGS ARE LOCKED UNTIL IT ENDS").to_string(), RED_HOVER));
                 } else if s.role == Role::Guest && !s.host_settings.is_empty() {
                     out.push((tr("CO-OP GUEST: THE HOST DECIDES THE SHARED SETTINGS").to_string(), RED_HOVER));
                 }
                 if !s.restart.is_empty() {
-                    let names: Vec<String> = s
-                        .restart
-                        .iter()
-                        .map(|r| self.mods.iter().find(|m| m.name.eq_ignore_ascii_case(r)).map(|m| m.title.clone()).unwrap_or_else(|| r.to_uppercase()))
-                        .collect();
-                    out.push((trf("RESTART THE GAME TO USE THE HOST'S SETTINGS FOR {0}", &[&names.join(", ")]), RED_HOVER));
+                    out.push((trf("RESTART THE GAME TO USE THE HOST'S SETTINGS FOR {0}", &[&titles(&s.restart)]), RED_HOVER));
                 }
             }
         }
@@ -701,7 +720,7 @@ mod tests {
         std::fs::create_dir_all(dir.join(".sync")).unwrap();
         std::fs::write(
             dir.join(".sync").join("Status.txt"),
-            "; x\r\nPid=42\r\nLive=1\r\nSync=1\r\nRole=guest\r\nMatch=1\r\nLocked=1\r\nHostSettings=ConvictionWhistle,ConvictionTaser\r\nRestart=\r\n",
+            "; x\r\nPid=42\r\nLive=1\r\nSync=1\r\nRole=guest\r\nMatch=1\r\nLocked=1\r\nHostSettings=ConvictionWhistle,ConvictionTaser\r\nRestart=\r\nCompatReady=0\r\nCompatibility=Missing mod: Example\r\nRestoreRestart=Example\r\nFutureField=ignored\r\n",
         )
         .unwrap();
         assert!(SyncStatus::read(&dir, &[7]).is_none());
@@ -709,6 +728,9 @@ mod tests {
         assert!(s.live && s.locked && s.role == Role::Guest);
         assert_eq!(s.host_settings, vec!["ConvictionWhistle", "ConvictionTaser"]);
         assert!(s.restart.is_empty());
+        assert!(!s.compatible);
+        assert_eq!(s.compatibility, "Missing mod: Example");
+        assert_eq!(s.restore_restart, vec!["Example"]);
         std::fs::remove_dir_all(&dir).ok();
     }
 

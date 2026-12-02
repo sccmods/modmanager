@@ -28,5 +28,12 @@ __pycache__/
 *.pkl
 *.bak
 *.tmp
+# Local credentials, profiles, saves and runtime state
+SCCModManager.ini
+.sync/
+.log/
+.sccmodmanager/
+*.save
+*.save.upload
 .vs/
 .vscode/

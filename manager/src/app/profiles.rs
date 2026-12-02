@@ -17,6 +17,7 @@ pub(super) struct Profiles {
     pub open: bool,
     /// Profile being renamed and the text typed so far.
     pub edit: Option<(usize, TextEdit)>,
+    pub edit_username: bool,
     /// A switch is being written: settings and mods can't change meanwhile.
     pub switching: bool,
     /// The switch is written: `switching` ends once the next read of `scripts\` is shown.
@@ -130,7 +131,8 @@ impl ModManager {
                 let name = store.new_name();
                 let a = store.active_index();
                 let mods = store.profiles[a].mods.clone();
-                store.profiles.push(Profile { name: name.clone(), mods });
+                let username = store.profiles[a].username.clone();
+                store.profiles.push(Profile { name: name.clone(), username, mods });
                 store.active = name.clone();
                 name
             },
@@ -143,6 +145,7 @@ impl ModManager {
                     let mut t = TextEdit::new(&name);
                     t.select_all();
                     this.prof.edit = Some((i, t));
+                    this.prof.edit_username = false;
                 }
             },
         );
@@ -165,11 +168,28 @@ impl ModManager {
         let mut t = TextEdit::new(&self.prof.store.profiles[i].name);
         t.select_all();
         self.prof.edit = Some((i, t));
+        self.prof.edit_username = false;
+    }
+
+    fn begin_username(&mut self, i: usize) {
+        if self.running || self.busy || self.prof.switching { return; }
+        self.commit_rename();
+        let mut t = TextEdit::new(&self.prof.store.profiles[i].username);
+        t.select_all();
+        self.prof.edit = Some((i, t));
+        self.prof.edit_username = true;
     }
 
     /// Keeps the typed name if it can be used.
     pub(super) fn commit_rename(&mut self) {
         let Some((i, t)) = self.prof.edit.take() else { return };
+        if self.prof.edit_username {
+            self.prof.edit_username = false;
+            let old = self.prof.store.profiles[i].username.clone();
+            self.prof.store.profiles[i].username = profiles::sanitize_username(&t.text());
+            if !self.save_profiles() { self.prof.store.profiles[i].username = old; }
+            return;
+        }
         let name = t.text().trim().to_string();
         let old = self.prof.store.profiles[i].name.clone();
         if name == old {
@@ -187,7 +207,7 @@ impl ModManager {
     }
 
     /// Keys while renaming. True if used.
-    pub(super) fn rename_key(&mut self, ev: &gpui::KeyDownEvent) -> bool {
+    pub(super) fn rename_key(&mut self, ev: &gpui::KeyDownEvent, cx: &mut Context<Self>) -> bool {
         let Some((_, t)) = self.prof.edit.as_mut() else { return false };
         let ks = &ev.keystroke;
         let (ctrl, shift) = (ks.modifiers.control && !ks.modifiers.alt, ks.modifiers.shift);
@@ -195,6 +215,17 @@ impl ModManager {
             "enter" | "tab" => self.commit_rename(),
             "escape" => self.prof.edit = None,
             "a" if ctrl => t.select_all(),
+            "c" if ctrl => cx.write_to_clipboard(gpui::ClipboardItem::new_string(t.selected_text())),
+            "x" if ctrl => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(t.selected_text()));
+                t.delete_selection();
+            }
+            "v" if ctrl => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                    let text = if self.prof.edit_username { profiles::sanitize_username(&text) } else { text };
+                    t.insert(&text);
+                }
+            }
             "left" => t.left(ctrl, shift),
             "right" => t.right(ctrl, shift),
             "home" | "up" => t.home(shift),
@@ -262,7 +293,7 @@ impl ModManager {
         let can_switch = !self.running && !self.busy;
         for (i, p) in s.profiles.iter().enumerate() {
             let is_active = i == active;
-            let name: gpui::AnyElement = match self.prof.edit.as_ref().filter(|(j, _)| *j == i) {
+            let name: gpui::AnyElement = match self.prof.edit.as_ref().filter(|(j, _)| *j == i && !self.prof.edit_username) {
                 Some((_, t)) => {
                     let (before, sel, after) = t.parts();
                     let seg = |x: String| div().whitespace_nowrap().flex_shrink_0().child(x);
@@ -298,6 +329,20 @@ impl ModManager {
                 let use_ = self.action_button(format!("prof-use-{i}"), tr("USE").into(), can_switch, false, cx, move |this, _, cx| this.use_profile(i, cx));
                 let tip = if can_switch { tr("Switch to this profile. The current one keeps your changes.") } else { tr("Close the game to switch profiles.") };
                 row = row.child(Self::tipped(SharedString::from(format!("prof-use-{i}")), tip, use_, cx));
+            }
+            if let Some((_, t)) = self.prof.edit.as_ref().filter(|(j, _)| *j == i && self.prof.edit_username) {
+                let (before, sel, after) = t.parts();
+                let seg = |x: String| div().whitespace_nowrap().flex_shrink_0().child(x);
+                let field = Self::field_box(("prof-user-edit", i), true)
+                    .max_w(px(300.))
+                    .child(before)
+                    .when(!sel.is_empty(), |d| d.child(div().bg(gpui::rgba(0xb000_00a0)).child(sel)))
+                    .child(Self::caret())
+                    .when(!after.is_empty(), |d| d.child(seg(after)));
+                row = row.child(div().child(tr("USERNAME")).child(field));
+            } else {
+                let player = self.action_button(format!("prof-user-{i}"), format!("{}: {}", tr("USERNAME"), p.username).into(), can_switch, false, cx, move |this, _, _| this.begin_username(i));
+                row = row.child(Self::tipped(SharedString::from(format!("prof-user-{i}")), tr("Your in-game name for this profile. Applies next launch."), player, cx));
             }
             let ren = self.action_button(format!("prof-ren-{i}"), tr("RENAME").into(), true, false, cx, move |this, _, _| this.begin_rename(i));
             row = row.child(ren);

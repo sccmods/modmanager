@@ -45,6 +45,16 @@ fn status_error(status: u32, repo: &str, has_token: bool) -> String {
     }
 }
 
+fn public_fallback(response: net::Response, authenticated: bool,
+                   retry: impl FnOnce() -> Result<net::Response, String>) -> net::Response {
+    if authenticated && matches!(response.status, 401 | 403) {
+        if let Ok(public) = retry() {
+            if public.status == 200 { return public; }
+        }
+    }
+    response
+}
+
 fn s(v: &Value, k: &str) -> String {
     v.get(k).and_then(Value::as_str).unwrap_or_default().to_string()
 }
@@ -89,10 +99,18 @@ impl Client {
     fn get(&self, url: &str, accept: &str, progress: &mut dyn FnMut(u64, Option<u64>) -> bool) -> Result<net::Response, String> {
         let auth = self.token.as_ref().map(|t| format!("Bearer {t}"));
         let mut h = vec![("Accept", accept), ("X-GitHub-Api-Version", "2022-11-28")];
-        if let Some(a) = &auth {
+        // Catalog entries may supply URLs: credentials only belong on the GitHub API.
+        if let Some(a) = auth.as_ref().filter(|_| url.starts_with("https://api.github.com/")) {
             h.push(("Authorization", a));
         }
-        net::get(url, &h, progress)
+        let response = net::get(url, &h, progress)?;
+        let authenticated = h.iter().any(|(key, _)| *key == "Authorization");
+        Ok(public_fallback(response, authenticated, || {
+            h.retain(|(key, _)| *key != "Authorization");
+            // A stale token must not prevent anonymous access to a public release.
+            // Preserve the authenticated error when anonymous access also fails.
+            net::get(url, &h, progress)
+        }))
     }
 
     fn json(&self, path: &str, repo: &str) -> Result<Value, String> {
@@ -160,6 +178,17 @@ pub fn glob(pattern: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::glob;
+
+    #[test]
+    fn public_releases_survive_a_stale_token() {
+        let response = |status| crate::net::Response { status, body: vec![] };
+        assert_eq!(super::public_fallback(response(401), true, || Ok(response(200))).status, 200);
+        assert_eq!(super::public_fallback(response(403), true, || Ok(response(200))).status, 200);
+        assert_eq!(super::public_fallback(response(401), true, || Ok(response(404))).status, 401);
+        assert_eq!(super::public_fallback(response(403), true, || Err("offline".into())).status, 403);
+        assert_eq!(super::public_fallback(response(200), true, || panic!("already succeeded")).status, 200);
+        assert_eq!(super::public_fallback(response(403), false, || panic!("already anonymous")).status, 403);
+    }
 
     #[test]
     fn globs() {

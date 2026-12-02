@@ -6,6 +6,7 @@
 mod app;
 mod archive;
 mod catalog;
+mod coop_registry;
 mod fingerprint;
 mod game;
 mod gamefont;
@@ -22,6 +23,7 @@ mod net;
 mod reg;
 mod saves;
 mod schema;
+mod selfinstall;
 mod text;
 mod zerotier;
 
@@ -138,6 +140,10 @@ fn dump(system_dir: &std::path::Path, out: &std::path::Path) {
                         let d: String = e.desc.replace('\n', " ").chars().take(260).collect();
                         let _ = writeln!(s, "      [{}] {d}", e.key);
                     }
+                    // What the tooltip shows.
+                    if desc && !r.tip.is_empty() {
+                        let _ = writeln!(s, "      tip: {}", r.tip.replace('\n', " "));
+                    }
                 }
             }
         }
@@ -150,6 +156,10 @@ fn main() {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     if raw.first().is_some_and(|a| a == zerotier::SETUP_ARG) {
         std::process::exit(zerotier::setup_main(&raw[1..]));
+    }
+    // SCCModManager-Setup.exe, --install, --uninstall.
+    if let Some(code) = selfinstall::main(&raw) {
+        std::process::exit(code);
     }
     let (system_dir, found) = find_system_dir();
     let (old, new) = (system_dir.join(".sccmodmenu"), system_dir.join(install::STATE_DIR));
@@ -164,5 +174,6 @@ fn main() {
         return;
     }
     install::clean_after_update();
+    selfinstall::refresh();
     app::run(system_dir, found);
 }

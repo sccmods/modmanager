@@ -110,7 +110,12 @@ fn image_path(pid: u32) -> Option<PathBuf> {
 
 /// Process ids of the game running from `system_dir`.
 pub fn running_pids(system_dir: &Path) -> Vec<u32> {
-    let want = exe_path(system_dir);
+    pids_of(&exe_path(system_dir))
+}
+
+/// Process ids of programs running from the exe `want`.
+pub fn pids_of(want: &Path) -> Vec<u32> {
+    let name_want = want.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let mut pids = Vec::new();
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -123,7 +128,7 @@ pub fn running_pids(system_dir: &Path) -> Vec<u32> {
         while ok {
             let len = pe.szExeFile.iter().position(|&c| c == 0).unwrap_or(pe.szExeFile.len());
             let name = String::from_utf16_lossy(&pe.szExeFile[..len]);
-            if name.eq_ignore_ascii_case(GAME_EXE) && image_path(pe.th32ProcessID).is_some_and(|p| same_file(&p, &want)) {
+            if name.eq_ignore_ascii_case(&name_want) && image_path(pe.th32ProcessID).is_some_and(|p| same_file(&p, want)) {
                 pids.push(pe.th32ProcessID);
             }
             ok = Process32NextW(snap, &mut pe) != 0;
@@ -184,7 +189,24 @@ fn launch_connect(product: u32) -> bool {
     r as isize > 32
 }
 
-/// Starts the game. A Ubisoft Connect install goes the way Connect's own shortcuts do (started
+/// Both the ASI checkbox and its master setting must be on. The ASI only knows
+/// the Ubisoft Connect 2015 executable; leave other builds on their normal path.
+fn skip_connect(system_dir: &Path) -> bool {
+    if read_exe_id(system_dir).map(|id| id.build()) != Some(Build::Ubi2015) {
+        return false;
+    }
+    let scripts = system_dir.join("scripts");
+    if !scripts.join("ConvictionNoConnect.asi").is_file() {
+        return false;
+    }
+    crate::ini::IniFile::load(&scripts.join("ConvictionNoConnect.ini"))
+        .ok()
+        .and_then(|ini| ini.get("MAIN", "Enabled").and_then(|v| v.parse::<i32>().ok()))
+        == Some(1)
+}
+
+/// Starts the game. With No Connect enabled, starts the exe directly; otherwise a Ubisoft
+/// Connect install goes the way Connect's own shortcuts do (started
 /// directly, its exe loads Connect's ubiorbitapi_r2.dll and can hand the start to Connect). Otherwise
 /// the exe runs from its system folder (its working directory), with no shell and no arguments.
 pub fn launch(system_dir: &Path) -> Result<Started, String> {
@@ -192,10 +214,16 @@ pub fn launch(system_dir: &Path) -> Result<Started, String> {
     if !std::fs::metadata(&exe).is_ok_and(|m| m.is_file()) {
         return Err(crate::i18n::tr("GAME NOT FOUND").to_string());
     }
-    if ubisoft_product(system_dir).is_some_and(launch_connect) {
+    let settings = std::env::current_exe().ok().map(|e| e.with_file_name("SCCModManager.ini"));
+    let paths = crate::saves::Paths::find(settings.as_deref());
+    let username = crate::profiles::prepare_player(system_dir, paths.user_ini.as_deref())?;
+    if !skip_connect(system_dir) && ubisoft_product(system_dir).is_some_and(launch_connect) {
         return Ok(Started::Connect);
     }
-    Command::new(&exe).current_dir(system_dir).spawn().map(|_| Started::Direct).map_err(|e| crate::i18n::trf("LAUNCH FAILED: {0}", &[&e]))
+    let mut command = Command::new(&exe);
+    command.current_dir(system_dir).env("SCC_PLAYER_NAME", username);
+    if let Some(saves) = paths.saves { command.env("SCC_NOCONNECT_SAVE_DIR", saves); }
+    command.spawn().map(|_| Started::Direct).map_err(|e| crate::i18n::trf("LAUNCH FAILED: {0}", &[&e]))
 }
 
 /// The system folder for a folder the player picked: the game root, `src`, or `src\system` itself.
@@ -345,5 +373,39 @@ mod tests {
         assert_eq!(find_system(&root.join("src")), Some(sys.clone()));
         assert_eq!(find_system(&sys), Some(sys.clone()));
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn launcher_skip_requires_enabled_mod_and_supported_build() {
+        let sys = std::env::temp_dir().join(format!("sccmm-no-connect-{}", std::process::id()));
+        let scripts = sys.join("scripts");
+        std::fs::create_dir_all(&scripts).unwrap();
+        let mut exe = vec![0u8; 0x200];
+        exe[..2].copy_from_slice(b"MZ");
+        exe[0x3C..0x40].copy_from_slice(&0x120u32.to_le_bytes());
+        exe[0x120..0x124].copy_from_slice(b"PE\0\0");
+        exe[0x138..0x13A].copy_from_slice(&0x10Bu16.to_le_bytes());
+        exe[0x128..0x12C].copy_from_slice(&UBI2015.stamp.to_le_bytes());
+        exe[0x170..0x174].copy_from_slice(&UBI2015.image_size.to_le_bytes());
+        std::fs::write(exe_path(&sys), &exe).unwrap();
+        let ini = scripts.join("ConvictionNoConnect.ini");
+        std::fs::write(&ini, "[MAIN]\nEnabled=1\n").unwrap();
+        assert!(!skip_connect(&sys));
+        let asi = scripts.join("ConvictionNoConnect.asi");
+        std::fs::write(&asi, b"test marker").unwrap();
+        assert!(skip_connect(&sys));
+        for content in ["[MAIN]\nEnabled=0\n", "[MAIN]\nEnabled=invalid\n", "[MAIN]\nEnabled=-1\n", "[MAIN]\n"] {
+            std::fs::write(&ini, content).unwrap();
+            assert!(!skip_connect(&sys), "{content}");
+        }
+        std::fs::write(&ini, "[MAIN]\nEnabled=1\n").unwrap();
+        std::fs::rename(&asi, scripts.join("ConvictionNoConnect.asi.disabled")).unwrap();
+        assert!(!skip_connect(&sys));
+        std::fs::write(&asi, b"test marker").unwrap();
+        exe[0x128..0x12C].copy_from_slice(&RETAIL.stamp.to_le_bytes());
+        exe[0x170..0x174].copy_from_slice(&RETAIL.image_size.to_le_bytes());
+        std::fs::write(exe_path(&sys), &exe).unwrap();
+        assert!(!skip_connect(&sys));
+        std::fs::remove_dir_all(&sys).unwrap();
     }
 }

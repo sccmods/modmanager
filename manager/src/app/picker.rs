@@ -552,8 +552,7 @@ impl ModManager {
             ..Default::default()
         };
         let el = self.nav_keys(key.clone(), el, cx, acts);
-        // Where it comes from goes in the tooltip, after what it is.
-        let tip = crate::schema::intern(&format!("{} (github.com/{})", item.tip, item.home));
+        let tip = crate::schema::intern(&item.tip);
         self.hov(key, tip, el, cx)
     }
 
@@ -779,7 +778,7 @@ impl ModManager {
         detail = detail.child(item);
         let own_failed = d.errors.iter().any(|e| e.contains(&self.dl.catalog.repo) || e.contains("TOKEN") || [tr("GITHUB TOKEN REJECTED"), tr("GITHUB RATE LIMIT: TRY AGAIN LATER OR ADD A TOKEN")].iter().any(|t| e.contains(t)));
         if own_failed || d.client.token.is_some() {
-            let paste_tip = tr("Copy a GitHub token with read access to the repo's releases, then press this. It is kept in SCCModManager.ini next to this program.");
+            let paste_tip = tr("For private mod repos: copy a GitHub token, then press this.");
             let mut row = div().flex().gap(px(8.)).mt(px(24.));
             let paste = self.action_button("dl-token", tr("PASTE GITHUB TOKEN").into(), true, false, cx, |this, _, cx| this.paste_token(cx));
             row = row.child(Self::tipped("dl-token", paste_tip, paste, cx));

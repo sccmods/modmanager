@@ -2,7 +2,8 @@ name: release
 
 # Push a tag like v1.2.0 to build every mod and the manager and publish them as a GitHub release.
 # The manager's download picker and updater read these releases: one <Stem>.zip per mod, mods.json
-# (titles, tips, hashes) and SCCModManager.exe. SCCModManager-Setup.exe is the same exe as an installer.
+# (titles, tips, hashes) and SCCModManager.exe. SCCModManager-Setup.exe is the same exe: run under that
+# name it installs itself (manager/src/selfinstall.rs).
 on:
   push:
     tags: ["v*"]
@@ -22,15 +23,18 @@ jobs:
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Mod sources
         shell: bash
         env:
-          TOKEN: ${{ secrets.SCCMODS_TOKEN }}
+          GH_TOKEN: ${{ secrets.SCCMODS_TOKEN }}
         run: |
-          [ -n "$TOKEN" ] || { echo "::error::SCCMODS_TOKEN secret missing (read access to the sccmods repos)"; exit 1; }
+          # Public source checkouts need no secret. An optional token enables private repos.
+          if [ -n "$GH_TOKEN" ]; then gh auth setup-git; fi
           grep -v '^#' repos.txt | while read -r folder repo; do
-            [ -z "$folder" ] || git clone -q --depth 1 "https://x-access-token:$TOKEN@github.com/$repo.git" "mods/$folder"
+            [ -z "$folder" ] || git clone -q --depth 1 "https://github.com/$repo.git" "mods/$folder"
           done
 
       - uses: actions/cache@v4
@@ -48,6 +52,10 @@ jobs:
           if not exist tools mkdir tools
           copy /y manager\target\release\check-ini.exe tools\ || exit /b 1
 
+      - name: Audit mod settings
+        shell: cmd
+        run: python tools\audit-mods.py
+
       - name: Mods
         shell: cmd
         run: call build.bat
@@ -57,9 +65,8 @@ jobs:
         run: |
           tools\check-ini.exe --manifest out\release\mods.json out\scripts repos.txt || exit /b 1
           copy /y manager\target\release\SCCModManager.exe out\release\ || exit /b 1
-          set "ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
-          if not exist "%ISCC%" choco install innosetup -y --no-progress || exit /b 1
-          "%ISCC%" /Q /DExe=target\release\SCCModManager.exe /DVersion=%TAG:~1% /O..\out\release manager\installer.iss || exit /b 1
+          rem The installer is the same exe: under a name with "setup" in it, it installs itself.
+          copy /y manager\target\release\SCCModManager.exe out\release\SCCModManager-Setup.exe || exit /b 1
           dir out\release
 
       - name: Publish
