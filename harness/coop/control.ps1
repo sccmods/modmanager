@@ -30,6 +30,8 @@ public static class CoopTestUI {
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder b, int n);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a,uint b,bool attach);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h,int c);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
@@ -40,6 +42,11 @@ public static class CoopTestUI {
   public static string Text(IntPtr h) {var b=new StringBuilder(4096);GetWindowText(h,b,b.Capacity);return b.ToString();}
   public static IntPtr[] Windows(uint pid) {var r=new List<IntPtr>();EnumWindows((h,p)=>{uint owner;GetWindowThreadProcessId(h,out owner);if(owner==pid && IsWindowVisible(h))r.Add(h);return true;},IntPtr.Zero);return r.ToArray();}
   public static string[] Children(IntPtr parent) {var r=new List<string>();EnumChildWindows(parent,(h,p)=>{r.Add(Class(h)+": "+Text(h));return true;},IntPtr.Zero);return r.ToArray();}
+  public static void Activate(IntPtr h) {
+    uint pid;uint other=GetWindowThreadProcessId(GetForegroundWindow(),out pid);uint current=GetCurrentThreadId();
+    bool attached=other!=0 && other!=current && AttachThreadInput(current,other,true);
+    try {ShowWindow(h,9);SetForegroundWindow(h);} finally {if(attached)AttachThreadInput(current,other,false);}
+  }
 }
 '@
 $windows = @([CoopTestUI]::Windows($game[0].Id))
@@ -55,8 +62,7 @@ if ($Action -eq 'Stop') { Stop-Process -Id $game[0].Id; return }
 $window = $windows | Where-Object { [CoopTestUI]::Class($_) -eq 'convictionUnrealWWindowsViewportWindow' } | Select-Object -First 1
 if (-not $window) { $window = $windows | Select-Object -First 1 }
 if (-not $window) { throw 'No visible test-game window' }
-[CoopTestUI]::ShowWindow($window,9) | Out-Null
-[CoopTestUI]::SetForegroundWindow($window) | Out-Null
+[CoopTestUI]::Activate($window)
 Start-Sleep -Milliseconds 200
 [uint32]$foregroundPid = 0
 [CoopTestUI]::GetWindowThreadProcessId([CoopTestUI]::GetForegroundWindow(),[ref]$foregroundPid) | Out-Null
