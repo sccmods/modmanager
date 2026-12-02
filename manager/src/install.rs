@@ -515,56 +515,75 @@ pub fn remove(system: &Path, item: &Item) -> Result<String, String> {
     let Some(rec) = state.packages.remove(&item.id) else {
         return Err(trf("{0} WASN'T INSTALLED FROM HERE", &[&item.title]));
     };
+    let mut undo = Undo::new(system);
     let mut emptied = Vec::new();
-    // A file another package also installed stays, and that package takes over its backup.
-    for f in &rec.files {
-        if item.keep.iter().any(|k| glob(k, f)) || state.other_owner(f, &item.id).is_some() {
-            continue;
-        }
-        let p = rel(system, f);
-        if p.is_file() {
-            clear_read_only(&p);
-            fs::remove_file(&p).map_err(|e| trf("CAN'T REMOVE {0} ({1}): IS THE GAME RUNNING?", &[&f, &e]))?;
-        }
-        // The mod may have been switched on or off since.
-        for alt in [f.strip_suffix(".disabled").map(str::to_string), Some(format!("{f}.disabled"))].into_iter().flatten() {
-            if matches!(item.kind, Kind::Mod { .. }) && alt.to_ascii_lowercase().contains(".asi") {
-                let a = rel(system, &alt);
-                clear_read_only(&a);
-                let _ = fs::remove_file(a);
+    let mut used_backups = Vec::new();
+    let result = (|| -> Result<(), String> {
+        // Keep every changed file until the new ownership record is safely on disk.
+        for f in &rec.files {
+            if item.keep.iter().any(|k| glob(k, f)) || state.other_owner(f, &item.id).is_some() {
+                continue;
+            }
+            let mut targets = vec![rel(system, f)];
+            if matches!(item.kind, Kind::Mod { .. }) {
+                if f.to_ascii_lowercase().ends_with(".asi.disabled") {
+                    targets.push(rel(system, &f[..f.len() - ".disabled".len()]));
+                } else if f.to_ascii_lowercase().ends_with(".asi") {
+                    targets.push(rel(system, &format!("{f}.disabled")));
+                }
+            }
+            for p in targets {
+                if p.is_file() {
+                    clear_read_only(&p);
+                    undo.keep(&p)?;
+                    fs::remove_file(&p).map_err(|e| trf("CAN'T REMOVE {0} ({1}): IS THE GAME RUNNING?", &[&p.display(), &e]))?;
+                }
+                emptied.push(p);
             }
         }
-        emptied.push(p);
+        let backup_root = system.join(STATE_DIR).join("backup");
+        for b in &rec.backups {
+            if let Some(o) = state.other_owner(b, &item.id) {
+                let p = state.packages.get_mut(&o).unwrap();
+                if !p.backups.iter().any(|x| x.eq_ignore_ascii_case(b)) {
+                    p.backups.push(b.clone());
+                }
+                continue;
+            }
+            let from = rel(&backup_root, b);
+            let bytes = fs::read(&from).map_err(|e| trf("CAN'T READ {0}: {1}", &[&from.display(), &e]))?;
+            undo.write(&rel(system, b), &bytes)?;
+            used_backups.push(from);
+        }
+        for u in &rec.sets {
+            let path = rel(system, &u.file);
+            let mut f = match IniFile::load(&path) {
+                Ok(f) => f,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(trf("CAN'T READ {0}: {1}", &[&u.file, &e])),
+            };
+            if let Some(i) = f.entries.iter().position(|e| e.section.eq_ignore_ascii_case(&u.section) && e.key.eq_ignore_ascii_case(&u.key)) {
+                if f.entries[i].value.trim() == u.new {
+                    f.set(i, &u.old);
+                    undo.write(&path, &f.to_bytes())?;
+                }
+            }
+        }
+        state.save(system)
+    })();
+    if let Err(e) = result {
+        undo.rollback();
+        return Err(e);
     }
-    let backup_root = system.join(STATE_DIR).join("backup");
-    for b in &rec.backups {
-        if let Some(o) = state.other_owner(b, &item.id) {
-            let p = state.packages.get_mut(&o).unwrap();
-            if !p.backups.iter().any(|x| x.eq_ignore_ascii_case(b)) {
-                p.backups.push(b.clone());
-            }
-            continue;
-        }
-        let from = rel(&backup_root, b);
-        if from.exists() {
-            let _ = fs::rename(&from, rel(system, b)).or_else(|_| fs::copy(&from, rel(system, b)).map(|_| ()));
-            emptied.push(from);
+    undo.done();
+    for p in used_backups {
+        if fs::remove_file(&p).is_ok() {
+            emptied.push(p);
         }
     }
     for p in &emptied {
         prune(system, p);
     }
-    for u in &rec.sets {
-        let path = rel(system, &u.file);
-        let Ok(mut f) = IniFile::load(&path) else { continue };
-        if let Some(i) = f.entries.iter().position(|e| e.section.eq_ignore_ascii_case(&u.section) && e.key.eq_ignore_ascii_case(&u.key)) {
-            if f.entries[i].value.trim() == u.new {
-                f.set(i, &u.old);
-                let _ = f.save();
-            }
-        }
-    }
-    state.save(system)?;
     Ok(trf("{0} REMOVED", &[&item.title]))
 }
 
@@ -804,6 +823,31 @@ mod tests {
             assert_eq!(out.summary.contains("CONVICTIONE.INI KEPT"), !new.is_empty(), "case {i}: {}", out.summary);
             remove(&sys, &item).unwrap();
             assert!(!sys.join("scripts/ConvictionE.ini").exists(), "case {i}: still the mod's file");
+            let _ = fs::remove_dir_all(&sys);
+        }
+    }
+
+    #[test]
+    fn failed_removal_keeps_files_backups_and_ownership() {
+        use std::os::windows::fs::OpenOptionsExt;
+        for locked in ["scripts/extra.bin", ".sccmodmanager/state.json", ".sccmodmanager/backup/scripts/ConvictionR.asi"] {
+            let sys = tmp(&format!("remove-{}", locked.replace(['/', '.'], "-")));
+            let item = mod_item("ConvictionR");
+            fs::write(sys.join("scripts/ConvictionR.asi"), b"original").unwrap();
+            put(&sys, &item, "v1", &[("ConvictionR.asi", b"MZ installed"), ("extra.bin", b"extra")]).unwrap();
+            let state = fs::read(state_path(&sys)).unwrap();
+            let handle = fs::OpenOptions::new().read(true).share_mode(0).open(sys.join(locked)).unwrap();
+            assert!(remove(&sys, &item).is_err(), "{locked}");
+            drop(handle);
+            assert_eq!(fs::read(state_path(&sys)).unwrap(), state, "{locked}");
+            assert_eq!(read(&sys, "scripts/ConvictionR.asi").as_deref(), Some("MZ installed"), "{locked}");
+            assert_eq!(read(&sys, "scripts/extra.bin").as_deref(), Some("extra"), "{locked}");
+            assert_eq!(read(&sys, ".sccmodmanager/backup/scripts/ConvictionR.asi").as_deref(), Some("original"), "{locked}");
+            // Retrying after the lock is gone restores the original file.
+            remove(&sys, &item).unwrap();
+            assert_eq!(read(&sys, "scripts/ConvictionR.asi").as_deref(), Some("original"));
+            assert!(!sys.join("scripts/extra.bin").exists());
+            assert!(!State::load(&sys).packages.contains_key(&item.id));
             let _ = fs::remove_dir_all(&sys);
         }
     }
