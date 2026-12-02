@@ -179,6 +179,9 @@ Default Switch adapter. The test isolation module and diagnostic builds are neve
 | Return to the same lobby | Match=0 and the agreed settings remained locked |
 | Leave | Role=solo, Locked=0, empty HostSettings; personal settings restored |
 | Reconnect without restarting either game | Recreated the game's story lobby, joined again, and both confirmed compatibility |
+| Load after reconnect | Both reached the mission again with Match=1 and CompatReady=1 |
+| Abrupt host disconnect | Remaining player returned to solo; lock and saved host overrides cleared |
+| Missing gameplay mod | Guest missing Desync Fix stayed at CompatReady=0 with a specific install/restart message |
 
 The original Sync lifecycle began negotiation only when the native networked-level flag became
 true. On this build that happens inside a blocking LoadMap wait, preventing the Tick hook from
