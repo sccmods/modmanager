@@ -57,7 +57,7 @@ fn configured_system_dir() -> Option<PathBuf> {
             let _ = std::fs::rename(&old, &new);
         }
         for name in ["SCCModManager.ini", "ConvictionModManager.ini"] {
-            if let Ok(f) = IniFile::load(&exe.with_file_name(name)) {
+            if let Ok(f) = IniFile::load_utf8(&exe.with_file_name(name)) {
                 if let Some(dir) = f.get("Game", "SystemDir").filter(|d| !d.is_empty()) {
                     return Some(PathBuf::from(dir));
                 }

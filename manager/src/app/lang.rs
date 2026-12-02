@@ -89,7 +89,7 @@ fn flag_img(i: usize, h: f32, scale: f32) -> impl IntoElement {
 
 /// The saved choice (None = Windows' language).
 pub(crate) fn saved() -> Option<usize> {
-    let f = crate::ini::IniFile::load(&super::picker::settings_path()?).ok()?;
+    let f = crate::ini::IniFile::load_utf8(&super::picker::settings_path()?).ok()?;
     f.get("Manager", "Language").and_then(i18n::from_code)
 }
 

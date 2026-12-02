@@ -77,7 +77,7 @@ pub(crate) fn settings_path() -> Option<PathBuf> {
 }
 
 fn saved_token() -> Option<String> {
-    let f = crate::ini::IniFile::load(&settings_path()?).ok()?;
+    let f = crate::ini::IniFile::load_utf8(&settings_path()?).ok()?;
     f.get("GitHub", "Token").map(str::to_string)
 }
 
@@ -116,14 +116,22 @@ fn add_setting(text: &str, section: &str, key: &str, value: &str, comment: &str)
 /// above it, at the end of that section (a new one at the end of the file if there is none).
 pub(super) fn save_setting(section: &str, key: &str, value: &str, comment: &str) -> Result<(), String> {
     let p = settings_path().ok_or(tr("NO EXE FOLDER"))?;
-    let text = std::fs::read_to_string(&p).unwrap_or_default();
-    let mut f = crate::ini::IniFile::parse(p.clone(), &text, None);
-    if let Some(i) = f.entries.iter().position(|e| e.section.eq_ignore_ascii_case(section) && e.key.eq_ignore_ascii_case(key)) {
+    save_setting_to(&p, section, key, value, comment)
+}
+
+fn save_setting_to(p: &Path, section: &str, key: &str, value: &str, comment: &str) -> Result<(), String> {
+    let mut f = match crate::ini::IniFile::load_utf8(p) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => crate::ini::IniFile::parse(p.to_path_buf(), "", None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let text = if let Some(i) = f.entries.iter().position(|e| e.section.eq_ignore_ascii_case(section) && e.key.eq_ignore_ascii_case(key)) {
         f.set(i, value);
-        f.save().map_err(|e| e.to_string())
+        f.to_text()
     } else {
-        std::fs::write(&p, add_setting(&text, section, key, value, comment)).map_err(|e| e.to_string())
-    }
+        add_setting(&f.to_text(), section, key, value, comment)
+    };
+    install::write_atomic(p, text.as_bytes())
 }
 
 impl Downloads {
@@ -860,6 +868,30 @@ impl ModManager {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn saving_settings_preserves_unicode_and_refuses_unreadable_files() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("sccmm-settings-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.ini");
+        let folder = "C:\\Games\\\u{6e38}\u{620f}\\Sam";
+        super::save_setting_to(&path, "Game", "SystemDir", folder, "; folder").unwrap();
+        super::save_setting_to(&path, "Manager", "Language", "de", "; language").unwrap();
+        super::save_setting_to(&path, "manager", "language", "fr", "; language").unwrap();
+        assert_eq!(crate::ini::IniFile::load_utf8(&path).unwrap().get("Game", "SystemDir"), Some(folder));
+        let before = std::fs::read(&path).unwrap();
+        assert!(std::str::from_utf8(&before).is_ok());
+        let handle = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        assert!(super::save_setting_to(&path, "GitHub", "Token", "", "; token").is_err());
+        drop(handle);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        // Legacy one-byte accents migrate without losing the existing path.
+        std::fs::write(&path, b"[Game]\r\nSystemDir=C:\\Andr\xe9\r\n").unwrap();
+        super::save_setting_to(&path, "Manager", "Language", "fr", "; language").unwrap();
+        assert_eq!(crate::ini::IniFile::load_utf8(&path).unwrap().get("Game", "SystemDir"), Some("C:\\Andr\u{e9}"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn settings_go_into_their_section() {
         let t = "[Game]\r\nSystemDir=C:\\x\r\n\r\n[Coop]\r\n; a\r\nOpen=1\r\n\r\n[GitHub]\r\nToken=\r\n";

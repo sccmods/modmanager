@@ -115,6 +115,18 @@ impl IniFile {
         Ok(Self::parse(path.to_path_buf(), &text, stamp))
     }
 
+    /// The manager's own settings use UTF-8 so Windows paths survive every edit.
+    /// Older Latin-1 settings are accepted and migrated on the next save.
+    pub fn load_utf8(path: &Path) -> std::io::Result<Self> {
+        let bytes = fs::read(path)?;
+        if bytes.len() > MAX_FILE as usize || bytes.contains(&0) {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "not a text settings file"));
+        }
+        let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+        let text = std::str::from_utf8(bytes).map(str::to_owned).unwrap_or_else(|_| latin1_decode(bytes));
+        Ok(Self::parse(path.to_path_buf(), &text, stamp_of(path)))
+    }
+
     /// Parses INI text (already decoded) as if it had been read from `path`.
     pub fn parse(path: PathBuf, text: &str, stamp: Option<(std::time::SystemTime, u64)>) -> Self {
         let trailing_eol = text.ends_with('\n');
@@ -286,6 +298,10 @@ impl IniFile {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
+        latin1_encode(&self.to_text())
+    }
+
+    pub fn to_text(&self) -> String {
         let mut text = String::new();
         for (i, (l, &cr)) in self.lines.iter().zip(&self.crlf).enumerate() {
             text.push_str(l);
@@ -293,7 +309,7 @@ impl IniFile {
                 text.push_str(if cr { "\r\n" } else { "\n" });
             }
         }
-        latin1_encode(&text)
+        text
     }
 
     /// Writes the file through a temporary next to it, so a crash never leaves half a file.

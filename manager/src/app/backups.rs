@@ -23,7 +23,7 @@ pub(super) fn current_paths(cached: Option<saves::Paths>) -> saves::Paths {
 
 /// 4 GB MEMORY is on unless SCCModManager.ini [Game] LargeAddressAware is 0.
 pub(super) fn laa_wanted() -> bool {
-    let f = picker::settings_path().and_then(|p| crate::ini::IniFile::load(&p).ok());
+    let f = picker::settings_path().and_then(|p| crate::ini::IniFile::load_utf8(&p).ok());
     f.as_ref().and_then(|f| f.get("Game", "LargeAddressAware")).is_none_or(|v| v.trim() != "0")
 }
 

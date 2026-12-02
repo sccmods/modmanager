@@ -67,7 +67,7 @@ fn store(key: &str, value: &str) {
 
 impl Coop {
     pub fn load() -> Coop {
-        let f = settings_path().and_then(|p| IniFile::load(&p).ok());
+        let f = settings_path().and_then(|p| IniFile::load_utf8(&p).ok());
         Coop {
             open: setting(&f, "Open").as_deref() != Some("0"),
             installed: zt::installed(),

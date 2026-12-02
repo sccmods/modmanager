@@ -50,7 +50,7 @@ impl Paths {
     /// `SCC_SAVE_DIR` / `SCC_USER_INI`, else `SaveDir=` / `UserIni=` in [Game] of `settings`
     /// (SCCModManager.ini; SaveDir is what PICK FOLDER sets), else where the game keeps them.
     pub fn find(settings: Option<&Path>) -> Paths {
-        let cfg = settings.and_then(|p| IniFile::load(p).ok());
+        let cfg = settings.and_then(|p| IniFile::load_utf8(p).ok());
         let pick = |env: &str, key: &str| {
             std::env::var_os(env).filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| {
                 let v = cfg.as_ref()?.get("Game", key)?.trim();

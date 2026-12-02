@@ -135,7 +135,7 @@ impl PaceState {
 
 /// SCCModManager.ini [Debug] FrameLog=1.
 pub(super) fn log_wanted() -> bool {
-    let f = super::picker::settings_path().and_then(|p| crate::ini::IniFile::load(&p).ok());
+    let f = super::picker::settings_path().and_then(|p| crate::ini::IniFile::load_utf8(&p).ok());
     f.as_ref().and_then(|f| f.get("Debug", "FrameLog")).is_some_and(|v| v.trim() == "1")
 }
 
