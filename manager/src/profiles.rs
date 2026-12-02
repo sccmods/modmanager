@@ -15,9 +15,6 @@ use crate::mods;
 pub const DEFAULT: &str = crate::i18n::mark("DEFAULT");
 pub const MAX_NAME: usize = 24;
 
-/// Shown for a profile with no username of its own (the game's own name is left alone then).
-pub const UNSET_USERNAME: &str = "Player";
-
 /// Display names only: never used as a path, command, or account identifier. Empty means the
 /// profile has none, so the name already in the game's settings is kept.
 pub fn sanitize_username(value: &str) -> String {
@@ -98,10 +95,10 @@ pub fn prepare_player(system: &Path, user_ini: Option<&Path>) -> Result<String, 
         if indices.iter().all(|&i| ini.entries[i].value == username) { continue; }
         let backup = p.with_extension("ini.username-original");
         if !backup.exists() {
-            std::fs::copy(&p, &backup).map_err(|e| trf("CAN'T READ {0}: {1}", &[&p.display(), &e]))?;
+            std::fs::copy(&p, &backup).map_err(|e| trf("CAN'T BACK UP {0}: {1}", &[&p.display(), &e]))?;
         }
         for i in indices { ini.set(i, &username); }
-        ini.save().map_err(|e| trf("CAN'T READ {0}: {1}", &[&p.display(), &e]))?;
+        ini.save().map_err(|e| trf("CAN'T WRITE {0}: {1}", &[&p.display(), &e]))?;
     }
     Ok(username)
 }

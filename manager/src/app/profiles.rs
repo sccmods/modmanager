@@ -373,9 +373,9 @@ impl ModManager {
                     .when(!after.is_empty(), |d| d.child(seg(after)));
                 row = row.child(div().child(tr("USERNAME")).child(field));
             } else {
-                let shown = if p.username.is_empty() { profiles::UNSET_USERNAME } else { p.username.as_str() };
+                let shown = if p.username.is_empty() { tr(profiles::DEFAULT) } else { p.username.as_str() };
                 let player = self.action_button(format!("prof-user-{i}"), format!("{}: {}", tr("USERNAME"), shown).into(), can_switch, false, cx, move |this, _, _| this.begin_username(i));
-                row = row.child(Self::tipped(SharedString::from(format!("prof-user-{i}")), tr("Your in-game name for this profile. Applies next launch."), player, cx));
+                row = row.child(Self::tipped(SharedString::from(format!("prof-user-{i}")), tr("Your in-game name for this profile. Leave empty to keep the game's name. Applies next launch."), player, cx));
             }
             let ren = self.action_button(format!("prof-ren-{i}"), tr("RENAME").into(), can_edit, false, cx, move |this, _, _| this.begin_rename(i));
             row = row.child(ren);
