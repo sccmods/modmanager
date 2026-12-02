@@ -313,7 +313,7 @@ impl ModManager {
 
     /// Serializes game/file operations, including downloads that will install files.
     pub(super) fn operation_busy(&self) -> bool {
-        self.busy || self.dl.job.is_some()
+        self.busy || self.dl.job.is_some() || self.coop.job.is_some()
     }
 
     /// Reads the game folder: mods, then fingerprint, MOD MENU, saves, and GitHub in the background
@@ -367,6 +367,9 @@ impl ModManager {
                         let comment = "; The game's src\\system folder (where Conviction_game.exe is).";
                         if let Err(e) = picker::save_setting("Game", "SystemDir", &sys.display().to_string(), comment) {
                             this.set_error(trf("CAN'T SAVE THE FOLDER: {0}", &[&e]));
+                        }
+                        if this.system_dir != sys {
+                            this.clear_coop_binding();
                         }
                         this.system_dir = sys;
                         this.start(cx);
@@ -554,6 +557,7 @@ impl ModManager {
     /// MOD MENU page.
     fn write_value(&mut self, id: usize, value: String) {
         if self.operation_busy() || self.prof.switching {
+            self.set_error(tr("LOCKED RIGHT NOW: HOVER THE LOCK TO SEE WHY"));
             return;
         }
         if !text::valid_value(&value) {
@@ -587,6 +591,7 @@ impl ModManager {
     }
 
     fn commit_edit(&mut self) {
+        self.end_slide();
         self.menu = None;
         if let Some(e) = self.edit.take() {
             self.write_value(e.idx, e.t.text().trim().to_string());

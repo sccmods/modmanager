@@ -122,6 +122,14 @@ impl ModManager {
         }
     }
 
+    /// Remove only the address this manager wrote before choosing another game folder.
+    pub(super) fn clear_coop_binding(&mut self) {
+        if let Some(ip) = self.coop.my_ip.take() {
+            zt::remove_my_ip(&self.system_dir, &ip);
+            self.store("MyIp", "");
+        }
+    }
+
     /// scc-lan-fix or our LAN mod: both bind to the address in my_ip.txt.
     fn lan_fix_installed(&self) -> bool {
         self.system_dir.join("scripts").join("ConvictionLAN.asi").exists()
@@ -210,9 +218,13 @@ impl ModManager {
         work: impl FnOnce(&Job) -> Result<T, String> + Send + 'static,
         done: impl FnOnce(&mut Self, T) + 'static,
     ) {
-        if self.coop.job.is_some() {
+        if self.operation_busy() {
             return;
         }
+        self.commit_rename();
+        self.commit_edit();
+        self.capture = None;
+        self.open_choice = None;
         let job = Job { stage: Arc::default(), done: Arc::default(), total: Arc::default(), what };
         let mine = Job { stage: job.stage.clone(), done: job.done.clone(), total: job.total.clone(), what };
         self.coop.job = Some(job);
@@ -408,7 +420,7 @@ impl ModManager {
         cx: &mut Context<Self>,
         on: impl Fn(&mut Self, &mut gpui::Window, &mut Context<Self>) + 'static,
     ) -> AnyElement {
-        let b = self.action_button(id, label.to_string(), enabled && self.coop.job.is_none(), primary, cx, on);
+        let b = self.action_button(id, label.to_string(), enabled && !self.operation_busy(), primary, cx, on);
         Self::tipped(id, tip, b, cx).into_any_element()
     }
 
