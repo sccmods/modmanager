@@ -8,12 +8,17 @@ use gpui::{div, prelude::*, px, svg, AnimationExt, Context, MouseButton, SharedS
 use super::view::*;
 use super::ModManager;
 use crate::i18n::tr;
-use crate::profiles::{self, Profile};
+use crate::profiles;
 use crate::text::TextEdit;
 
 #[derive(Default)]
 pub(super) struct Profiles {
     pub store: profiles::Store,
+    /// `store` is what profiles.json holds. Until then nothing is saved, so a file that couldn't be
+    /// read for a moment isn't written over with the defaults.
+    pub loaded: bool,
+    /// The profile whose DELETE was pressed once: a second press deletes it.
+    pub confirm_delete: Option<String>,
     pub open: bool,
     /// Profile being renamed and the text typed so far.
     pub edit: Option<(usize, TextEdit)>,
@@ -30,18 +35,33 @@ impl ModManager {
         self.dl.open = false;
         self.saves_open = false;
         self.prof.open = true;
-        self.load_profiles();
+        self.prof.confirm_delete = None;
+        // Not while a switch is being written: its result replaces the store.
+        if !self.prof.switching {
+            self.load_profiles();
+        }
     }
 
-    /// Reads the stored profiles; a damaged file was set aside, and the error says where.
+    /// Reads the stored profiles; a damaged file was set aside, and the error says where. If they
+    /// can't be read, what is shown stays and nothing can change until a read works.
     pub(super) fn load_profiles(&mut self) {
         match profiles::Store::try_load(&self.system_dir) {
-            Ok(s) => self.prof.store = s,
+            Ok(s) => {
+                self.prof.store = s;
+                self.prof.loaded = true;
+            }
             Err(e) => {
-                self.prof.store = Default::default();
+                self.prof.loaded = false;
+                self.prof.edit = None;
+                self.prof.confirm_delete = None;
                 self.set_error(e);
             }
         }
+    }
+
+    /// Whether the profiles can change now (read from disk, nothing else being written).
+    fn can_edit_profiles(&self) -> bool {
+        self.prof.loaded && !self.prof.switching && !self.operation_busy()
     }
 
     fn save_profiles(&mut self) -> bool {
@@ -54,36 +74,36 @@ impl ModManager {
         }
     }
 
-    /// Runs `job` on a copy of the profiles in the background (busy meanwhile, settings and mods
-    /// locked), then keeps the copy and calls `done` with the job's result. `job` gets `scripts\`
-    /// and what is on disk now, already stored in the active profile.
+    /// Runs `job` (`scripts\`, the system folder, a copy of the profiles) in the background (busy
+    /// meanwhile, settings and mods locked). If it worked the copy is kept; then `done` gets the
+    /// result. `job` saves the copy itself and leaves it as it was on Err.
     fn profile_job<T: Send + 'static>(
         &mut self,
         cx: &mut Context<Self>,
-        job: impl FnOnce(&std::path::Path, &mut profiles::Store) -> T + Send + 'static,
-        done: impl FnOnce(&mut Self, T, Result<(), String>) + 'static,
+        job: impl FnOnce(&std::path::Path, &std::path::Path, &mut profiles::Store) -> Result<T, String> + Send + 'static,
+        done: impl FnOnce(&mut Self, Result<T, String>) + 'static,
     ) {
         self.commit_rename();
         self.commit_edit();
         self.capture = None;
         self.open_choice = None;
+        self.prof.confirm_delete = None;
         self.busy = true;
         self.prof.switching = true;
         let (scripts, system, mut store) = (self.scripts.clone(), self.system_dir.clone(), self.prof.store.clone());
         cx.spawn(async move |this, cx| {
-            let (store, out, saved) = cx
+            let (store, out) = cx
                 .background_executor()
                 .spawn(async move {
-                    let a = store.active_index();
-                    store.profiles[a].mods = profiles::snapshot(&scripts);
-                    let out = job(&scripts, &mut store);
-                    let saved = store.save(&system);
-                    (store, out, saved)
+                    let out = job(&scripts, &system, &mut store);
+                    (store, out)
                 })
                 .await;
             this.update(cx, |this, cx| {
-                this.prof.store = store;
-                done(this, out, saved);
+                if out.is_ok() {
+                    this.prof.store = store;
+                }
+                done(this, out);
                 // Busy until the mods as they are now are shown.
                 this.prof.settle = true;
                 this.disk_gen += 1;
@@ -97,23 +117,22 @@ impl ModManager {
 
     fn use_profile(&mut self, i: usize, cx: &mut Context<Self>) {
         self.commit_rename();
-        if self.running || self.busy || i == self.prof.store.active_index() {
+        if self.running || !self.can_edit_profiles() || i >= self.prof.store.profiles.len() || i == self.prof.store.active_index() {
             return;
         }
         self.profile_job(
             cx,
-            move |scripts, store| {
-                // Only values that differ are written, only mods that differ renamed.
-                let result = profiles::apply(scripts, &store.profiles[i].mods);
-                store.active = store.profiles[i].name.clone();
-                result
-            },
-            move |this, result, saved| {
-                this.kick(format!("prof-{i}"));
-                this.kick("prof-name");
-                match (saved, result) {
-                    (Err(e), _) | (Ok(()), Err(e)) => this.set_error(e),
-                    _ => {}
+            // Only values that differ are written, only mods that differ renamed; all put back if
+            // any of it (or saving the profiles) fails.
+            move |scripts, system, store| profiles::switch(scripts, system, store, i),
+            move |this, result| match result {
+                Err(e) => this.set_error(e),
+                Ok(note) => {
+                    this.kick(format!("prof-{i}"));
+                    this.kick("prof-name");
+                    if let Some(note) = note {
+                        this.set_error(note);
+                    }
                 }
             },
         );
@@ -122,23 +141,15 @@ impl ModManager {
     /// A copy of the current setup, made active and named at once.
     fn new_profile(&mut self, cx: &mut Context<Self>) {
         self.commit_rename();
-        if self.busy {
+        if !self.can_edit_profiles() {
             return;
         }
         self.profile_job(
             cx,
-            |_, store| {
-                let name = store.new_name();
-                let a = store.active_index();
-                let mods = store.profiles[a].mods.clone();
-                let username = store.profiles[a].username.clone();
-                store.profiles.push(Profile { name: name.clone(), username, mods });
-                store.active = name.clone();
-                name
-            },
-            |this, name, saved| match saved {
+            profiles::copy_active,
+            |this, result| match result {
                 Err(e) => this.set_error(e),
-                Ok(()) => {
+                Ok(name) => {
                     let i = this.prof.store.profiles.len() - 1;
                     this.kick(format!("prof-{i}"));
                     this.kick("prof-name");
@@ -151,20 +162,30 @@ impl ModManager {
         );
     }
 
+    /// The first press asks (DELETE again or CANCEL), the second deletes.
     fn delete_profile(&mut self, i: usize) {
+        let asked = self.prof.confirm_delete.take();
         self.commit_rename();
-        if self.prof.switching || i == self.prof.store.active_index() || self.prof.store.profiles.len() < 2 {
+        if !self.can_edit_profiles() || i >= self.prof.store.profiles.len() || i == self.prof.store.active_index() || self.prof.store.profiles.len() < 2 {
             return;
         }
-        self.prof.store.profiles.remove(i);
-        self.save_profiles();
+        let name = self.prof.store.profiles[i].name.clone();
+        if asked.as_deref() != Some(name.as_str()) {
+            self.prof.confirm_delete = Some(name);
+            return;
+        }
+        let gone = self.prof.store.profiles.remove(i);
+        if !self.save_profiles() {
+            self.prof.store.profiles.insert(i, gone);
+        }
     }
 
     fn begin_rename(&mut self, i: usize) {
-        if self.prof.switching {
+        if !self.can_edit_profiles() || i >= self.prof.store.profiles.len() {
             return;
         }
         self.commit_rename();
+        self.prof.confirm_delete = None;
         let mut t = TextEdit::new(&self.prof.store.profiles[i].name);
         t.select_all();
         self.prof.edit = Some((i, t));
@@ -172,8 +193,10 @@ impl ModManager {
     }
 
     fn begin_username(&mut self, i: usize) {
-        if self.running || self.busy || self.prof.switching { return; }
+        if self.running || !self.can_edit_profiles() || i >= self.prof.store.profiles.len() { return; }
         self.commit_rename();
+        self.prof.confirm_delete = None;
+        // The stored name, empty if none: opening and leaving the field doesn't choose one.
         let mut t = TextEdit::new(&self.prof.store.profiles[i].username);
         t.select_all();
         self.prof.edit = Some((i, t));
@@ -183,6 +206,10 @@ impl ModManager {
     /// Keeps the typed name if it can be used.
     pub(super) fn commit_rename(&mut self) {
         let Some((i, t)) = self.prof.edit.take() else { return };
+        if !self.prof.loaded || i >= self.prof.store.profiles.len() {
+            self.prof.edit_username = false;
+            return;
+        }
         if self.prof.edit_username {
             self.prof.edit_username = false;
             let old = self.prof.store.profiles[i].username.clone();
@@ -199,11 +226,15 @@ impl ModManager {
             self.set_error(why);
             return;
         }
-        if self.prof.store.active == old {
+        let active = self.prof.store.active.clone();
+        if active == old {
             self.prof.store.active = name.clone();
         }
         self.prof.store.profiles[i].name = name;
-        self.save_profiles();
+        if !self.save_profiles() {
+            self.prof.store.profiles[i].name = old;
+            self.prof.store.active = active;
+        }
     }
 
     /// Keys while renaming. True if used.
@@ -290,7 +321,8 @@ impl ModManager {
         let (outer, mut panel) = self.page("profiles", cx);
         let s = &self.prof.store;
         let active = s.active_index();
-        let can_switch = !self.running && !self.busy;
+        let can_edit = self.can_edit_profiles();
+        let can_switch = !self.running && can_edit;
         for (i, p) in s.profiles.iter().enumerate() {
             let is_active = i == active;
             let name: gpui::AnyElement = match self.prof.edit.as_ref().filter(|(j, _)| *j == i && !self.prof.edit_username) {
@@ -341,18 +373,25 @@ impl ModManager {
                     .when(!after.is_empty(), |d| d.child(seg(after)));
                 row = row.child(div().child(tr("USERNAME")).child(field));
             } else {
-                let player = self.action_button(format!("prof-user-{i}"), format!("{}: {}", tr("USERNAME"), p.username).into(), can_switch, false, cx, move |this, _, _| this.begin_username(i));
+                let shown = if p.username.is_empty() { profiles::UNSET_USERNAME } else { p.username.as_str() };
+                let player = self.action_button(format!("prof-user-{i}"), format!("{}: {}", tr("USERNAME"), shown).into(), can_switch, false, cx, move |this, _, _| this.begin_username(i));
                 row = row.child(Self::tipped(SharedString::from(format!("prof-user-{i}")), tr("Your in-game name for this profile. Applies next launch."), player, cx));
             }
-            let ren = self.action_button(format!("prof-ren-{i}"), tr("RENAME").into(), true, false, cx, move |this, _, _| this.begin_rename(i));
+            let ren = self.action_button(format!("prof-ren-{i}"), tr("RENAME").into(), can_edit, false, cx, move |this, _, _| this.begin_rename(i));
             row = row.child(ren);
             if !is_active {
-                let del = self.action_button(format!("prof-del-{i}"), tr("DELETE").into(), true, false, cx, move |this, _, _| this.delete_profile(i));
+                // Asked once: DELETE (highlighted) deletes, CANCEL keeps it.
+                let asked = self.prof.confirm_delete.as_deref() == Some(p.name.as_str());
+                let del = self.action_button(format!("prof-del-{i}"), tr("DELETE").into(), can_edit, asked, cx, move |this, _, _| this.delete_profile(i));
                 row = row.child(del);
+                if asked {
+                    let keep = self.action_button(format!("prof-keep-{i}"), tr("CANCEL").into(), true, false, cx, |this, _, _| this.prof.confirm_delete = None);
+                    row = row.child(keep);
+                }
             }
             panel = panel.child(row);
         }
-        let new = self.action_button("prof-new", tr("NEW PROFILE").into(), true, true, cx, |this, _, cx| this.new_profile(cx));
+        let new = self.action_button("prof-new", tr("NEW PROFILE").into(), can_edit, true, cx, |this, _, cx| this.new_profile(cx));
         let new = Self::tipped("prof-new", tr("A copy of your current mods and settings, made the active profile."), new, cx);
         panel = panel.child(div().mt(px(10.)).flex().child(new));
         outer.child(panel.child(div().h(px(24.)).flex_shrink_0()))

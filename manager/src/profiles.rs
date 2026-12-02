@@ -15,7 +15,11 @@ use crate::mods;
 pub const DEFAULT: &str = crate::i18n::mark("DEFAULT");
 pub const MAX_NAME: usize = 24;
 
-/// Display names only: never used as a path, command, or account identifier.
+/// Shown for a profile with no username of its own (the game's own name is left alone then).
+pub const UNSET_USERNAME: &str = "Player";
+
+/// Display names only: never used as a path, command, or account identifier. Empty means the
+/// profile has none, so the name already in the game's settings is kept.
 pub fn sanitize_username(value: &str) -> String {
     let mut out = String::new();
     for c in value.chars() {
@@ -26,11 +30,8 @@ pub fn sanitize_username(value: &str) -> String {
             out.push(c);
         }
     }
-    let out = out.trim_end();
-    if out.is_empty() { "Player".into() } else { out.into() }
+    out.trim_end().into()
 }
-
-fn default_username() -> String { "Player".into() }
 
 fn read_username<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     String::deserialize(d).map(|s| sanitize_username(&s))
@@ -47,7 +48,8 @@ pub struct ModState {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Profile {
     pub name: String,
-    #[serde(default = "default_username", deserialize_with = "read_username")]
+    /// Empty: none chosen, the game keeps the name it has.
+    #[serde(default, deserialize_with = "read_username")]
     pub username: String,
     /// Mod file stem -> its state. Empty until the profile is first left.
     #[serde(default)]
@@ -62,7 +64,7 @@ pub struct Store {
 
 impl Default for Store {
     fn default() -> Self {
-        Store { active: DEFAULT.into(), profiles: vec![Profile { name: DEFAULT.into(), username: default_username(), mods: BTreeMap::new() }] }
+        Store { active: DEFAULT.into(), profiles: vec![Profile { name: DEFAULT.into(), username: String::new(), mods: BTreeMap::new() }] }
     }
 }
 
@@ -71,10 +73,14 @@ fn path(system: &Path) -> PathBuf {
 }
 
 /// Applies the selected display name to the game's existing player settings. Does not
-/// change account identifiers, save locations, or the remote co-op player's name.
+/// change account identifiers, save locations, or the remote co-op player's name. Empty (and
+/// nothing written) when the active profile has no username of its own.
 pub fn prepare_player(system: &Path, user_ini: Option<&Path>) -> Result<String, String> {
     let store = Store::try_load(system)?;
     let username = sanitize_username(&store.profiles[store.active_index()].username);
+    if username.is_empty() {
+        return Ok(username);
+    }
     let mut paths = vec![system.join("ConvictionUser.ini"), system.join("ConvictionUserPC.ini")];
     if let Some(p) = user_ini { if !paths.iter().any(|q| q == p) { paths.push(p.to_path_buf()); } }
     for p in paths {
@@ -192,51 +198,113 @@ impl Store {
     }
 }
 
-/// What the mods in `scripts` are set to now.
-pub fn snapshot(scripts: &Path) -> BTreeMap<String, ModState> {
-    mods::scan(scripts)
-        .into_iter()
-        .map(|m| {
-            let values = m
-                .ini
-                .as_ref()
-                .and_then(|p| IniFile::load(p).ok())
-                .map(|f| f.entries.into_iter().map(|e| (e.section, e.key, e.value)).collect())
-                .unwrap_or_default();
-            (m.name, ModState { on: m.enabled, values })
-        })
-        .collect()
+/// An INI that will never read as text (UTF-16, too big) or is gone: nothing can be read from or
+/// written to it, but nothing is lost either.
+fn unusable(e: &std::io::Error) -> bool {
+    matches!(e.kind(), std::io::ErrorKind::InvalidData | std::io::ErrorKind::NotFound)
+}
+
+/// What the mods in `scripts` are set to now. A mod whose INI can't be read as text keeps its
+/// values from `previous` (what the profile had stored). Err if an INI can't be read right now
+/// (locked, no access), so a profile is never stored with its values missing.
+pub fn snapshot(scripts: &Path, previous: &BTreeMap<String, ModState>) -> Result<BTreeMap<String, ModState>, String> {
+    let mut out = BTreeMap::new();
+    for m in mods::scan(scripts) {
+        let values = match &m.ini {
+            None => Vec::new(),
+            Some(p) => match IniFile::load(p) {
+                Ok(f) => f.entries.into_iter().map(|e| (e.section, e.key, e.value)).collect(),
+                Err(e) if unusable(&e) => previous.get(&m.name).map(|s| s.values.clone()).unwrap_or_default(),
+                Err(e) => return Err(trf("CAN'T READ {0}: {1}", &[&p.display(), &e])),
+            },
+        };
+        out.insert(m.name, ModState { on: m.enabled, values });
+    }
+    Ok(out)
 }
 
 /// Puts `want` on disk: writes the values that differ and switches mods on or off. Mods that
-/// aren't in `want` (installed since) are left as they are. Values that can't go in an INI are
-/// left out (Err counts them, after everything else is done).
-pub fn apply(scripts: &Path, want: &BTreeMap<String, ModState>) -> Result<(), String> {
+/// aren't in `want` (installed since) are left as they are. Ok: how many values were left out as
+/// they can't go in an INI (see `left_out`). Err: what couldn't be read, written or switched,
+/// after everything else is done.
+pub fn apply(scripts: &Path, want: &BTreeMap<String, ModState>) -> Result<usize, String> {
     let (mut failed, mut skipped) = (Vec::new(), 0);
     for mut m in mods::scan(scripts) {
         let Some(s) = want.get(&m.name) else { continue };
         if let Some(p) = m.ini.clone() {
-            if let Ok(mut f) = IniFile::load(&p) {
-                let (changed, bad) = set_values(&mut f, &s.values);
-                skipped += bad;
-                if changed && f.save().is_err() {
-                    failed.push(m.title.clone());
+            match IniFile::load(&p) {
+                Ok(mut f) => {
+                    let (changed, bad) = set_values(&mut f, &s.values);
+                    skipped += bad;
+                    if changed {
+                        if let Err(e) = f.save() {
+                            failed.push(trf("CAN'T WRITE {0}: {1}", &[&p.display(), &e]));
+                            continue;
+                        }
+                    }
+                }
+                Err(e) if unusable(&e) => skipped += s.values.len(),
+                Err(e) => {
+                    failed.push(trf("CAN'T READ {0}: {1}", &[&p.display(), &e]));
                     continue;
                 }
             }
         }
         if m.enabled != s.on && m.set_enabled(s.on).is_err() {
-            failed.push(m.title.clone());
+            failed.push(trf("COULDN'T SWITCH {0}", &[&m.title]));
         }
     }
-    let mut notes = Vec::new();
-    if !failed.is_empty() {
-        notes.push(trf("COULDN'T SWITCH {0}", &[&failed.join(", ")]));
+    if failed.is_empty() { Ok(skipped) } else { Err(failed.join(" · ")) }
+}
+
+/// The note for `apply`'s count of values left out, if there were any.
+pub fn left_out(skipped: usize) -> Option<String> {
+    (skipped > 0).then(|| trf("{0} VALUES LEFT OUT: THEY CAN'T GO IN AN INI", &[&skipped]))
+}
+
+/// After a change failed with `why`: puts `before` back on disk. The error, plus what couldn't be
+/// put back.
+fn undo(scripts: &Path, before: &BTreeMap<String, ModState>, why: String) -> String {
+    match apply(scripts, before) {
+        Ok(_) => why,
+        Err(e) => format!("{why} · {e}"),
     }
-    if skipped > 0 {
-        notes.push(trf("{0} VALUES LEFT OUT: THEY CAN'T GO IN AN INI", &[&skipped]));
+}
+
+/// Stores what is on disk in the active profile, puts profile `to` on disk, makes it active and
+/// saves the profiles. Ok: a note on values left out, if any. On Err `store` is as it was and the
+/// mods are put back as they were (the error also says what couldn't be).
+pub fn switch(scripts: &Path, system: &Path, store: &mut Store, to: usize) -> Result<Option<String>, String> {
+    let mut next = store.clone();
+    let a = next.active_index();
+    let before = snapshot(scripts, &next.profiles[a].mods)?;
+    next.profiles[a].mods = before.clone();
+    let skipped = match apply(scripts, &next.profiles[to].mods) {
+        Ok(n) => n,
+        Err(e) => return Err(undo(scripts, &before, e)),
+    };
+    next.active = next.profiles[to].name.clone();
+    if let Err(e) = next.save(system) {
+        return Err(undo(scripts, &before, e));
     }
-    if notes.is_empty() { Ok(()) } else { Err(notes.join(" · ")) }
+    *store = next;
+    Ok(left_out(skipped))
+}
+
+/// A new profile with what is on disk now (stored in the active one too), made active and saved.
+/// Ok: its name. On Err `store` is as it was.
+pub fn copy_active(scripts: &Path, system: &Path, store: &mut Store) -> Result<String, String> {
+    let mut next = store.clone();
+    let a = next.active_index();
+    let now = snapshot(scripts, &next.profiles[a].mods)?;
+    next.profiles[a].mods = now.clone();
+    let name = next.new_name();
+    let username = next.profiles[a].username.clone();
+    next.profiles.push(Profile { name: name.clone(), username, mods: now });
+    next.active = name.clone();
+    next.save(system)?;
+    *store = next;
+    Ok(name)
 }
 
 /// Sets each (section, key, value), matched by occurrence. Returns whether anything changed and
@@ -275,24 +343,26 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("ConvictionA.asi"), b"").unwrap();
         std::fs::write(dir.join("ConvictionA.ini"), "[S]\r\n; tip\r\nX=1\r\nY=2\r\n").unwrap();
-        let first = snapshot(&dir);
+        let first = snapshot(&dir, &BTreeMap::new()).unwrap();
         assert!(first["ConvictionA"].on);
 
         // Change everything, plus a key a mod update adds.
         std::fs::write(dir.join("ConvictionA.ini"), "[S]\r\n; tip\r\nX=5\r\nY=2\r\nZ=9\r\n").unwrap();
         std::fs::rename(dir.join("ConvictionA.asi"), dir.join("ConvictionA.asi.disabled")).unwrap();
-        assert!(!snapshot(&dir)["ConvictionA"].on);
+        assert!(!snapshot(&dir, &BTreeMap::new()).unwrap()["ConvictionA"].on);
 
-        apply(&dir, &first).unwrap();
+        assert_eq!(apply(&dir, &first), Ok(0));
         assert!(dir.join("ConvictionA.asi").is_file());
         assert_eq!(std::fs::read_to_string(dir.join("ConvictionA.ini")).unwrap(), "[S]\r\n; tip\r\nX=1\r\nY=2\r\nZ=9\r\n");
 
-        // A bad value is left out, the rest still goes on, and Err says how many.
+        // A bad value is left out, the rest still goes on, and the count is a note, not a failure.
         let mut bad = first.clone();
         let vals = &mut bad.get_mut("ConvictionA").unwrap().values;
         vals[0].2 = "3\nW=4".into();
         vals[1].2 = "8".into();
-        assert_eq!(apply(&dir, &bad), Err("1 VALUES LEFT OUT: THEY CAN'T GO IN AN INI".into()));
+        assert_eq!(apply(&dir, &bad), Ok(1));
+        assert_eq!(left_out(1), Some("1 VALUES LEFT OUT: THEY CAN'T GO IN AN INI".into()));
+        assert_eq!(left_out(0), None);
         assert_eq!(std::fs::read_to_string(dir.join("ConvictionA.ini")).unwrap(), "[S]\r\n; tip\r\nX=1\r\nY=8\r\nZ=9\r\n");
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -365,7 +435,7 @@ mod tests {
     fn names() {
         let mut s = Store::default();
         assert_eq!(s.new_name(), "PROFILE 2");
-        s.profiles.push(Profile { name: "PROFILE 2".into(), username: default_username(), mods: BTreeMap::new() });
+        s.profiles.push(Profile { name: "PROFILE 2".into(), username: String::new(), mods: BTreeMap::new() });
         assert_eq!(s.new_name(), "PROFILE 3");
         assert!(s.bad_name(1, "default").is_some());
         assert!(s.bad_name(0, "Default").is_none());
@@ -376,14 +446,17 @@ mod tests {
     fn usernames_are_bounded_and_cannot_inject_ini_or_paths() {
         for raw in ["", "../\\:\r\n", "\u{202e}\u{1f600}", "a\r\n[Evil]\nX=1", "  Sam   Fisher  ", &"a".repeat(200)] {
             let clean = sanitize_username(raw);
-            assert!(!clean.is_empty() && clean.len() <= MAX_NAME);
+            assert!(clean.len() <= MAX_NAME);
             assert!(clean.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '-')));
             assert_eq!(clean, sanitize_username(&clean));
         }
         assert_eq!(sanitize_username("  Sam   Fisher  "), "Sam Fisher");
-        assert_eq!(sanitize_username("\r\n/\\"), "Player");
+        // Nothing usable: no username, so the game's own name is kept.
+        assert_eq!(sanitize_username("\r\n/\\"), "");
+        assert_eq!(sanitize_username(""), "");
         let old = parse(br#"{"active":"DEFAULT","profiles":[{"name":"DEFAULT"}]}"#).unwrap();
-        assert_eq!(old.profiles[0].username, "Player");
+        assert_eq!(old.profiles[0].username, "");
+        assert_eq!(Store::default().profiles[0].username, "");
         let hostile = parse(br#"{"active":"DEFAULT","profiles":[{"name":"DEFAULT","username":"Sam\n[Bad]\\/"}]}"#).unwrap();
         assert_eq!(hostile.profiles[0].username, "SamBad");
     }
@@ -410,5 +483,127 @@ mod tests {
         assert_eq!(std::fs::read(user.with_extension("ini.username-original")).unwrap(), original);
         assert!(!sys.join("Archer").exists());
         std::fs::remove_dir_all(&sys).unwrap();
+    }
+
+    /// A fresh `<temp>\sccmm-<name>-<pid>` with an empty state folder and `scripts\`.
+    fn scratch(name: &str) -> (PathBuf, PathBuf) {
+        let sys = std::env::temp_dir().join(format!("sccmm-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&sys);
+        std::fs::create_dir_all(sys.join(crate::install::STATE_DIR)).unwrap();
+        let scripts = sys.join("scripts");
+        std::fs::create_dir_all(&scripts).unwrap();
+        (sys, scripts)
+    }
+
+    /// Opens `p` so nothing else can read, write, rename or delete it until dropped.
+    fn lock(p: &Path) -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().read(true).share_mode(0).open(p).unwrap()
+    }
+
+    #[test]
+    fn unset_username_keeps_the_games_name() {
+        let (sys, _) = scratch("prof-unset-name");
+        let user = sys.join("ConvictionUserPC.ini");
+        let original = b"[DefaultPlayer]\r\nName=Fisher\r\n";
+        std::fs::write(&user, original).unwrap();
+        // A store from before usernames existed, saved again: still no username.
+        std::fs::write(path(&sys), br#"{"active":"DEFAULT","profiles":[{"name":"DEFAULT"}]}"#).unwrap();
+        Store::try_load(&sys).unwrap().save(&sys).unwrap();
+        assert!(!std::fs::read_to_string(path(&sys)).unwrap().contains("Player"));
+        assert_eq!(prepare_player(&sys, Some(&user)).unwrap(), "");
+        assert_eq!(std::fs::read(&user).unwrap(), original);
+        assert!(!user.with_extension("ini.username-original").exists());
+        std::fs::remove_dir_all(&sys).ok();
+    }
+
+    #[test]
+    fn unreadable_ini_stops_the_switch_and_loses_nothing() {
+        let (sys, scripts) = scratch("prof-locked");
+        std::fs::write(scripts.join("ConvictionA.asi"), b"").unwrap();
+        std::fs::write(scripts.join("ConvictionA.ini"), "[S]\r\nX=1\r\n").unwrap();
+        std::fs::write(scripts.join("ConvictionB.asi"), b"").unwrap();
+        std::fs::write(scripts.join("ConvictionB.ini"), "[S]\r\nY=1\r\n").unwrap();
+        let mut store = Store::default();
+        let mut other = snapshot(&scripts, &BTreeMap::new()).unwrap();
+        other.get_mut("ConvictionA").unwrap().on = false;
+        other.get_mut("ConvictionB").unwrap().values[0].2 = "2".into();
+        store.profiles.push(Profile { name: "OTHER".into(), username: String::new(), mods: other });
+        store.save(&sys).unwrap();
+        let saved = std::fs::read(path(&sys)).unwrap();
+
+        // B's INI can't be read now: no snapshot, no switch, nothing on disk or stored changes.
+        let held = lock(&scripts.join("ConvictionB.ini"));
+        assert!(snapshot(&scripts, &BTreeMap::new()).unwrap_err().contains("ConvictionB.ini"));
+        let before = store.profiles.clone();
+        assert!(switch(&scripts, &sys, &mut store, 1).is_err());
+        drop(held);
+        assert_eq!(store.active, DEFAULT);
+        assert_eq!(store.profiles.iter().map(|p| &p.mods).collect::<Vec<_>>(), before.iter().map(|p| &p.mods).collect::<Vec<_>>());
+        assert!(scripts.join("ConvictionA.asi").is_file());
+        assert_eq!(std::fs::read_to_string(scripts.join("ConvictionB.ini")).unwrap(), "[S]\r\nY=1\r\n");
+        assert_eq!(std::fs::read(path(&sys)).unwrap(), saved);
+        assert!(copy_active(&scripts, &sys, &mut store).is_ok());
+        std::fs::remove_dir_all(&sys).ok();
+    }
+
+    #[test]
+    fn ini_that_never_reads_keeps_its_stored_values() {
+        let (_sys, scripts) = scratch("prof-utf16");
+        std::fs::write(scripts.join("ConvictionW.asi"), b"").unwrap();
+        std::fs::write(scripts.join("ConvictionW.ini"), b"\xFF\xFE[\0S\0]\0").unwrap();
+        let stored = ModState { on: true, values: vec![("S".into(), "K".into(), "7".into())] };
+        let prev = BTreeMap::from([("ConvictionW".to_string(), stored.clone())]);
+        assert_eq!(snapshot(&scripts, &prev).unwrap()["ConvictionW"], stored);
+        // Nothing can be written there: counted as left out, the switch still goes ahead.
+        assert_eq!(apply(&scripts, &prev), Ok(1));
+        std::fs::remove_dir_all(&_sys).ok();
+    }
+
+    #[test]
+    fn failed_switch_puts_the_mods_back() {
+        let (sys, scripts) = scratch("prof-rollback");
+        std::fs::write(scripts.join("ConvictionA.asi"), b"").unwrap();
+        std::fs::write(scripts.join("ConvictionA.ini"), "[S]\r\nX=1\r\n").unwrap();
+        std::fs::write(scripts.join("ConvictionB.asi"), b"").unwrap();
+        std::fs::write(scripts.join("ConvictionB.ini"), "[S]\r\nY=1\r\n").unwrap();
+        let mut store = Store::default();
+        let mut other = snapshot(&scripts, &BTreeMap::new()).unwrap();
+        other.get_mut("ConvictionA").unwrap().values[0].2 = "5".into();
+        other.get_mut("ConvictionB").unwrap().on = false;
+        store.profiles.push(Profile { name: "OTHER".into(), username: String::new(), mods: other });
+        store.save(&sys).unwrap();
+        let saved = std::fs::read(path(&sys)).unwrap();
+        let unchanged = |store: &Store| {
+            assert_eq!(store.active, DEFAULT);
+            assert!(store.profiles[0].mods.is_empty());
+            assert_eq!(std::fs::read_to_string(scripts.join("ConvictionA.ini")).unwrap(), "[S]\r\nX=1\r\n");
+            assert!(scripts.join("ConvictionB.asi").is_file());
+            assert_eq!(std::fs::read(path(&sys)).unwrap(), saved);
+        };
+
+        // B can't be switched off: A's new value is taken back off.
+        let held = lock(&scripts.join("ConvictionB.asi"));
+        let e = switch(&scripts, &sys, &mut store, 1).unwrap_err();
+        drop(held);
+        assert!(e.contains("COULDN'T SWITCH"), "{e}");
+        unchanged(&store);
+
+        // The profiles can't be saved: everything applied is taken back.
+        let held = lock(&path(&sys));
+        assert!(switch(&scripts, &sys, &mut store, 1).is_err());
+        assert!(copy_active(&scripts, &sys, &mut store).is_err());
+        drop(held);
+        assert_eq!(store.profiles.len(), 2);
+        unchanged(&store);
+
+        // And with nothing in the way it goes through, the old profile keeping what was on disk.
+        assert_eq!(switch(&scripts, &sys, &mut store, 1), Ok(None));
+        assert_eq!(store.active, "OTHER");
+        assert_eq!(store.profiles[0].mods["ConvictionA"].values[0].2, "1");
+        assert_eq!(std::fs::read_to_string(scripts.join("ConvictionA.ini")).unwrap(), "[S]\r\nX=5\r\n");
+        assert!(scripts.join("ConvictionB.asi.disabled").is_file());
+        assert_eq!(Store::try_load(&sys).unwrap().active, "OTHER");
+        std::fs::remove_dir_all(&sys).ok();
     }
 }
