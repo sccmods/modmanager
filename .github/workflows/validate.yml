@@ -1,0 +1,52 @@
+name: validate
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Mod sources
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.SCCMODS_TOKEN }}
+        run: |
+          if [ -n "$GH_TOKEN" ]; then gh auth setup-git; fi
+          grep -v '^#' repos.txt | while read -r folder repo; do
+            [ -z "$folder" ] || git clone -q --depth 1 "https://github.com/$repo.git" "mods/$folder"
+          done
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            manager/target
+          key: validate-${{ runner.os }}-${{ hashFiles('manager/Cargo.lock') }}
+
+      - name: Manager tests and build
+        shell: cmd
+        run: |
+          cargo test --locked --manifest-path manager\Cargo.toml || exit /b 1
+          cargo build --release --locked --manifest-path manager\Cargo.toml || exit /b 1
+          copy /y manager\target\release\check-ini.exe tools\ || exit /b 1
+
+      - name: Audit settings and build mods
+        shell: cmd
+        run: |
+          python tools\audit-mods.py || exit /b 1
+          call build.bat || exit /b 1
+          tools\check-ini.exe --manifest out\release\mods.json out\scripts repos.txt || exit /b 1
+
+      - name: Offline co-op tests
+        shell: cmd
+        run: call mods\Sync\test\run.bat

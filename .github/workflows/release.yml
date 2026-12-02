@@ -45,10 +45,21 @@ jobs:
             manager/target
           key: cargo-${{ hashFiles('manager/Cargo.lock') }}
 
+      - name: Check release version
+        shell: pwsh
+        run: |
+          $metadata = cargo metadata --no-deps --format-version 1 --manifest-path manager/Cargo.toml | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = ($metadata.packages | Where-Object name -eq 'sccmodmanager').version
+          if ($env:TAG -cne "v$version") {
+            throw "Release tag $env:TAG must match manager/Cargo.toml version v$version so the updater can recognize the installed version."
+          }
+
       - name: Manager
         shell: cmd
         run: |
-          cargo build --release --manifest-path manager\Cargo.toml || exit /b 1
+          cargo test --locked --manifest-path manager\Cargo.toml || exit /b 1
+          cargo build --release --locked --manifest-path manager\Cargo.toml || exit /b 1
           if not exist tools mkdir tools
           copy /y manager\target\release\check-ini.exe tools\ || exit /b 1
 
@@ -59,6 +70,10 @@ jobs:
       - name: Mods
         shell: cmd
         run: call build.bat
+
+      - name: Offline co-op tests
+        shell: cmd
+        run: call mods\Sync\test\run.bat
 
       - name: Package
         shell: cmd

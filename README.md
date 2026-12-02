@@ -39,7 +39,8 @@ Updates show up on the **+** row. **UPDATE ALL** keeps your settings and leaves 
 
 **PROFILES** also keeps a **USERNAME** for each mod setup. Click it to edit; Enter saves,
 Escape cancels. Usernames are limited to 24 ASCII letters, digits, spaces, `_` and `-`;
-other characters are removed, repeated spaces collapse, and an empty name becomes `Player`.
+other characters are removed and repeated spaces collapse. Leave it empty to keep the name
+already in your game settings; existing profiles without a username also keep that name.
 The selected name is applied to the game's `[DefaultPlayer] Name` at the next PLAY or
 RESTART, preserving the original settings as `.ini.username-original`. It does not rename
 your Ubisoft account or move your saves. Ubisoft services may still use the account's name.
@@ -68,6 +69,8 @@ During a match, settings that must match are locked, and the guest uses the host
 Before every play, install, update or removal, your saves and game settings are copied to a backup
 when they have changed (the newest 20 are kept). To restore: **+ → SAVES → RESTORE**.
 Close Ubisoft Connect first so its cloud sync doesn't overwrite the restore.
+The manager verifies a backup's recorded contents before restoring it. A damaged backup is
+left alone, and the current saves stay in place.
 
 ## 4 GB memory
 
@@ -202,5 +205,29 @@ notes\               reverse-engineering notes: start at notes\README.md
   presets (format at the top of `manager\src\schema.rs`). `build.bat` refuses INIs without them.
   Mods export `ConvictionReload` to apply changes live.
 - **Release:** push a tag `vX.Y.Z`; the workflow builds and publishes what the manager downloads.
+  The tag must match the version in `manager/Cargo.toml`; update `manager/Cargo.lock` with it.
+
+### Validate locally
+
+Run these from the manager checkout; they build into `out\` without installing mods or starting the game:
+
+```powershell
+cargo test --locked --manifest-path manager/Cargo.toml
+cargo build --release --locked --manifest-path manager/Cargo.toml
+Copy-Item manager/target/release/check-ini.exe tools/check-ini.exe
+python tools/audit-mods.py
+.\build.bat
+.\mods\Sync\test\run.bat
+.\tools\check-ini.exe --manifest out/release/mods.json out/scripts repos.txt
+```
+
+The **validate** workflow runs these checks for pull requests and manual runs with read-only
+repository permissions. It does not publish a release. The release workflow also runs manager
+and offline co-op tests before packaging.
+
+Offline tests cover settings, file recovery and compatibility logic. Before a production
+release, test the manager's main flows on a clean Windows account and co-op with two PCs,
+including lobby entry, restart-only settings, disconnect and reconnect. Those checks need
+the actual game and are not covered by the offline suite.
 
 Exe addresses are absolute (image base 0x400000); LeadD3DRender addresses are RVAs (it is relocated).
