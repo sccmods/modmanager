@@ -54,7 +54,7 @@ fn setting(f: &Option<IniFile>, key: &str) -> Option<String> {
     f.as_ref()?.get("Coop", key).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string)
 }
 
-fn store(key: &str, value: &str) {
+fn store(key: &str, value: &str) -> Result<(), String> {
     let comment = match key {
         "Open" => "; PLAY WITH A FRIEND card unfolded (1) or folded (0).",
         "Firewall" => "; Game folder the co-op firewall rules were made for.",
@@ -62,7 +62,7 @@ fn store(key: &str, value: &str) {
         "Joined" => "; The friend's network you joined.",
         _ => "; Address last written to my_ip.txt (removed again when you leave).",
     };
-    let _ = save_setting("Coop", key, value, comment);
+    save_setting("Coop", key, value, comment)
 }
 
 impl Coop {
@@ -114,6 +114,14 @@ fn status_text(s: &str) -> (&'static str, u32) {
 }
 
 impl ModManager {
+    /// Keeps a [Coop] setting in SCCModManager.ini, saying so if it can't (it would be lost on
+    /// the next start). Call after setting the status, which would hide the error.
+    fn store(&mut self, key: &str, value: &str) {
+        if let Err(e) = store(key, value) {
+            self.set_error(trf("CAN'T SAVE THE SETTING: {0}", &[&e]));
+        }
+    }
+
     /// scc-lan-fix or our LAN mod: both bind to the address in my_ip.txt.
     fn lan_fix_installed(&self) -> bool {
         self.system_dir.join("scripts").join("ConvictionLAN.asi").exists()
@@ -176,7 +184,7 @@ impl ModManager {
             if c.snap.is_some() && c.err.is_none() && c.active().is_none() {
                 if let Some(old) = self.coop.my_ip.take() {
                     zt::remove_my_ip(&self.system_dir, &old);
-                    store("MyIp", "");
+                    self.store("MyIp", "");
                 }
             }
             return;
@@ -187,7 +195,7 @@ impl ModManager {
         match zt::write_my_ip(&self.system_dir, &ip) {
             Ok(_) if self.coop.my_ip.as_deref() != Some(&ip) => {
                 self.coop.my_ip = Some(ip.clone());
-                store("MyIp", &ip);
+                self.store("MyIp", &ip);
             }
             Ok(_) => {}
             Err(e) => self.set_error(e),
@@ -235,20 +243,19 @@ impl ModManager {
         .detach();
     }
 
-    fn system_text(&self) -> String {
-        self.system_dir.to_string_lossy().to_string()
-    }
-
-    fn setup_done(&mut self) {
-        let s = self.system_text();
-        store("Firewall", &s);
-        self.coop.firewall_for = s;
+    /// Firewall rules were made for `system`: the folder the setup ran for, which the game
+    /// folder may no longer be (it can be changed while the setup waits).
+    fn setup_done(&mut self, system: &Path) {
+        let s = system.to_string_lossy().to_string();
+        self.coop.firewall_for = s.clone();
         self.coop.token = Api::local().is_some();
         self.coop.err = None;
+        self.store("Firewall", &s);
     }
 
     fn install_zerotier(&mut self, cx: &mut Context<Self>) {
         let system = self.system_dir.clone();
+        let done_for = system.clone();
         self.coop_job("", cx, move |j| {
             let msi = zt::download_installer(&mut |d, t| {
                 j.done.store(d, Ordering::Relaxed);
@@ -257,17 +264,18 @@ impl ModManager {
             })?;
             j.stage.store(STAGE_PROMPT, Ordering::Relaxed);
             zt::run_setup(&system, Some(&msi))
-        }, |this, _| {
-            this.setup_done();
+        }, move |this, _| {
             this.set_status(tr("ZEROTIER INSTALLED"));
+            this.setup_done(&done_for);
         });
     }
 
     fn finish_setup(&mut self, cx: &mut Context<Self>) {
         let system = self.system_dir.clone();
-        self.coop_job(tr("WAITING FOR THE WINDOWS PROMPT..."), cx, move |_| zt::run_setup(&system, None), |this, _| {
-            this.setup_done();
+        let done_for = system.clone();
+        self.coop_job(tr("WAITING FOR THE WINDOWS PROMPT..."), cx, move |_| zt::run_setup(&system, None), move |this, _| {
             this.set_status(tr("CO-OP SETUP DONE"));
+            this.setup_done(&done_for);
         });
     }
 
@@ -288,12 +296,12 @@ impl ModManager {
             api.join(&id).map_err(|e| e.text())?;
             Ok(id)
         }, |this, id| {
-            store("Hosted", &id);
+            this.set_status(tr("HOSTING: SEND YOUR FRIEND THE NETWORK ID"));
+            this.store("Hosted", &id);
             if this.coop.joined.take().is_some() {
-                store("Joined", "");
+                this.store("Joined", "");
             }
             this.coop.hosted = Some(id);
-            this.set_status(tr("HOSTING: SEND YOUR FRIEND THE NETWORK ID"));
         });
     }
 
@@ -313,30 +321,32 @@ impl ModManager {
             api.join(&id).map_err(|e| e.text())?;
             Ok(id)
         }, |this, id| {
-            store("Joined", &id);
+            this.set_status(tr("JOINED: WAIT FOR CONNECTED"));
+            this.store("Joined", &id);
             this.coop.joined = Some(id);
             this.coop.paste = None;
-            this.set_status(tr("JOINED: WAIT FOR CONNECTED"));
         });
     }
 
     fn leave(&mut self, cx: &mut Context<Self>) {
         let Some((host, n)) = self.coop.active() else { return };
         let (id, left) = (n.id.clone(), n.id.clone());
+        // my_ip.txt was written to this folder, even if the game folder changes meanwhile.
+        let system = self.system_dir.clone();
         self.coop_job(tr("LEAVING..."), cx, move |_| Self::api()?.leave(&id).map_err(|e| e.text()), move |this, _| {
+            this.set_status(if host { tr("STOPPED HOSTING") } else { tr("LEFT THE NETWORK") });
             if let Some(ip) = this.coop.my_ip.take() {
-                zt::remove_my_ip(&this.system_dir, &ip);
-                store("MyIp", "");
+                zt::remove_my_ip(&system, &ip);
+                this.store("MyIp", "");
             }
             if !host {
-                store("Joined", "");
+                this.store("Joined", "");
                 this.coop.joined = None;
             }
             if let Some(s) = this.coop.snap.as_mut() {
                 s.nets.retain(|n| n.id != left);
                 s.members.clear();
             }
-            this.set_status(if host { tr("STOPPED HOSTING") } else { tr("LEFT THE NETWORK") });
         });
     }
 
@@ -359,7 +369,7 @@ impl ModManager {
     fn toggle_coop(&mut self, cx: &mut Context<Self>) {
         self.coop.open = !self.coop.open;
         self.kick("fold:coop");
-        store("Open", if self.coop.open { "1" } else { "0" });
+        self.store("Open", if self.coop.open { "1" } else { "0" });
         if self.coop.open {
             self.coop_poll(cx);
         }
@@ -594,5 +604,19 @@ impl ModManager {
             card = card.child(div().h(px(6.)).flex_shrink_0()).child(self.fade_in("fold:coop", self.coop_body(cx)));
         }
         card.into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn setup_is_per_game_folder() {
+        // A setup made for one folder (the one it ran for) doesn't cover another.
+        let c = Coop { token: true, firewall_for: r"D:\Games\SCC\src\system".into(), ..Default::default() };
+        assert!(!c.needs_setup(Path::new(r"d:\games\scc\src\system")));
+        assert!(c.needs_setup(Path::new(r"E:\SCC\src\system")));
+        assert!(Coop { token: false, ..c }.needs_setup(Path::new(r"D:\Games\SCC\src\system")));
     }
 }
