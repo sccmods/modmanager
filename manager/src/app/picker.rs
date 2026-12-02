@@ -281,9 +281,11 @@ impl ModManager {
         let client = self.dl.client.clone();
         let catalog = self.dl.catalog.clone();
         let system = self.system_dir.clone();
+        let requested = system.clone();
         cx.spawn(async move |this, cx| {
             let f = cx.background_executor().spawn(async move { fetch_all(&client, &catalog, &system) }).await;
             this.update(cx, |this, cx| {
+                if this.system_dir != requested { return; }
                 let d = &mut this.dl;
                 d.loading = false;
                 d.fetched_at = Some(Instant::now());

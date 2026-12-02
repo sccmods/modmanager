@@ -41,12 +41,14 @@ impl ModManager {
     /// Looks for the save folder and lists the backups, off the UI thread.
     pub(super) fn find_saves(&mut self, cx: &mut Context<Self>) {
         let system = self.system_dir.clone();
+        let requested = system.clone();
         cx.spawn(async move |this, cx| {
             let (p, list) = cx
                 .background_executor()
                 .spawn(async move { (saves::Paths::find(picker::settings_path().as_deref()), saves::list(&system)) })
                 .await;
             this.update(cx, |this, cx| {
+                if this.system_dir != requested { return; }
                 if this.save_paths.is_none() {
                     this.save_paths = Some(p);
                 }
@@ -98,9 +100,11 @@ impl ModManager {
     /// Brings the exe's flag in line with `laa_want`, off the UI thread (it reads the whole exe).
     pub(super) fn apply_laa(&mut self, cx: &mut Context<Self>) {
         let (dir, want) = (self.system_dir.clone(), self.laa_want);
+        let requested = dir.clone();
         cx.spawn(async move |this, cx| {
             let r = cx.background_executor().spawn(async move { crate::laa::apply(&dir, want) }).await;
             this.update(cx, |this, cx| {
+                if this.system_dir != requested { return; }
                 match r {
                     Ok(s) => this.laa = Some(s),
                     Err(e) => this.set_error(e),
@@ -113,10 +117,13 @@ impl ModManager {
     }
 
     fn toggle_laa(&mut self, cx: &mut Context<Self>) {
+        if self.operation_busy() { return; }
         self.laa_want = !self.laa_want;
         let comment = "; 4 GB MEMORY under SAVES: the large address aware flag in Conviction_game.exe (1 on, 0 off).";
         if let Err(e) = picker::save_setting("Game", "LargeAddressAware", if self.laa_want { "1" } else { "0" }, comment) {
+            self.laa_want = !self.laa_want;
             self.set_error(trf("CAN'T SAVE THE SETTING: {0}", &[&e]));
+            return;
         }
         self.kick("tog-laa");
         if self.running {
@@ -164,12 +171,13 @@ impl ModManager {
     /// Folder dialog; the choice is kept in SCCModManager.ini ([Game] SaveDir).
     fn pick_save_folder(&mut self, cx: &mut Context<Self>) {
         if self.operation_busy() { return; }
+        let requested = self.system_dir.clone();
         let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(picked))) = rx.await else { return };
             let Some(dir) = picked.into_iter().next() else { return };
             this.update(cx, |this, cx| {
-                if this.operation_busy() { return; }
+                if this.operation_busy() || this.system_dir != requested { return; }
                 let saved = picker::save_setting("Game", "SaveDir", &dir.display().to_string(), "; Folder with the game's saves (1.save, 2.save ...), picked under SAVES.");
                 let mut p = this.save_paths.clone().unwrap_or_default();
                 p.saves = Some(dir.clone());

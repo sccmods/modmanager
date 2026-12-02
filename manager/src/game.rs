@@ -209,21 +209,26 @@ fn skip_connect(system_dir: &Path) -> bool {
 /// Connect install goes the way Connect's own shortcuts do (started
 /// directly, its exe loads Connect's ubiorbitapi_r2.dll and can hand the start to Connect). Otherwise
 /// the exe runs from its system folder (its working directory), with no shell and no arguments.
-pub fn launch(system_dir: &Path) -> Result<Started, String> {
+pub fn launch(system_dir: &Path) -> Result<(Started, Option<String>), String> {
     let exe = exe_path(system_dir);
     if !std::fs::metadata(&exe).is_ok_and(|m| m.is_file()) {
         return Err(crate::i18n::tr("GAME NOT FOUND").to_string());
     }
     let settings = std::env::current_exe().ok().map(|e| e.with_file_name("SCCModManager.ini"));
     let paths = crate::saves::Paths::find(settings.as_deref());
-    let username = crate::profiles::prepare_player(system_dir, paths.user_ini.as_deref())?;
+    // A display-name preference must not prevent an otherwise working game from starting.
+    let (username, warning) = match crate::profiles::prepare_player(system_dir, paths.user_ini.as_deref()) {
+        Ok(name) => (name, None),
+        Err(e) => (String::new(), Some(e)),
+    };
     if !skip_connect(system_dir) && ubisoft_product(system_dir).is_some_and(launch_connect) {
-        return Ok(Started::Connect);
+        return Ok((Started::Connect, warning));
     }
     let mut command = Command::new(&exe);
-    command.current_dir(system_dir).env("SCC_PLAYER_NAME", username);
+    command.current_dir(system_dir);
+    if !username.is_empty() { command.env("SCC_PLAYER_NAME", username); }
     if let Some(saves) = paths.saves { command.env("SCC_NOCONNECT_SAVE_DIR", saves); }
-    command.spawn().map(|_| Started::Direct).map_err(|e| crate::i18n::trf("LAUNCH FAILED: {0}", &[&e]))
+    command.spawn().map(|_| (Started::Direct, warning)).map_err(|e| crate::i18n::trf("LAUNCH FAILED: {0}", &[&e]))
 }
 
 /// The system folder for a folder the player picked: the game root, `src`, or `src\system` itself.

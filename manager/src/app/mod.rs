@@ -180,6 +180,7 @@ impl ModManager {
             let Ok((d, frames)) = this.update(cx, |this, _| (this.system_dir.clone(), this.frame_stats.take_line())) else { break };
             // File checks run in the background, not on the UI thread, where they cost a frame
             // every second; the UI thread only swaps the results in.
+            let poll_dir = d.clone();
             let (running, status, report, stamp, exe) = cx
                 .background_executor()
                 .spawn(async move {
@@ -193,6 +194,7 @@ impl ModManager {
                 })
                 .await;
             let alive = this.update(cx, |this, cx| {
+                if this.system_dir != poll_dir { return; }
                 let running = running || this.connect_pending(running);
                 // A game update or file check can swap the exe.
                 if this.exe != exe {
@@ -323,6 +325,10 @@ impl ModManager {
         self.guard = Default::default();
         self.scripts = self.system_dir.join("scripts");
         self.prof = Default::default();
+        self.save_paths = None;
+        self.backups.clear();
+        self.laa = None;
+        self.update_queue = false;
         self.load_profiles();
         self.dl = picker::Downloads::new(&self.system_dir);
         self.mods = mods::scan(&self.scripts);
@@ -990,7 +996,10 @@ impl ModManager {
                     Err(e) => note = (if note.0.is_empty() { e } else { format!("{} · {e}", note.0) }, true),
                 }
                 match launched {
-                    Ok(started) => {
+                    Ok((started, warning)) => {
+                        if let Some(e) = warning {
+                            note = (if note.0.is_empty() { e } else { format!("{} \u{b7} {e}", note.0) }, true);
+                        }
                         this.set_running(true);
                         if started == game::Started::Connect {
                             this.connect_wait = Some(Instant::now());
@@ -1058,8 +1067,13 @@ impl ModManager {
                     }
                     if relaunch {
                         // Same as PLAY: back up and fix the pad type first.
-                        let note = saves::before_play(&d, &backups::current_paths(paths));
-                        game::launch(&d).map(|s| (note, Some(s)))
+                        let mut note = saves::before_play(&d, &backups::current_paths(paths));
+                        game::launch(&d).map(|(s, warning)| {
+                            if let Some(e) = warning {
+                                note = (if note.0.is_empty() { e } else { format!("{} \u{b7} {e}", note.0) }, true);
+                            }
+                            (note, Some(s))
+                        })
                     } else {
                         Ok(((String::new(), false), None))
                     }
