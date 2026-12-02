@@ -23,6 +23,7 @@ using System.Collections.Generic;
 public static class CoopTestUI {
   public delegate bool EnumProc(IntPtr h, IntPtr p);
   [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct Position { public int X,Y; }
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr p);
   [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, EnumProc f, IntPtr p);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
@@ -40,6 +41,9 @@ public static class CoopTestUI {
   [DllImport("user32.dll",SetLastError=true)] public static extern bool PostMessage(IntPtr h,uint message,UIntPtr w,IntPtr l);
   [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint key,uint type);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Position point);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h,int index);
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int width,int height,uint flags);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f,uint x,uint y,uint d,UIntPtr e);
   [DllImport("user32.dll")] public static extern void keybd_event(byte k,byte s,uint f,UIntPtr e);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
@@ -51,6 +55,15 @@ public static class CoopTestUI {
     uint pid;uint other=GetWindowThreadProcessId(GetForegroundWindow(),out pid);uint current=GetCurrentThreadId();
     bool attached=other!=0 && other!=current && AttachThreadInput(current,other,true);
     try {if(IsIconic(h))ShowWindowAsync(h,9);SetForegroundWindow(h);} finally {if(attached)AttachThreadInput(current,other,false);}
+    if(GetForegroundWindow()==h || (GetWindowLong(h,-16)&0x00C00000)!=0x00C00000)return;
+    Rect r;if(!GetWindowRect(h,out r))return;
+    var point=new Position{X=r.Left+90,Y=r.Top+10};uint expected;GetWindowThreadProcessId(h,out expected);
+    try {
+      SetWindowPos(h,new IntPtr(-1),0,0,0,0,0x13);
+      uint actual;GetWindowThreadProcessId(WindowFromPoint(point),out actual);
+      if(actual!=expected)return;
+      SetCursorPos(point.X,point.Y);mouse_event(2,0,0,0,UIntPtr.Zero);mouse_event(4,0,0,0,UIntPtr.Zero);
+    } finally {SetWindowPos(h,new IntPtr(-2),0,0,0,0,0x13);}
   }
 }
 '@
