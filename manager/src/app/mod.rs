@@ -1130,8 +1130,39 @@ fn save_value(ini: &mut IniFile, mut idx: usize, value: &str) -> Result<bool, &'
     if ini.entries[idx].value == value {
         return Ok(false);
     }
-    ini.set(idx, value);
-    ini.save().map(|_| true).map_err(|_| tr("SAVE FAILED"))
+    // Keep the displayed value unchanged until the atomic save succeeds. Otherwise
+    // retrying the same edit after a failed save looks like an unchanged value.
+    let mut staged = ini.clone();
+    staged.set(idx, value);
+    staged.save().map_err(|_| tr("SAVE FAILED"))?;
+    *ini = staged;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::save_value;
+    use crate::ini::IniFile;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    #[test]
+    fn failed_setting_save_keeps_the_displayed_value_and_can_be_retried() {
+        let dir = std::env::temp_dir().join(format!("sccmm-setting-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Test.ini");
+        std::fs::write(&path, "[Main]\r\nValue=old\r\n").unwrap();
+        let mut ini = IniFile::load(&path).unwrap();
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        assert!(save_value(&mut ini, 0, "new").is_err());
+        assert_eq!(ini.entries[0].value, "old");
+        drop(lock);
+        assert!(std::fs::read_to_string(&path).unwrap().contains("Value=old"));
+        assert_eq!(save_value(&mut ini, 0, "new"), Ok(true));
+        assert_eq!(ini.entries[0].value, "new");
+        assert!(std::fs::read_to_string(&path).unwrap().contains("Value=new"));
+        assert_eq!(save_value(&mut ini, 0, "new"), Ok(false));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 /// Opens the window and runs until it is closed.
