@@ -118,3 +118,41 @@ renderer hooks whose retail RVA bytes still match. After porting, look for the m
 (`scc::BuildName`) and its sites installing at the Ubisoft addresses.
 - Named objects (`Local\ConvictionCodePatch`) are per session, so concurrent runs share that mutex;
   it is only held around writes, so this only serialises them. `Local\SccLevel.<pid>` is per process.
+
+## Interactive VM co-op tests
+
+`coop\` contains test-only helpers for running a real game copy on the desktop and another in
+Windows Sandbox. These helpers are not mod packages and are never included by `build.bat`.
+
+Use separate, writable **copies** of the installed game and separate copies of its save files.
+The test root must contain `scc-coop-test.marker`, with the game at `src\system\Conviction_game.exe`.
+Compile `coop\isolate.cpp` as an x86 DLL with the static CRT and place it in the copied game's
+`scripts\000CoopTestIsolation.asi`. It redirects the executable's `SHGetFolderPathA` request for
+common application data into `<test root>\ProgramData`. Copy the video settings into that tree
+before starting. `isolate-test.cpp`, compiled as a fake `src\system\Conviction_game.exe` in a
+separate marked scratch root, verifies the redirection without starting game code.
+
+`coop\launch.ps1` requires the marked copy, the isolation ASI, the No Connect ASI, a display name,
+a test save-account UUID and a local adapter IP. It passes the test paths only to the launched
+process. Give the two test players different UUIDs; seed saves go in `<test root>\seed-saves`.
+The supported game still needs Ubisoft's `Launcher\InstallDir` registry entry in a clean guest.
+For VM setup, use the same isolated launcher metadata the installed game expects; no account
+credentials or launcher process are needed by the local adapter.
+
+`coop\control.ps1` finds only the process launched from the marked copy. `MessageKey` and
+`MessageClick` send menu input directly to that window without moving desktop focus.
+`WindowCapture` can capture the desktop game's window; avoid it in the GPU-virtualized guest,
+where a synchronous window capture or restore can hang rendering. Capture the guest desktop
+from inside the VM instead. The normal `Key`, `Click` and `Screenshot` actions refuse to proceed
+unless the test game actually has focus.
+
+The host's copied executable may need a firewall exception. `coop\firewall-lease.ps1` requires
+Windows administrator consent. It temporarily suspends only that executable's existing inbound
+block rules, then allows its co-op UDP ports from one guest IP on the specified virtual adapter.
+It restores those rules and removes the exception when `<StatePath>.stop` appears, or when the
+lease expires (20 minutes by default). It never disables a firewall profile.
+
+A successful VM boot, rendered menu, or hosted lobby is not a multiplayer pass. Record discovery,
+both players joining the same lobby, compatibility acknowledgement, actual gameplay, leaving and
+rejoining separately. Keep VM-specific failures distinct from game/mod failures. A guest sharing
+the host's GPU and CPU also cannot establish compatibility across different GPU/CPU vendors.
