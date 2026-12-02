@@ -235,6 +235,12 @@ impl ModManager {
         self.nav.acts.borrow().get(key).cloned().unwrap_or_default()
     }
 
+    /// Focus a control introduced by the current action, before its first frame.
+    pub(super) fn focus_new_control(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.nav.drawn.borrow_mut().insert(key.to_string().into());
+        self.focus_key(key, window, cx);
+    }
+
     /// Moves the keyboard focus to `key` if it is on screen.
     pub(super) fn focus_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let key = SharedString::from(key.to_string());

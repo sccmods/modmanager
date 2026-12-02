@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, svg, AnimationExt, Context, MouseButton, SharedString};
+use gpui::{div, prelude::*, px, svg, AnimationExt, Context, MouseButton, SharedString, Window};
 
 use super::view::*;
 use super::ModManager;
@@ -163,7 +163,7 @@ impl ModManager {
     }
 
     /// The first press asks (DELETE again or CANCEL), the second deletes.
-    fn delete_profile(&mut self, i: usize) {
+    fn delete_profile(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         let asked = self.prof.confirm_delete.take();
         self.commit_rename();
         if !self.can_edit_profiles() || i >= self.prof.store.profiles.len() || i == self.prof.store.active_index() || self.prof.store.profiles.len() < 2 {
@@ -172,6 +172,7 @@ impl ModManager {
         let name = self.prof.store.profiles[i].name.clone();
         if asked.as_deref() != Some(name.as_str()) {
             self.prof.confirm_delete = Some(name);
+            self.focus_new_control(&format!("prof-keep-{i}"), window, cx);
             return;
         }
         let gone = self.prof.store.profiles.remove(i);
@@ -380,15 +381,20 @@ impl ModManager {
             let ren = self.action_button(format!("prof-ren-{i}"), tr("RENAME").into(), can_edit, false, cx, move |this, _, _| this.begin_rename(i));
             row = row.child(ren);
             if !is_active {
-                // Asked once: CANCEL takes DELETE's place (so a double-click keeps the profile)
-                // and DELETE, highlighted after it, deletes.
+                // The controls are anchored to the right: CANCEL must be last to
+                // occupy DELETE's old position. Keyboard focus moves there too.
                 let asked = self.prof.confirm_delete.as_deref() == Some(p.name.as_str());
+                let del = self.action_button(format!("prof-del-{i}"), tr("DELETE").into(), can_edit, asked, cx, move |this, window, cx| this.delete_profile(i, window, cx))
+                    .capture_any_mouse_down(cx.listener(|_, ev: &gpui::MouseDownEvent, _, cx| {
+                        if ev.button == MouseButton::Left && ev.click_count > 1 {
+                            cx.stop_propagation();
+                        }
+                    }));
+                row = row.child(del);
                 if asked {
                     let keep = self.action_button(format!("prof-keep-{i}"), tr("CANCEL").into(), true, false, cx, |this, _, _| this.prof.confirm_delete = None);
                     row = row.child(keep);
                 }
-                let del = self.action_button(format!("prof-del-{i}"), tr("DELETE").into(), can_edit, asked, cx, move |this, _, _| this.delete_profile(i));
-                row = row.child(del);
             }
             panel = panel.child(row);
         }
