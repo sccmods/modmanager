@@ -228,6 +228,8 @@ and offline co-op tests before packaging.
 Offline tests cover settings, file recovery and compatibility logic. Before a production
 release, test the manager's main flows on a clean Windows account and co-op with two PCs,
 including lobby entry, restart-only settings, disconnect and reconnect. Those checks need
-the actual game and are not covered by the offline suite.
+the actual game and are not covered by the offline suite. The [local VM test record](harness/README.md#local-vm-result-2026-12-02)
+covers the Ubisoft Connect 2015 lobby, gameplay, settings cleanup and reconnect. Full missions,
+WAN transport, retail runtime signatures and different hardware remain separate checks.
 
 Exe addresses are absolute (image base 0x400000); LeadD3DRender addresses are RVAs (it is relocated).
