@@ -106,6 +106,7 @@ if ($Action -eq 'MessageKey') {
 if ($Action -eq 'MessageClick') {
     $position=[IntPtr](($Y -shl 16) -bor ($X -band 65535))
     [CoopTestUI]::PostMessage($window,0x200,[UIntPtr]::Zero,$position) | Out-Null
+    Start-Sleep -Milliseconds 100  # the Flash menu resolves hover on its next frame
     [CoopTestUI]::PostMessage($window,0x201,[UIntPtr]::new([uint32]1),$position) | Out-Null
     Start-Sleep -Milliseconds $HoldMilliseconds
     [CoopTestUI]::PostMessage($window,0x202,[UIntPtr]::Zero,$position) | Out-Null
