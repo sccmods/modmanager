@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$TestRoot,
-    [ValidateSet('State','Screenshot','Key','Click','Stop')][string]$Action = 'State',
+    [ValidateSet('State','Screenshot','WindowCapture','Key','Click','MessageKey','MessageClick','Stop')][string]$Action = 'State',
     [string]$OutputPath,
     [int]$Key = 13,
     [int]$X,
@@ -34,6 +34,11 @@ public static class CoopTestUI {
   [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h,int c);
+  [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h,int c);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h,IntPtr dc,uint flags);
+  [DllImport("user32.dll",SetLastError=true)] public static extern bool PostMessage(IntPtr h,uint message,UIntPtr w,IntPtr l);
+  [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint key,uint type);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f,uint x,uint y,uint d,UIntPtr e);
   [DllImport("user32.dll")] public static extern void keybd_event(byte k,byte s,uint f,UIntPtr e);
@@ -45,7 +50,7 @@ public static class CoopTestUI {
   public static void Activate(IntPtr h) {
     uint pid;uint other=GetWindowThreadProcessId(GetForegroundWindow(),out pid);uint current=GetCurrentThreadId();
     bool attached=other!=0 && other!=current && AttachThreadInput(current,other,true);
-    try {ShowWindow(h,9);SetForegroundWindow(h);} finally {if(attached)AttachThreadInput(current,other,false);}
+    try {if(IsIconic(h))ShowWindowAsync(h,9);SetForegroundWindow(h);} finally {if(attached)AttachThreadInput(current,other,false);}
   }
 }
 '@
@@ -62,6 +67,37 @@ if ($Action -eq 'Stop') { Stop-Process -Id $game[0].Id; return }
 $window = $windows | Where-Object { [CoopTestUI]::Class($_) -eq 'convictionUnrealWWindowsViewportWindow' } | Select-Object -First 1
 if (-not $window) { $window = $windows | Select-Object -First 1 }
 if (-not $window) { throw 'No visible test-game window' }
+if ($Action -eq 'WindowCapture') {
+    if (-not $OutputPath) { throw 'OutputPath is required' }
+    $rect=New-Object CoopTestUI+Rect
+    [CoopTestUI]::GetWindowRect($window,[ref]$rect) | Out-Null
+    $bitmap=New-Object Drawing.Bitmap(($rect.Right-$rect.Left),($rect.Bottom-$rect.Top))
+    $graphics=[Drawing.Graphics]::FromImage($bitmap)
+    $dc=$graphics.GetHdc()
+    try {
+        if (-not [CoopTestUI]::PrintWindow($window,$dc,2)) { throw 'Window capture failed' }
+    } finally { $graphics.ReleaseHdc($dc); $graphics.Dispose() }
+    try { $bitmap.Save($OutputPath,[Drawing.Imaging.ImageFormat]::Png) } finally { $bitmap.Dispose() }
+    return
+}
+if ($Action -eq 'MessageKey') {
+    $scan=[long][CoopTestUI]::MapVirtualKey([uint32]$Key,0)
+    $down=($scan -shl 16) -bor 1
+    if (-not [CoopTestUI]::PostMessage($window,0x100,[UIntPtr]::new([uint32]$Key),[IntPtr]$down)) {
+        throw (New-Object ComponentModel.Win32Exception([Runtime.InteropServices.Marshal]::GetLastWin32Error()))
+    }
+    Start-Sleep -Milliseconds $HoldMilliseconds
+    [CoopTestUI]::PostMessage($window,0x101,[UIntPtr]::new([uint32]$Key),[IntPtr]($down -bor 0xC0000000L)) | Out-Null
+    return
+}
+if ($Action -eq 'MessageClick') {
+    $position=[IntPtr](($Y -shl 16) -bor ($X -band 65535))
+    [CoopTestUI]::PostMessage($window,0x200,[UIntPtr]::Zero,$position) | Out-Null
+    [CoopTestUI]::PostMessage($window,0x201,[UIntPtr]::new([uint32]1),$position) | Out-Null
+    Start-Sleep -Milliseconds $HoldMilliseconds
+    [CoopTestUI]::PostMessage($window,0x202,[UIntPtr]::Zero,$position) | Out-Null
+    return
+}
 [CoopTestUI]::Activate($window)
 Start-Sleep -Milliseconds 200
 [uint32]$foregroundPid = 0
