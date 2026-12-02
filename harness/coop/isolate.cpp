@@ -10,6 +10,40 @@ namespace {
 char g_programData[MAX_PATH];
 using FolderPath = HRESULT(WINAPI*)(HWND, int, HANDLE, DWORD, LPSTR);
 FolderPath g_original;
+HANDLE g_trace = INVALID_HANDLE_VALUE;
+volatile LONG g_traceCount;
+
+LONG CALLBACK TraceFault(EXCEPTION_POINTERS* fault) {
+    DWORD code = fault->ExceptionRecord->ExceptionCode;
+    if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_IN_PAGE_ERROR &&
+        code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_INT_DIVIDE_BY_ZERO) return EXCEPTION_CONTINUE_SEARCH;
+    if (InterlockedIncrement(&g_traceCount) > 8) return EXCEPTION_CONTINUE_SEARCH;
+    const CONTEXT& c = *fault->ContextRecord;
+    char line[2048], module[MAX_PATH] = "(unknown)";
+    HMODULE image = nullptr;
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                      reinterpret_cast<const char*>(fault->ExceptionRecord->ExceptionAddress), &image);
+    if (image) GetModuleFileNameA(image, module, MAX_PATH);
+    int used = sprintf_s(line, "Code=%08lX Address=%p Module=%s Base=%p Thread=%lu\r\n"
+                              "EAX=%08lX EBX=%08lX ECX=%08lX EDX=%08lX ESI=%08lX EDI=%08lX EBP=%08lX ESP=%08lX\r\n",
+                         code, fault->ExceptionRecord->ExceptionAddress, module, image, GetCurrentThreadId(),
+                         c.Eax, c.Ebx, c.Ecx, c.Edx, c.Esi, c.Edi, c.Ebp, c.Esp);
+    if (fault->ExceptionRecord->NumberParameters >= 2)
+        used += sprintf_s(line + used, sizeof(line) - used, "Access=%lu Target=%p\r\n",
+                          static_cast<DWORD>(fault->ExceptionRecord->ExceptionInformation[0]),
+                          reinterpret_cast<void*>(fault->ExceptionRecord->ExceptionInformation[1]));
+    __try {
+        const DWORD* stack = reinterpret_cast<const DWORD*>(c.Esp);
+        used += sprintf_s(line + used, sizeof(line) - used, "Stack:");
+        for (int i = 0; i < 32; ++i)
+            used += sprintf_s(line + used, sizeof(line) - used, " %08lX", stack[i]);
+        used += sprintf_s(line + used, sizeof(line) - used, "\r\n");
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    DWORD written;
+    WriteFile(g_trace, line, static_cast<DWORD>(used), &written, nullptr);
+    FlushFileBuffers(g_trace);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
 
 HRESULT WINAPI TestFolderPath(HWND window, int folder, HANDLE token, DWORD flags, LPSTR out) {
     if ((folder & 0xFFF) == CSIDL_COMMON_APPDATA) {
@@ -67,5 +101,11 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID) {
     }
     // A test that failed to isolate settings must not proceed against the real user's config.
     if (!installed) TerminateProcess(GetCurrentProcess(), 201);
+    char trace[2];
+    if (GetEnvironmentVariableA("SCC_COOP_TEST_TRACE", trace, sizeof(trace)) == 1 && trace[0] == '1' &&
+        sprintf_s(log, "%s\\first-chance.log", root) >= 0) {
+        g_trace = CreateFileA(log, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (g_trace != INVALID_HANDLE_VALUE) AddVectoredExceptionHandler(1, TraceFault);
+    }
     return TRUE;
 }
