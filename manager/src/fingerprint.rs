@@ -266,6 +266,20 @@ mod tests {
 
     const EXE: Option<game::ExeId> = Some(game::RETAIL);
 
+    // The cache intentionally keys files by size and modified time. Rapid writes
+    // can share a timestamp on virtual filesystems, so advance fixture mtimes
+    // explicitly when exercising invalidation, without wall-clock sleeps.
+    fn write(path: impl AsRef<std::path::Path>, bytes: impl AsRef<[u8]>) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::time::{Duration, UNIX_EPOCH};
+        static NEXT: AtomicU64 = AtomicU64::new(1_700_000_000);
+        let path = path.as_ref();
+        fs::write(path, bytes).unwrap();
+        let modified = UNIX_EPOCH + Duration::from_secs(NEXT.fetch_add(1, Ordering::Relaxed));
+        fs::File::options().write(true).open(path).unwrap()
+            .set_times(fs::FileTimes::new().set_modified(modified)).unwrap();
+    }
+
     #[test]
     fn game_build_counts() {
         let dir = std::env::temp_dir().join(format!("cmm-fp-exe-{}", std::process::id()));
@@ -284,19 +298,19 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let mut fp = Fingerprint::default();
         let empty = fp.compute(&dir, EXE);
-        fs::write(dir.join("ConvictionStairs.asi"), b"gameplay").unwrap();
+        write(dir.join("ConvictionStairs.asi"), b"gameplay");
         assert_ne!(fp.compute(&dir, EXE), empty, "missing known gameplay INI remains visible");
         let schema = ";@mod title=\"STAIRS\" tip=\"t\" server\n[Main]\n;@ switch master\nEnable=0\n;@ field\nX=1\n";
-        fs::write(dir.join("ConvictionStairs.ini"), schema).unwrap();
+        write(dir.join("ConvictionStairs.ini"), schema);
         assert_eq!(fp.compute(&dir, EXE), empty, "master off has no gameplay effect");
-        fs::write(dir.join("ConvictionStairs.ini"), schema.replace("Enable=0", "Enable=1")).unwrap();
+        write(dir.join("ConvictionStairs.ini"), schema.replace("Enable=0", "Enable=1"));
         let enabled = fp.compute(&dir, EXE);
         assert_ne!(enabled, empty);
-        fs::write(dir.join("ConvictionStairs.ini"), schema.replace("Enable=0", "Enable=1").replace("X=1", "X=2")).unwrap();
+        write(dir.join("ConvictionStairs.ini"), schema.replace("Enable=0", "Enable=1").replace("X=1", "X=2"));
         assert_ne!(fp.compute(&dir, EXE), enabled);
-        fs::write(dir.join("ConvictionTaser.asi"), b"solo").unwrap();
+        write(dir.join("ConvictionTaser.asi"), b"solo");
         let before = fp.compute(&dir, EXE);
-        fs::write(dir.join("ConvictionTaser.ini"), ";@mod server\n[Taser]\nEnable=1\n").unwrap();
+        write(dir.join("ConvictionTaser.ini"), ";@mod server\n[Taser]\nEnable=1\n");
         assert_eq!(fp.compute(&dir, EXE), before, "known solo mod cannot become shared through stale metadata");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -313,11 +327,11 @@ mod tests {
             )
         };
         let client = |x: u32| format!(";@mod title=\"B\" tip=\"t\"\n[Main]\nX = {x}\n");
-        fs::write(dir.join("ConvictionA.asi"), b"code").unwrap();
-        fs::write(dir.join("ConvictionA.ini"), server(1)).unwrap();
-        fs::write(dir.join("ConvictionB.asi"), b"look").unwrap();
-        fs::write(dir.join("ConvictionB.ini"), client(1)).unwrap();
-        fs::write(dir.join("ConvictionC.asi"), b"no ini").unwrap();
+        write(dir.join("ConvictionA.asi"), b"code");
+        write(dir.join("ConvictionA.ini"), server(1));
+        write(dir.join("ConvictionB.asi"), b"look");
+        write(dir.join("ConvictionB.ini"), client(1));
+        write(dir.join("ConvictionC.asi"), b"no ini");
 
         let mut fp = Fingerprint::default();
         let a = fp.compute(&dir, EXE);
@@ -325,35 +339,35 @@ mod tests {
         assert_eq!(fp.compute(&dir, EXE), a, "same files, same hash");
         assert_eq!(Fingerprint::default().compute(&dir, EXE), a, "cache doesn't change the result");
 
-        fs::write(dir.join("ConvictionB.ini"), client(2)).unwrap();
-        fs::write(dir.join("ConvictionB.asi"), b"look v2").unwrap();
-        fs::write(dir.join("ConvictionC.asi"), b"no ini v2").unwrap();
+        write(dir.join("ConvictionB.ini"), client(2));
+        write(dir.join("ConvictionB.asi"), b"look v2");
+        write(dir.join("ConvictionC.asi"), b"no ini v2");
         assert_eq!(fp.compute(&dir, EXE), a, "client-side mods don't count");
 
-        fs::write(dir.join("ConvictionA.ini"), server(2)).unwrap();
+        write(dir.join("ConvictionA.ini"), server(2));
         let b = fp.compute(&dir, EXE);
         assert_ne!(b, a, "server mod setting change");
 
-        fs::write(dir.join("ConvictionB.ini"), client(2).replacen("tip=\"t\"", "tip=\"t\" server", 1)).unwrap();
+        write(dir.join("ConvictionB.ini"), client(2).replacen("tip=\"t\"", "tip=\"t\" server", 1));
         let both = fp.compute(&dir, EXE);
         assert_ne!(both, b, "a mod flagged server starts counting");
 
         // Only the synced settings count: comments, spacing, key bindings and local settings don't.
-        fs::write(dir.join("ConvictionA.ini"), server_local(2, "F1", 90)).unwrap();
+        write(dir.join("ConvictionA.ini"), server_local(2, "F1", 90));
         let with_local = fp.compute(&dir, EXE);
-        fs::write(dir.join("ConvictionA.ini"), server_local(2, "F2", 120).replace("; about X\n", "").replace("X = 2", "x=2  ")).unwrap();
+        write(dir.join("ConvictionA.ini"), server_local(2, "F2", 120).replace("; about X\n", "").replace("X = 2", "x=2  "));
         assert_eq!(fp.compute(&dir, EXE), with_local, "key binding, local setting, comment, spacing");
-        fs::write(dir.join("ConvictionA.ini"), server_local(2, "F2", 120).replace("Beep=1", "Beep=0")).unwrap();
+        write(dir.join("ConvictionA.ini"), server_local(2, "F2", 120).replace("Beep=1", "Beep=0"));
         assert_eq!(fp.compute(&dir, EXE), with_local, "local key");
-        fs::write(dir.join("ConvictionA.ini"), server_local(3, "F1", 90)).unwrap();
+        write(dir.join("ConvictionA.ini"), server_local(3, "F1", 90));
         assert_ne!(fp.compute(&dir, EXE), with_local, "synced setting");
-        fs::write(dir.join("ConvictionA.ini"), server(2)).unwrap();
+        write(dir.join("ConvictionA.ini"), server(2));
         assert_eq!(fp.compute(&dir, EXE), both, "back to the same synced settings");
 
         fs::rename(dir.join("ConvictionA.asi"), dir.join("ConvictionA.asi.disabled")).unwrap();
         let off = fp.compute(&dir, EXE);
         assert_ne!(off, both, "server mod switched off");
-        fs::write(dir.join("ConvictionA.ini"), server(3)).unwrap();
+        write(dir.join("ConvictionA.ini"), server(3));
         assert_eq!(fp.compute(&dir, EXE), off, "a switched-off mod's INI doesn't count");
 
         let _ = fs::remove_dir_all(&dir);
@@ -366,26 +380,26 @@ mod tests {
         fs::create_dir_all(dir.join("Loose").join("System")).unwrap();
         let mut fp = Fingerprint::default();
         let base = fp.compute(&dir, EXE);
-        fs::write(dir.join("Loose").join("System").join("AiConfig.ini"), b"a=1").unwrap();
+        write(dir.join("Loose").join("System").join("AiConfig.ini"), b"a=1");
         assert_eq!(fp.compute(&dir, EXE), base, "no ConvictionLoose: not counted");
 
-        fs::write(dir.join("ConvictionLoose.asi"), b"loose").unwrap();
-        fs::write(dir.join("ConvictionLoose.ini"), ";@mod title=\"L\" tip=\"t\"\n[Loose]\nEnabled=1\n").unwrap();
+        write(dir.join("ConvictionLoose.asi"), b"loose");
+        write(dir.join("ConvictionLoose.ini"), ";@mod title=\"L\" tip=\"t\"\n[Loose]\nEnabled=1\n");
         let on = fp.compute(&dir, EXE);
         assert_ne!(on, base, "gameplay file counts");
 
-        fs::write(dir.join("Loose").join("menu.gfx"), b"art").unwrap();
+        write(dir.join("Loose").join("menu.gfx"), b"art");
         assert_eq!(fp.compute(&dir, EXE), on, "local extension");
 
-        fs::write(dir.join("Loose").join("System").join("AiConfig.ini"), b"a=2").unwrap();
+        write(dir.join("Loose").join("System").join("AiConfig.ini"), b"a=2");
         let edited = fp.compute(&dir, EXE);
         assert_ne!(edited, on, "content change");
 
-        fs::write(dir.join("ConvictionLoose.ini"), ";@mod title=\"L\" tip=\"t\"\n[Loose]\nEnabled=0\n").unwrap();
+        write(dir.join("ConvictionLoose.ini"), ";@mod title=\"L\" tip=\"t\"\n[Loose]\nEnabled=0\n");
         assert_eq!(fp.compute(&dir, EXE), base, "mod switched off in its INI");
 
         fs::remove_file(dir.join("Loose").join("System").join("AiConfig.ini")).unwrap();
-        fs::write(dir.join("ConvictionLoose.ini"), ";@mod title=\"L\" tip=\"t\"\n[Loose]\nEnabled=1\n").unwrap();
+        write(dir.join("ConvictionLoose.ini"), ";@mod title=\"L\" tip=\"t\"\n[Loose]\nEnabled=1\n");
         assert_eq!(fp.compute(&dir, EXE), base, "only local files: vanilla code");
 
         assert!(!super::loose_valid("a\\..\\b") && !super::loose_valid("x:y") && !super::loose_valid("a.\\b"));
