@@ -228,7 +228,11 @@ mod tests {
         let Some((wait, period)) = vblank_after_now() else { return };
         assert!(period >= Duration::from_millis(1) && period <= Duration::from_millis(50), "{period:?}");
         assert!(wait <= period, "{wait:?} > {period:?}");
-        let (a, b) = (Frame::next(1.), Frame::next(1.));
-        assert!(b.at >= a.at);
+        // DWM can revise its phase between calls. Check each prediction against
+        // its own sample instead of assuming two estimates share one timeline.
+        let before = Instant::now();
+        let frame = Frame::next(1.);
+        let after = Instant::now();
+        assert!(frame.at >= before && frame.at <= after + frame.period);
     }
 }
