@@ -82,5 +82,7 @@ Per-case JSON, transcripts, hashes and screenshots are retained locally under
 `out/sandbox-prod-validation/`, outside version control. The first validation run is
 [47203686516](https://github.com/sccmods/modmanager/actions/runs/47203686516):
 115 manager tests passed (2 ignored), all 48 mods built, 1,092 settings audited with
-zero problems, and the native Sync/NoConnect tests passed. The final source and mod
-heads are validated again before the manager branch is merged.
+zero problems, and the native Sync/NoConnect tests passed.
+[Final validation 47219812524](https://github.com/sccmods/modmanager/actions/runs/47219812524)
+passed the same checks with the final manager code and the updated System/Splitscreen
+main branches. No release, version tag or visibility change was made.
