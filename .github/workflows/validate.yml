@@ -32,6 +32,7 @@ jobs:
             ~/.cargo/git
             manager/target
           key: validate-${{ runner.os }}-${{ hashFiles('manager/Cargo.lock') }}
+          restore-keys: validate-${{ runner.os }}-
 
       - name: Manager tests and build
         shell: cmd
