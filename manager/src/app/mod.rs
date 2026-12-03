@@ -1192,6 +1192,30 @@ mod tests {
     }
 }
 
+/// Fit the initial client area inside the work area, leaving room for native window borders.
+fn initial_bounds(cx: &App) -> Bounds<Pixels> {
+    let Some(display) = cx.primary_display() else {
+        return Bounds::centered(None, size(px(1320.), px(860.)), cx);
+    };
+    let mut work = display.bounds();
+    unsafe {
+        use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
+        let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(monitor, &mut info) != 0 {
+            let scale = f32::from(work.size.width) / (info.rcMonitor.right - info.rcMonitor.left) as f32;
+            work = Bounds {
+                origin: point(px(info.rcWork.left as f32 * scale), px(info.rcWork.top as f32 * scale)),
+                size: size(px((info.rcWork.right - info.rcWork.left) as f32 * scale), px((info.rcWork.bottom - info.rcWork.top) as f32 * scale)),
+            };
+        }
+    }
+    let client = size(px(1320.).min((work.size.width - px(32.)).max(px(320.))), px(860.).min((work.size.height - px(80.)).max(px(320.))));
+    Bounds::centered_at(work.center(), client)
+}
+
 /// Opens the window and runs until it is closed.
 pub fn run(system_dir: PathBuf, found: bool) {
     lang::startup();
@@ -1201,12 +1225,12 @@ pub fn run(system_dir: PathBuf, found: bool) {
         let ts = cx.text_system();
         let zekton = ts.all_font_names().iter().any(|n| n.eq_ignore_ascii_case("Zekton"));
         let font: SharedString = if zekton { "Zekton".into() } else { "Segoe UI".into() };
-        let bounds = Bounds::centered(None, size(px(1320.), px(860.)), cx);
+        let bounds = initial_bounds(cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions { title: Some("SCC Mod Manager".into()), ..Default::default() }),
-                window_min_size: Some(size(px(960.), px(600.))),
+                window_min_size: Some(size(px(960.).min(bounds.size.width), px(600.).min(bounds.size.height))),
                 ..Default::default()
             },
             move |window, cx| {
