@@ -906,7 +906,7 @@ impl ModManager {
             "backspace" => self.edit.as_mut().unwrap().t.backspace(ctrl),
             "delete" => self.edit.as_mut().unwrap().t.delete(ctrl),
             _ => {
-                let Some(ch) = ks.key_char.clone().filter(|_| typing) else { return };
+                let Some(ch) = text::key_char(ks).filter(|_| typing) else { return };
                 if !self.edit.as_mut().unwrap().t.insert(&ch) {
                     self.set_error(tr("SOME CHARACTERS CAN'T BE USED"));
                 }
@@ -954,7 +954,7 @@ impl ModManager {
             "delete" => t.delete(ctrl),
             _ => {
                 let typing = !ctrl || ks.modifiers.alt;
-                if let Some(ch) = ks.key_char.clone().filter(|_| typing) {
+                if let Some(ch) = text::key_char(ks).filter(|_| typing) {
                     t.insert(&ch);
                 }
             }

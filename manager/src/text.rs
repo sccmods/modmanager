@@ -7,6 +7,12 @@
 /// Longest value the box accepts.
 pub const MAX_LEN: usize = 255;
 
+/// GPUI reports Space as a named key without `key_char` on Windows.
+/// Text editors still need its literal space; callers handle shortcut modifiers.
+pub fn key_char(key: &gpui::Keystroke) -> Option<&str> {
+    key.key_char.as_deref().or_else(|| (key.key == "space").then_some(" "))
+}
+
 pub fn allowed(c: char) -> bool {
     matches!(c, ' '..='~' | '\u{A0}'..='\u{FF}')
 }
@@ -190,6 +196,17 @@ impl TextEdit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn named_space_key_is_inserted_between_words() {
+        let space = gpui::Keystroke { key: "space".into(), key_char: None, modifiers: Default::default() };
+        let enter = gpui::Keystroke { key: "enter".into(), key_char: None, modifiers: Default::default() };
+        let mut edit = TextEdit::new("Sam");
+        edit.insert(key_char(&space).unwrap());
+        edit.insert("Fisher");
+        assert_eq!(edit.text(), "Sam Fisher");
+        assert_eq!(key_char(&enter), None);
+    }
 
     #[test]
     fn words_and_selection() {

@@ -9,7 +9,7 @@ use super::view::*;
 use super::ModManager;
 use crate::i18n::tr;
 use crate::profiles;
-use crate::text::TextEdit;
+use crate::text::{self, TextEdit};
 
 #[derive(Default)]
 pub(super) struct Profiles {
@@ -266,7 +266,7 @@ impl ModManager {
             "delete" => t.delete(ctrl),
             _ => {
                 let typing = !ks.modifiers.control || ks.modifiers.alt;
-                if let Some(ch) = ks.key_char.clone().filter(|_| typing) {
+                if let Some(ch) = text::key_char(ks).filter(|_| typing) {
                     if t.text().chars().count() < profiles::MAX_NAME || t.selection().is_some_and(|(a, b)| a != b) {
                         t.insert(&ch);
                     }
