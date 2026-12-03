@@ -635,14 +635,47 @@ pub fn self_update(bytes: &[u8]) -> Result<(), String> {
 /// Deletes the exe left behind by a self-update.
 pub fn clean_after_update() {
     if let Ok(exe) = std::env::current_exe() {
-        let _ = fs::remove_file(exe.with_extension("exe.old"));
+        let _ = discard_old_exe(exe.with_extension("exe.old"));
     }
+}
+
+/// The replacement can start before its parent exits. Retry a locked image without delaying UI.
+fn discard_old_exe(path: PathBuf) -> Option<std::thread::JoinHandle<()>> {
+    let locked = |e: &std::io::Error| matches!(e.raw_os_error(), Some(5 | 32 | 33));
+    let error = fs::remove_file(&path).err()?;
+    if !locked(&error) { return None; }
+    Some(std::thread::spawn(move || {
+        for _ in 0..50 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            match fs::remove_file(&path) {
+                Ok(()) => break,
+                Err(e) if locked(&e) => {}
+                Err(_) => break,
+            }
+        }
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::catalog::{Catalog, ModInfo};
+
+    #[test]
+    fn old_executable_is_removed_after_its_process_releases_it() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tmp("old-exe-cleanup");
+        let old = dir.join("manager.exe.old");
+        fs::write(&old, b"previous manager").unwrap();
+        let image = fs::OpenOptions::new().read(true).share_mode(3).open(&old).unwrap();
+        let cleanup = discard_old_exe(old.clone()).expect("locked image should retry in background");
+        assert!(old.exists(), "startup must return while the parent still holds its image");
+        drop(image);
+        cleanup.join().unwrap();
+        assert!(!old.exists());
+        assert!(discard_old_exe(old).is_none(), "no work when already gone");
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("sccmm-test-{name}-{}", std::process::id()));
