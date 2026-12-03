@@ -22,9 +22,10 @@
 //   +6  uint8  leftTrigger   0..255
 //   +7  uint8  rightTrigger  0..255
 //   +8  int16  thumbLX, +10 thumbLY, +12 thumbRX, +14 thumbRY   (-32768..32767)
-// Replace it atomically: write a temp file in C:\SCC-Test, then rename over it.
-// A missing file means inactive. A file that is locked or shorter than 16 bytes
-// keeps the last good state, so a write in progress never looks like an unplug.
+// Update it by overwriting the 16 bytes in place. Don't delete and recreate it:
+// a missing file means inactive, so the game would briefly see the real DLL.
+// A file that is locked or shorter than 16 bytes keeps the last good state, so a
+// write in progress never looks like an unplug.
 // dwPacketNumber goes up whenever the 16 bytes change.
 //
 // While active, XInputSetState on user 0 overwrites C:\SCC-Test\xinput-rumble.bin
@@ -116,8 +117,7 @@ bool Missing(DWORD err) { return err == ERROR_FILE_NOT_FOUND || err == ERROR_PAT
 // Returns false when the probe is inactive (forward to the real DLL).
 // Otherwise fills *out with the current command.
 bool Poll(Command* out) {
-    if (GetFileAttributesW(kMarker) == INVALID_FILE_ATTRIBUTES && Missing(GetLastError()))
-        return false;
+    if (GetFileAttributesW(kMarker) == INVALID_FILE_ATTRIBUTES) return false;  // strict
     HANDLE f = CreateFileW(kStateFile, GENERIC_READ,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
