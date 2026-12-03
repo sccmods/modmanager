@@ -14,3 +14,15 @@ before testing. Never map live saves for writing.
 These helpers are not packaged with the manager or mods. A successful Sandbox
 test covers its Windows image and the available game build, not other game
 executables, physical hardware or a real WAN connection.
+
+`feed.ps1 -Configure` sets up an HTTPS fixture feed in that guest only. It creates
+a guest certificate and hosts-file entry for `api.github.com`; never run it on the
+host. Run it once, and wait for `feed-ready.txt` before refreshing the manager.
+It serves `feed/<generation>/routes.json` from the scratch folder, with generation
+`1` or `2` in `feed-generation.txt`. It never calls GitHub or publishes anything.
+Use only synthetic tokens. Request logs record whether authentication was present,
+never its value. `feed-fault.json` can select `Authentication`, or an asset filename
+with `Slow`/`Truncate`, to test real download cancellation and failure recovery.
+Creating `feed.stop` stops the listener; destroying the Sandbox removes its trust
+and network configuration. These fixture tests are separate from real GitHub
+downloads and real WAN testing.

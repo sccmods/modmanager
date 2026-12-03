@@ -1,15 +1,16 @@
 param(
-    [ValidateSet('Inspect','Screenshot','Click','Key','Text')][string]$Action = 'Inspect',
+    [ValidateSet('Inspect','Screenshot','Click','Scroll','Key','Text')][string]$Action = 'Inspect',
     [string]$OutputPath = 'C:\SCC-Test\screen.png',
     [int]$X, [int]$Y, [int]$Key = 13,
     [int]$HoldMilliseconds = 100,
+    [int]$Delta = -480,
     [string]$Text
 )
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path -LiteralPath 'C:\SCC-Test\sandbox.marker')) { throw 'Run only in the marked disposable Sandbox' }
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
-Add-Type -TypeDefinition @'
+if (-not ('SandboxUI' -as [type])) { Add-Type -TypeDefinition @'
 using System;
 using System.Text;
 using System.Collections.Generic;
@@ -32,6 +33,7 @@ public static class SandboxUI {
  public static string Class(IntPtr h) {var b=new StringBuilder(256);GetClassName(h,b,b.Capacity);return b.ToString();}
 }
 '@
+}
 switch ($Action) {
  'Inspect' {
   @([SandboxUI]::Windows() | ForEach-Object {
@@ -57,6 +59,11 @@ switch ($Action) {
   [SandboxUI]::keybd_event([byte]$Key,0,0,[UIntPtr]::Zero)
   Start-Sleep -Milliseconds $HoldMilliseconds
   [SandboxUI]::keybd_event([byte]$Key,0,2,[UIntPtr]::Zero)
+ }
+ 'Scroll' {
+  [SandboxUI]::SetCursorPos($X,$Y) | Out-Null
+  $data=[BitConverter]::ToUInt32([BitConverter]::GetBytes($Delta),0)
+  [SandboxUI]::mouse_event(0x800,0,0,$data,[UIntPtr]::Zero)
  }
  'Text' {[Windows.Forms.SendKeys]::SendWait($Text)}
 }
