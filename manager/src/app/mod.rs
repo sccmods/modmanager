@@ -1216,6 +1216,26 @@ fn initial_bounds(cx: &App) -> Bounds<Pixels> {
     Bounds::centered_at(work.center(), client)
 }
 
+/// Native Windows chrome, matching the black client area without replacing system controls.
+fn dark_title_bar(window: &Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    };
+    let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else { return };
+    let hwnd = handle.hwnd.get() as *mut std::ffi::c_void;
+    let dark = 1i32;
+    let black = 0u32;
+    let white = 0x00ff_ffffu32;
+    // Caption/text colors are supported on Windows 11. Older systems can ignore them.
+    unsafe {
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, (&dark as *const i32).cast(), 4);
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR as u32, (&black as *const u32).cast(), 4);
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR as u32, (&white as *const u32).cast(), 4);
+    }
+}
+
 /// Opens the window and runs until it is closed.
 pub fn run(system_dir: PathBuf, found: bool) {
     lang::startup();
@@ -1234,6 +1254,7 @@ pub fn run(system_dir: PathBuf, found: bool) {
                 ..Default::default()
             },
             move |window, cx| {
+                dark_title_bar(window);
                 let view = cx.new(|cx| ModManager::new(system_dir, found, font, window, cx));
                 window.focus(&view.read(cx).focus.clone());
                 view
