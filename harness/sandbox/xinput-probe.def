@@ -1,0 +1,15 @@
+; TEST-ONLY xinput1_3.dll proxy (see xinput-probe.cpp). Ordinals match the
+; DirectX June 2010 xinput1_3.dll; Conviction_game.exe imports @2 and @3 by ordinal.
+LIBRARY xinput1_3
+EXPORTS
+    XInputGetState                  = _Probe_GetState@8                     @2
+    XInputSetState                  = _Probe_SetState@8                     @3
+    XInputGetCapabilities           = _Probe_GetCapabilities@12             @4
+    XInputEnable                    = _Probe_Enable@4                       @5
+    XInputGetDSoundAudioDeviceGuids = _Probe_GetDSoundAudioDeviceGuids@12   @6
+    XInputGetBatteryInformation     = _Probe_GetBatteryInformation@12       @7
+    XInputGetKeystroke              = _Probe_GetKeystroke@12                @8
+    XInputGetStateEx                = _Probe_GetStateEx@8                   @100 NONAME
+    XInputWaitForGuideButton        = _Probe_WaitForGuideButton@12          @101 NONAME
+    XInputCancelGuideButtonWait     = _Probe_CancelGuideButtonWait@4        @102 NONAME
+    XInputPowerOffController        = _Probe_PowerOffController@4           @103 NONAME
