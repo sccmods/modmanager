@@ -81,10 +81,12 @@ pub fn refresh() {
 
 fn known_folder(id: &windows_sys::core::GUID) -> Option<PathBuf> {
     use windows_sys::Win32::System::Com::CoTaskMemFree;
-    use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
+    use windows_sys::Win32::UI::Shell::{SHGetKnownFolderPath, KF_FLAG_DONT_VERIFY};
     unsafe {
         let mut p: windows_sys::core::PWSTR = null_mut();
-        let ok = SHGetKnownFolderPath(id, 0, null_mut(), &mut p) == 0 && !p.is_null();
+        // A fresh profile may not have a Programs directory yet. Resolve its target
+        // without requiring it to exist; installation creates it, portable runs don't.
+        let ok = SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY as u32, null_mut(), &mut p) == 0 && !p.is_null();
         let out = ok.then(|| {
             let n = (0..).take_while(|&i| *p.add(i) != 0).count();
             PathBuf::from(String::from_utf16_lossy(std::slice::from_raw_parts(p, n)))
