@@ -52,17 +52,21 @@ The host's original three saves, game executable and user INI remained byte-iden
 | Profiles and recovery | Profile/name/search spaces, distinct settings and on/off states, locked-INI rollback/retry, separate delete confirmation, save restore with a safety backup and corrupt-backup refusal passed through the UI. The 4 GB toggle returned the executable to the same hash. |
 | Window and font | Browse opened at the registered Ubisoft location and at `C:\` without it. Selecting a game applied Zekton in the same process by the first 439 ms capture. The initial window fitted the work area; native maximize/restore worked. The caption stayed black with light text across dark/light theme changes. |
 | ZeroTier | The signed MSI, service, guest firewall rules, private local-controller network, address assignment, authorization wait, join and leave worked. This exercised one endpoint, not WAN transport. |
-| Game | All 48 genuine ASIs loaded. With split screen disabled, solo Hunter loaded with active AI; movement, firing, reload, whistle, checkpoint save/reload and a manager Bloom edit reaching the same running game worked. Split-screen story maps loaded with separate views, independent player 1 movement, live layout changes, resize, return to lobby and a second map load. |
+| Game | All 48 genuine ASIs loaded. With split screen disabled, solo Hunter loaded with active AI; movement, firing, reload, whistle, checkpoint save/reload and a manager Bloom edit reaching the same running game worked. A failed player-name write to a read-only INI showed its warning and still launched the game without changing the file. Split-screen story maps loaded with separate views, live layout changes and resize. |
+| Split-screen lifecycle | The final fix signed in Player2, created its separate save, loaded two maps, returned twice with newly created lobby inputs, and left the session. A guest-only simulated controller independently moved/turned P2, opened pause and edited P2's equipment after return. Native B/X controls restored P1, and subsequent solo Hunter used one viewport. The original Microsoft XInput DLL was restored byte-for-byte afterward. |
 
 The run found and fixed fresh-machine install-folder resolution, missing spaces
 in editors, a self-update cleanup race and missed front-end menu hooks. In particular,
 split-screen's derived menu manager bypassed the base command hook, leaving player 2
-unsigned-in; the corrected Ubisoft hook signs in Player2 and creates its separate save.
+not signed in; the corrected Ubisoft hook signs in Player2 and creates its separate save.
 Activating that previously missed code also exposed a second lobby input lifetime
 failure on return from a match; a diagnostic run omitting that input returned safely.
-The split-screen follow-up must pass return/reload before it can be merged. The
-separate startup-screen hook fix reached the main menu without input and exited
-normally through the native menu.
+The final fix detaches that input before a map load, re-creates it in the lobby
+and checks stale pointers before cleanup. Return/reload, P2's lobby controls and
+leaving split screen passed before merge. In the native lobby, Change Character
+selects the player; B backs out of an equipment row before X switches to P1.
+The separate startup-screen hook fix reached the main menu without input and
+exited normally through the native menu.
 
 Coverage is a smoke and recovery pass, not exhaustive gameplay. No full campaign or
 mission completion, physical controller/rumble, other graphics hardware, retail/Steam
@@ -78,5 +82,5 @@ Per-case JSON, transcripts, hashes and screenshots are retained locally under
 `out/sandbox-prod-validation/`, outside version control. The first validation run is
 [47203686516](https://github.com/sccmods/modmanager/actions/runs/47203686516):
 115 manager tests passed (2 ignored), all 48 mods built, 1,092 settings audited with
-zero problems, and the native Sync/NoConnect tests passed. Follow-up fixes require a
-new validation run before merge.
+zero problems, and the native Sync/NoConnect tests passed. The final source and mod
+heads are validated again before the manager branch is merged.
