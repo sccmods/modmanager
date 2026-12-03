@@ -22,6 +22,7 @@ Magazines sccmods/magazines
 MaxQuality sccmods/maxquality
 MediaMix sccmods/mediamix
 MoreGuards sccmods/moreguards
+NoConnect sccmods/noconnect
 NoDebrief sccmods/nodebrief
 NoKill sccmods/nokill
 NoMarkExecute sccmods/nomarkexecute

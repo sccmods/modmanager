@@ -218,6 +218,7 @@ Copy-Item manager/target/release/check-ini.exe tools/check-ini.exe
 python tools/audit-mods.py
 .\build.bat
 .\mods\Sync\test\run.bat
+.\mods\NoConnect\tests\run.bat
 .\tools\check-ini.exe --manifest out/release/mods.json out/scripts repos.txt
 ```
 

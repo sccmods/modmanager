@@ -49,4 +49,6 @@ jobs:
 
       - name: Offline co-op tests
         shell: cmd
-        run: call mods\Sync\test\run.bat
+        run: |
+          call mods\Sync\test\run.bat || exit /b 1
+          call mods\NoConnect\tests\run.bat || exit /b 1
