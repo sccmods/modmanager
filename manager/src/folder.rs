@@ -17,9 +17,14 @@ pub fn pick(initial: &Path, owner: usize) -> windows::core::Result<Option<PathBu
     unsafe {
         let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
         dialog.SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR)?;
-        let folder: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(initial.as_os_str()), None)?;
-        // SetFolder overrides Windows' last-used Documents location.
-        dialog.SetFolder(&folder)?;
+        // SetFolder overrides Windows' last-used Documents location. A disappearing or
+        // inaccessible starting folder must not prevent the picker from opening.
+        for dir in [initial, Path::new(r"C:\")] {
+            let folder: windows::core::Result<IShellItem> = SHCreateItemFromParsingName(&HSTRING::from(dir.as_os_str()), None);
+            if let Ok(folder) = folder {
+                if dialog.SetFolder(&folder).is_ok() { break; }
+            }
+        }
         match dialog.Show((owner != 0).then_some(HWND(owner as *mut _))) {
             Ok(()) => {}
             Err(e) if e.code() == HRESULT::from_win32(1223) => return Ok(None),

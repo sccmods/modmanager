@@ -8,9 +8,11 @@
 pub const MAX_LEN: usize = 255;
 
 /// GPUI reports Space as a named key without `key_char` on Windows.
-/// Text editors still need its literal space; callers handle shortcut modifiers.
+/// Text editors need its literal space, while system shortcuts must keep propagating.
 pub fn key_char(key: &gpui::Keystroke) -> Option<&str> {
-    key.key_char.as_deref().or_else(|| (key.key == "space").then_some(" "))
+    key.key_char.as_deref().or_else(|| {
+        (key.key == "space" && !key.modifiers.alt && !key.modifiers.control && !key.modifiers.platform).then_some(" ")
+    })
 }
 
 pub fn allowed(c: char) -> bool {
@@ -206,6 +208,16 @@ mod tests {
         edit.insert("Fisher");
         assert_eq!(edit.text(), "Sam Fisher");
         assert_eq!(key_char(&enter), None);
+        for modifiers in [
+            gpui::Modifiers { alt: true, ..Default::default() },
+            gpui::Modifiers { control: true, ..Default::default() },
+            gpui::Modifiers { platform: true, ..Default::default() },
+        ] {
+            let shortcut = gpui::Keystroke { modifiers, ..space.clone() };
+            assert_eq!(key_char(&shortcut), None);
+        }
+        let shifted = gpui::Keystroke { modifiers: gpui::Modifiers { shift: true, ..Default::default() }, ..space };
+        assert_eq!(key_char(&shifted), Some(" "));
     }
 
     #[test]
