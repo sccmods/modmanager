@@ -1258,7 +1258,7 @@ pub fn run(system_dir: PathBuf, found: bool) {
                 window.observe_window_appearance(|window, _| {
                     // GPUI updates DWM after notifying observers; reapply after that update.
                     window.on_next_frame(|window, _| dark_title_bar(window));
-                    window.request_animation_frame();
+                    window.refresh();
                 }).detach();
                 let view = cx.new(|cx| ModManager::new(system_dir, found, font, window, cx));
                 window.focus(&view.read(cx).focus.clone());
