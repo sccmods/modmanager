@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    point, prelude::*, px, size, App, Application, Bounds, ClipboardItem, Context, FocusHandle, KeyDownEvent, PathPromptOptions,
+    point, prelude::*, px, size, App, Application, Bounds, ClipboardItem, Context, FocusHandle, KeyDownEvent,
     Pixels, Point, SharedString, Task, TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
 
@@ -319,6 +319,7 @@ impl ModManager {
     /// Reads the game folder: mods, then fingerprint, MOD MENU, saves, and GitHub in the background
     /// (so the "+" button can show how many updates there are).
     fn start(&mut self, cx: &mut Context<Self>) {
+        self.load_game_font(cx);
         self.need_game = false;
         self.selected = None;
         // Another folder's Guard report: its old crashes aren't news.
@@ -353,10 +354,18 @@ impl ModManager {
         if self.running || self.operation_busy() {
             return;
         }
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
+        let initial = game::browse_dir();
+        let owner = unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow() } as usize;
+        let picked = cx.foreground_executor().spawn(async move { crate::folder::pick(&initial, owner) });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(picked))) = rx.await else { return };
-            let Some(dir) = picked.into_iter().next() else { return };
+            let dir = match picked.await {
+                Ok(Some(dir)) => dir,
+                Ok(None) => return,
+                Err(e) => {
+                    this.update(cx, |this, cx| { this.set_error(e.to_string()); cx.notify(); }).ok();
+                    return;
+                }
+            };
             this.update(cx, |this, cx| {
                 if this.running || this.operation_busy() {
                     return;
@@ -380,6 +389,24 @@ impl ModManager {
             .ok();
         })
         .detach();
+    }
+
+    /// Switching to a detected/selected game must not require restarting to get its font.
+    fn load_game_font(&mut self, cx: &mut Context<Self>) {
+        if self.font.as_ref() == "Zekton" { return; }
+        let requested = self.system_dir.clone();
+        let system = requested.clone();
+        cx.spawn(async move |this, cx| {
+            let fonts = cx.background_executor().spawn(async move { crate::gamefont::load(&system) }).await;
+            if let Some(fonts) = fonts {
+                this.update(cx, |this, cx| {
+                    if this.system_dir == requested && cx.text_system().add_fonts(fonts.into_iter().map(Into::into).collect()).is_ok() {
+                        this.font = "Zekton".into();
+                        cx.notify();
+                    }
+                }).ok();
+            }
+        }).detach();
     }
 
     /// Game started or stopped: remembers which mods it loaded and swaps the header buttons.
@@ -1169,15 +1196,10 @@ mod tests {
 pub fn run(system_dir: PathBuf, found: bool) {
     lang::startup();
     Application::new().with_assets(view::Assets).run(move |cx: &mut App| {
-        // Zekton can't be bundled (licence): an installed copy, else the game's own, read from its
-        // archives into memory.
+        // Use an installed Zekton immediately. Once the game location is known, start() loads
+        // its archive font in the background without delaying the first window.
         let ts = cx.text_system();
-        let mut zekton = ts.all_font_names().iter().any(|n| n.eq_ignore_ascii_case("Zekton"));
-        if !zekton {
-            if let Some(fonts) = crate::gamefont::load(&system_dir) {
-                zekton = ts.add_fonts(fonts.into_iter().map(Into::into).collect()).is_ok();
-            }
-        }
+        let zekton = ts.all_font_names().iter().any(|n| n.eq_ignore_ascii_case("Zekton"));
         let font: SharedString = if zekton { "Zekton".into() } else { "Segoe UI".into() };
         let bounds = Bounds::centered(None, size(px(1320.), px(860.)), cx);
         cx.open_window(

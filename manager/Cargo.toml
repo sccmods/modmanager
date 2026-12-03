@@ -49,6 +49,9 @@ windows-sys = { version = "0.59", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# Same bindings already used by GPUI, for a folder picker with an explicit starting location.
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
+
 # Smallest binary: whole-program optimisation for size, no unwinding tables, symbols stripped.
 [build-dependencies]
 embed-resource = "3"

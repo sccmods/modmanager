@@ -254,6 +254,23 @@ pub fn launcher_dir() -> Option<PathBuf> {
     crate::reg::string(crate::reg::HKEY_LOCAL_MACHINE, UBI_LAUNCHER, "InstallDir").map(|s| norm(&s))
 }
 
+/// Start Browse at Ubisoft's game/install location, or C:\ on a machine without it.
+pub fn browse_dir() -> PathBuf {
+    let mut dirs: Vec<PathBuf> = ubisoft_installs().into_iter().filter(|(id, _)| *id == 2).map(|(_, p)| p).collect();
+    let usual = std::env::var_os("ProgramFiles(x86)").map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Program Files (x86)"))
+        .join("Ubisoft").join("Ubisoft Game Launcher");
+    for launcher in launcher_dir().into_iter().chain(Some(usual)) {
+        dirs.push(launcher.join("games"));
+        dirs.push(launcher);
+    }
+    first_browse_dir(dirs)
+}
+
+fn first_browse_dir(dirs: impl IntoIterator<Item = PathBuf>) -> PathBuf {
+    dirs.into_iter().find(|p| p.is_dir()).unwrap_or_else(|| PathBuf::from(r"C:\"))
+}
+
 /// Games Ubisoft Connect installed: (product id, game root) from `Installs\<id>\InstallDir`.
 fn ubisoft_installs() -> Vec<(u32, PathBuf)> {
     use crate::reg::{string, subkeys, HKEY_LOCAL_MACHINE};
@@ -335,6 +352,17 @@ pub fn detect() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browse_prefers_existing_ubisoft_directory_and_falls_back_to_c() {
+        let root = std::env::temp_dir().join(format!("sccmm-browse-{}", std::process::id()));
+        let games = root.join("games");
+        let missing = root.join("missing");
+        std::fs::create_dir_all(&games).unwrap();
+        assert_eq!(first_browse_dir([missing.clone(), games.clone(), root.clone()]), games);
+        assert_eq!(first_browse_dir([missing]), PathBuf::from(r"C:\"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn tells_builds_apart() {

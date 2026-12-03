@@ -8,6 +8,7 @@ mod archive;
 mod catalog;
 mod coop_registry;
 mod fingerprint;
+mod folder;
 mod game;
 mod gamefont;
 mod github;
