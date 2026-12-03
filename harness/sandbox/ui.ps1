@@ -51,6 +51,8 @@ switch ($Action) {
  }
  'Click' {
   [SandboxUI]::SetCursorPos($X,$Y) | Out-Null
+  # Flash menus resolve their hovered item on a render frame before the press.
+  Start-Sleep -Milliseconds 150
   [SandboxUI]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
   Start-Sleep -Milliseconds $HoldMilliseconds
   [SandboxUI]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
