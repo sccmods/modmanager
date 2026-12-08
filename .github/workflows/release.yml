@@ -1,43 +1,90 @@
 name: release
 
-# Push a tag like v1.2.0 to build every mod and the manager and publish them as a GitHub release.
-# The manager's download picker and updater read these releases: one <Stem>.zip per mod, mods.json
-# (titles, tips, hashes) and SCCModManager.exe. SCCModManager-Setup.exe is the same exe: run under that
-# name it installs itself (manager/src/selfinstall.rs).
+# Builds every mod and the manager and publishes them as one GitHub release, which the manager's
+# download picker and updater read: one <Stem>.zip per mod, mods.json (titles, tips, hashes),
+# SCCModManager.exe and sources.txt (the mod commits it was built from). SCCModManager-Setup.exe
+# is the same exe: run under that name it installs itself (manager/src/selfinstall.rs).
+#
+# Automatic: a push to main that changes manager/Cargo.toml publishes v<version> unless that
+# release already exists. A version with a suffix (1.2.0-rc.1) becomes a pre-release, which only
+# managers with TEST VERSIONS on install. Pushing a tag vX.Y.Z, or running this by hand with a tag,
+# publishes (or re-uploads) that tag. Nothing here commits: the version bump is the only commit.
+# The scheme is in RELEASING.md.
 on:
   push:
+    branches: [main]
+    paths: [manager/Cargo.toml]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to publish (e.g. v1.2.0)"
+        description: "Tag to publish (e.g. v1.2.0); it must match manager/Cargo.toml"
         required: true
 
 permissions:
   contents: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: windows-latest
-    env:
-      TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
 
+      - name: Release tag
+        id: tag
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          $metadata = cargo metadata --no-deps --format-version 1 --manifest-path manager/Cargo.toml | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = ($metadata.packages | Where-Object name -eq 'sccmodmanager').version
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') { $tag = $env:INPUT_TAG }
+          elseif ($env:GITHUB_REF -like 'refs/tags/*') { $tag = $env:GITHUB_REF_NAME }
+          else { $tag = "v$version" }
+          # The updater compares the exe's own version with the tag: they must agree, or a release
+          # would offer itself again on every start.
+          if ($tag -cne "v$version") {
+            throw "Release tag $tag must match manager/Cargo.toml version v$version so the updater can recognize the installed version."
+          }
+          $skip = 'false'
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF -like 'refs/heads/*') {
+            gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+            if ($LASTEXITCODE -eq 0) {
+              Write-Host "$tag is already released; nothing to do."
+              $skip = 'true'
+            }
+            $global:LASTEXITCODE = 0
+          }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "skip=$skip" >> $env:GITHUB_OUTPUT
+          "prerelease=$(if ($tag.Contains('-')) { 'true' } else { 'false' })" >> $env:GITHUB_OUTPUT
+
       - name: Mod sources
+        if: steps.tag.outputs.skip != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.SCCMODS_TOKEN }}
         run: |
           # Public source checkouts need no secret. An optional token enables private repos.
           if [ -n "$GH_TOKEN" ]; then gh auth setup-git; fi
+          mkdir -p out/release
           grep -v '^#' repos.txt | while read -r folder repo; do
-            [ -z "$folder" ] || git clone -q --depth 1 "https://github.com/$repo.git" "mods/$folder"
+            [ -z "$folder" ] && continue
+            git clone -q --depth 1 "https://github.com/$repo.git" "mods/$folder"
+            echo "$repo $(git -C "mods/$folder" rev-parse HEAD)" >> out/release/sources.txt
           done
+          echo "sccmods/modmanager $GITHUB_SHA" >> out/release/sources.txt
 
       - uses: actions/cache@v4
+        if: steps.tag.outputs.skip != 'true'
         with:
           path: |
             ~/.cargo/registry
@@ -45,17 +92,8 @@ jobs:
             manager/target
           key: cargo-${{ hashFiles('manager/Cargo.lock') }}
 
-      - name: Check release version
-        shell: pwsh
-        run: |
-          $metadata = cargo metadata --no-deps --format-version 1 --manifest-path manager/Cargo.toml | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $version = ($metadata.packages | Where-Object name -eq 'sccmodmanager').version
-          if ($env:TAG -cne "v$version") {
-            throw "Release tag $env:TAG must match manager/Cargo.toml version v$version so the updater can recognize the installed version."
-          }
-
       - name: Manager
+        if: steps.tag.outputs.skip != 'true'
         shell: cmd
         run: |
           cargo test --locked --manifest-path manager\Cargo.toml || exit /b 1
@@ -64,20 +102,24 @@ jobs:
           copy /y manager\target\release\check-ini.exe tools\ || exit /b 1
 
       - name: Audit mod settings
+        if: steps.tag.outputs.skip != 'true'
         shell: cmd
         run: python tools\audit-mods.py
 
       - name: Mods
+        if: steps.tag.outputs.skip != 'true'
         shell: cmd
         run: call build.bat
 
       - name: Offline co-op tests
+        if: steps.tag.outputs.skip != 'true'
         shell: cmd
         run: |
           call mods\Sync\test\run.bat || exit /b 1
           call mods\NoConnect\tests\run.bat || exit /b 1
 
       - name: Package
+        if: steps.tag.outputs.skip != 'true'
         shell: cmd
         run: |
           tools\check-ini.exe --manifest out\release\mods.json out\scripts repos.txt || exit /b 1
@@ -87,12 +129,18 @@ jobs:
           dir out\release
 
       - name: Publish
+        if: steps.tag.outputs.skip != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          PRERELEASE: ${{ steps.tag.outputs.prerelease }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" out/release/* --clobber
-          else
-            gh release create "$TAG" out/release/* --title "$TAG" --generate-notes
+            exit 0
           fi
+          args=(--title "$TAG" --target "$GITHUB_SHA")
+          if [ -f "docs/releases/$TAG.md" ]; then args+=(--notes-file "docs/releases/$TAG.md"); else args+=(--generate-notes); fi
+          if [ "$PRERELEASE" = true ]; then args+=(--prerelease); fi
+          gh release create "$TAG" out/release/* "${args[@]}"
