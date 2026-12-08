@@ -14,6 +14,9 @@ Download it, point it at the game, pick what you want. Done.
 
 ![One-click mods, live settings, saves backed up, automatic updates](.github/assets/features.png)
 
+Questions, bug reports, finding co-op partners: join the [SCC Mods Discord](https://discord.gg/gCVynsEBpH)
+(also the Discord icon at the top of the manager).
+
 ## Get started
 
 1. Download **`SCCModManager-Setup.exe`** from the [latest release](../../releases/latest) and run it.

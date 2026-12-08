@@ -79,6 +79,10 @@ pub(super) const ICON_STOP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" v
 pub(super) const ICON_RESTART: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4z" fill="#fff"/></svg>"##;
 pub(super) const ICON_CHEVRON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 8.5l7 7 7-7" stroke="#fff" stroke-width="2.6" fill="none"/></svg>"##;
 pub(super) const ICON_CROSS: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="#fff" stroke-width="2.6"/></svg>"##;
+pub(super) const ICON_DISCORD: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 48"><path fill="#fff" d="m40.6 0-1.7 3.4a49 49 0 0 0-14.5 0L22.7 0Q16 1.2 9.7 4A53 53 0 0 0 .2 40a53 53 0 0 0 16 8q2-2.7 3.4-5.5-2.7-1-5.4-2.6l1.3-1a38 38 0 0 0 32 0l1.4 1q-2.5 1.5-5.4 2.6Q45 45.4 47 48a53 53 0 0 0 16-8 53 53 0 0 0-9.4-36 52 52 0 0 0-13-4M21 32.7c-3 0-5.7-2.8-5.7-6.3S18 20 21.1 20s5.8 2.9 5.7 6.4-2.5 6.3-5.7 6.3m21 0c-3 0-5.6-2.8-5.6-6.3S39 20 42.2 20s5.7 2.9 5.7 6.4-2.5 6.3-5.7 6.3"/></svg>"##;
+
+/// The players' Discord server, opened by the icon in the header.
+pub(super) const DISCORD_URL: &str = "https://discord.gg/gCVynsEBpH";
 
 const ICONS: &[(&str, &str)] = &[
     ("play.svg", ICON_PLAY),
@@ -86,6 +90,7 @@ const ICONS: &[(&str, &str)] = &[
     ("restart.svg", ICON_RESTART),
     ("chevron.svg", ICON_CHEVRON),
     ("cross.svg", ICON_CROSS),
+    ("discord.svg", ICON_DISCORD),
 ];
 
 pub(crate) struct Assets;
@@ -584,6 +589,28 @@ impl ModManager {
         } else {
             dot.into_any_element()
         };
+        // The Discord icon: grey, white on hover or with the keyboard on it; opens the invite.
+        let discord = div()
+            .id("discord")
+            .group("discord-g")
+            .h(px(40.))
+            .px(px(8.))
+            .mr(px(10.))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .child(
+                svg()
+                    .path("discord.svg")
+                    .w(px(30.))
+                    .h(px(22.5))
+                    .text_color(c(if self.kb_is("discord") { TEXT } else { MUTED }))
+                    .group_hover("discord-g", |s| s.text_color(c(TEXT))),
+            );
+        let discord = self.nav("discord", discord, cx, |_, _, cx| cx.open_url(DISCORD_URL));
+        let discord = Self::tipped("discord", tr("Join the SCC Mods Discord."), discord, cx);
         let idle = !busy;
         let mut buttons = div().flex().mirror().items_center().gap(px(6.));
         if self.running {
@@ -613,7 +640,15 @@ impl ModManager {
                     .child(Self::logo())
                     .child(div().text_size(px(58.)).line_height(px(62.)).child(tr("MOD MANAGER"))),
             )
-            .when(!self.need_game, |d| d.child(div().h(px(40.)).flex().mirror().items_center().child(dot).child(buttons)))
+            .child(
+                div()
+                    .h(px(40.))
+                    .flex()
+                    .mirror()
+                    .items_center()
+                    .child(discord)
+                    .when(!self.need_game, |d| d.child(dot).child(buttons)),
+            )
     }
 
     /// The mod's on / off checkbox at the left of its row.
