@@ -6,7 +6,7 @@ Everything you need to play **Splinter Cell: Conviction** on a modern PC, in one
 Download it, point it at the game, pick what you want. Done.
 
 - Fixes for modern PCs, widescreen, windowed mode, controllers
-- 30+ mods: knockouts, smarter enemies, better visuals, cheats, checkpoints and more
+- 48 mods: knockouts, smarter enemies, better visuals, cheats, checkpoints and more
 - Change settings while you play, with no restart for most of them
 - Play co-op with a friend over the internet (experimental)
 - Your saves are backed up automatically
