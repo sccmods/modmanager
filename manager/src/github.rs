@@ -143,6 +143,61 @@ impl Client {
         Ok(r.body)
     }
 
+    /// The `scc-*` repos (not archived) of a GitHub organization or user, as `owner/name`. With a
+    /// token, an organization's private repos the token can read count too, and so do a user's own
+    /// private repos when the token is theirs.
+    pub fn scc_repos(&self, owner: &str) -> Result<Vec<String>, String> {
+        let org = format!("/orgs/{owner}/repos?type=all&per_page=100");
+        let (mut base, mut first) = (org.clone(), self.list(&format!("{org}&page=1"), owner)?);
+        if first.is_none() {
+            // Not an organization.
+            base = if self.token.is_some() && self.login().is_some_and(|l| l.eq_ignore_ascii_case(owner)) {
+                "/user/repos?affiliation=owner&per_page=100".into()
+            } else {
+                format!("/users/{owner}/repos?type=owner&per_page=100")
+            };
+            first = self.list(&format!("{base}&page=1"), owner)?;
+        }
+        let Some(mut all) = first else { return Err(status_error(404, owner, self.token.is_some())) };
+        let mut last = all.len();
+        let mut page = 2;
+        while last == 100 && page <= 10 {
+            let more = self.list(&format!("{base}&page={page}"), owner)?.unwrap_or_default();
+            last = more.len();
+            all.extend(more);
+            page += 1;
+        }
+        let flag = |r: &Value, k: &str| r.get(k).and_then(Value::as_bool).unwrap_or(false);
+        let mut out: Vec<String> = all
+            .iter()
+            .filter(|r| !flag(r, "archived") && !flag(r, "disabled"))
+            .map(|r| s(r, "full_name"))
+            .filter(|n| is_scc(n) && n.split('/').next().is_some_and(|o| o.eq_ignore_ascii_case(owner)))
+            .collect();
+        out.sort_by_key(|n| n.to_ascii_lowercase());
+        out.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        Ok(out)
+    }
+
+    /// One page of a repo list; None if there is no such owner (404).
+    fn list(&self, path: &str, owner: &str) -> Result<Option<Vec<Value>>, String> {
+        let r = self.get(&format!("{API}{path}"), "application/vnd.github+json", &mut |_, _| true)?;
+        match r.status {
+            200 => {
+                let v: Value = serde_json::from_slice(&r.body).map_err(|e| crate::i18n::trf("BAD REPLY FROM GITHUB: {0}", &[&e]))?;
+                Ok(Some(v.as_array().cloned().unwrap_or_default()))
+            }
+            404 => Ok(None),
+            s => Err(status_error(s, owner, self.token.is_some())),
+        }
+    }
+
+    /// The token's own account name.
+    fn login(&self) -> Option<String> {
+        let v = self.json("/user", "user").ok()?;
+        Some(s(&v, "login")).filter(|l| !l.is_empty())
+    }
+
     /// A file from the repo's default branch (used for the live catalog).
     pub fn file(&self, repo: &str, path: &str) -> Result<Vec<u8>, String> {
         let r = self.get(&format!("{API}/repos/{repo}/contents/{path}"), "application/vnd.github.raw+json", &mut |_, _| true)?;
@@ -151,6 +206,28 @@ impl Client {
         }
         Ok(r.body)
     }
+}
+
+/// A repo whose name starts with `scc-` is a mod repo.
+pub fn is_scc(full_name: &str) -> bool {
+    full_name.rsplit('/').next().is_some_and(|n| n.len() > 4 && n.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("scc-")))
+}
+
+/// The GitHub user or organization in what the player pasted: `name`, `@name`, or a link to it
+/// or one of its repos. None if it can't be one.
+pub fn parse_owner(input: &str) -> Option<String> {
+    let mut t = input.trim();
+    for prefix in ["https://", "http://", "www.", "github.com/", "@"] {
+        if t.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix)) {
+            t = &t[prefix.len()..];
+        }
+    }
+    let name = t.split(['/', '?', '#']).next()?;
+    let ok = (1..=39).contains(&name.len())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        && !name.starts_with('-')
+        && !name.ends_with('-');
+    ok.then(|| name.to_string())
 }
 
 /// `*` matches any run of characters (including `/`); case-insensitive, like Windows file names.
@@ -191,6 +268,30 @@ mod tests {
     }
 
     #[test]
+    fn owners_and_mod_repos() {
+        use super::{is_scc, parse_owner};
+        for (input, want) in [
+            ("sccmods", Some("sccmods")),
+            (" @Some-One ", Some("Some-One")),
+            ("https://github.com/sccmods", Some("sccmods")),
+            ("github.com/sccmods/scc-hello", Some("sccmods")),
+            ("HTTPS://WWW.GITHUB.COM/x/?tab=repositories", Some("x")),
+            ("", None),
+            ("-bad", None),
+            ("bad-", None),
+            ("two words", None),
+            ("a_b", None),
+            ("ééé/x", None),
+            ("../x", None),
+            (&"x".repeat(40), None),
+        ] {
+            assert_eq!(parse_owner(input).as_deref(), want, "{input:?}");
+        }
+        assert!(is_scc("o/scc-hello") && is_scc("o/SCC-Hello") && is_scc("scc-x"));
+        assert!(!is_scc("o/scc-") && !is_scc("o/scchello") && !is_scc("o/my-scc-mod") && !is_scc("scc-/x"));
+    }
+
+    #[test]
     fn globs() {
         assert!(glob("dxvk-*.tar.gz", "dxvk-3.1.1.tar.gz"));
         assert!(glob("*native*", "dxvk-native-3.1.1-steamrt-sniper.tar.gz"));
@@ -210,5 +311,16 @@ mod tests {
         assert!(r[0].assets.iter().any(|a| a.name == "SplinterCellConviction.FusionFix.zip"));
         let r = c.releases("doitsujin/dxvk", None).unwrap();
         assert!(!r.is_empty());
+    }
+
+    /// Live: the public example mod is found anonymously (run with `cargo test -- --ignored`).
+    #[test]
+    #[ignore]
+    fn live_scc_repos() {
+        let anonymous = super::Client::default();
+        let found = anonymous.scc_repos("sccmods").unwrap();
+        assert!(found.iter().any(|r| r == "sccmods/scc-hello"), "{found:?}");
+        assert!(found.iter().all(|r| super::is_scc(r)));
+        assert!(anonymous.scc_repos("this-owner-does-not-exist-sccmm").is_err());
     }
 }

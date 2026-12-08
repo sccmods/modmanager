@@ -1,4 +1,5 @@
 //! What the download picker offers: this repo's mods and the manager itself (from the newest
+//! release's `mods.json`), the mods of the sources' `scc-*` repos (each from its own newest
 //! release's `mods.json`), plus the third-party packages listed in `catalog.json`. Nothing outside
 //! these repos is ever offered.
 
@@ -106,6 +107,10 @@ pub struct Catalog {
     pub menu: MenuSpec,
     pub mods: ModsSpec,
     pub packages: Vec<Package>,
+    /// GitHub users and organizations whose `scc-*` repos are offered as mods, before the ones the
+    /// player adds under SOURCES.
+    #[serde(default)]
+    pub sources: Vec<String>,
 }
 
 /// One entry of a release's `mods.json` (written by `check-ini --manifest`).
@@ -120,16 +125,57 @@ pub struct ModInfo {
     /// BLAKE3 of the released .asi, to tell whether the installed copy is the same build.
     #[serde(default)]
     pub hash: String,
+    /// Unfinished (`;@mod ... experimental`): shown with the yellow EXPERIMENTAL tag.
+    #[serde(default)]
+    pub experimental: bool,
+    /// Its source repo (`owner/name`).
+    #[serde(default)]
+    pub repo: String,
     #[serde(default)]
     pub tr: Tr,
+}
+
+/// A mod of a source's `scc-*` repo: one entry of the `mods.json` in that repo's release.
+#[derive(Clone, Debug)]
+pub struct Found {
+    pub repo: String,
+    pub info: ModInfo,
+}
+
+/// Picker id of a source repo's mod (the bundled ones are `mod:<stem>`).
+pub fn found_id(repo: &str, stem: &str) -> String {
+    format!("ext:{}:{}", repo.to_ascii_lowercase(), stem)
+}
+
+/// A mod stem a source repo may use: becomes `scripts\<stem>.asi`, so plain file-name characters
+/// only, and no Windows device name.
+pub fn valid_stem(s: &str) -> bool {
+    let base = s.split('.').next().unwrap_or("").to_ascii_uppercase();
+    let device = ["CON", "PRN", "AUX", "NUL"].contains(&base.as_str())
+        || (base.len() == 4 && (base.starts_with("COM") || base.starts_with("LPT")) && base.as_bytes()[3].is_ascii_digit());
+    !s.is_empty()
+        && s.len() <= 64
+        && !s.starts_with(['.', '-'])
+        && !s.ends_with('.')
+        && !device
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+}
+
+/// `owner/name` with an `scc-` prefix dropped, lower case: a renamed mod repo still matches.
+pub fn repo_key(repo: &str) -> String {
+    let r = repo.trim().to_ascii_lowercase();
+    match r.split_once('/') {
+        Some((owner, name)) => format!("{owner}/{}", name.strip_prefix("scc-").unwrap_or(name)),
+        None => r,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     /// The manager itself (self-update).
     Menu,
-    /// One of this repo's ASI mods.
-    Mod { stem: String, hash: String, server: bool },
+    /// An ASI mod: one of this repo's, or of a source's `scc-*` repo.
+    Mod { stem: String, hash: String, server: bool, experimental: bool },
     /// Third-party package from `catalog.json`.
     Package,
 }
@@ -170,9 +216,9 @@ impl Catalog {
         Self::parse(BUILTIN.as_bytes()).expect("built-in catalog.json")
     }
 
-    /// The manager, then this repo's mods (`mods` from the newest release; empty until fetched),
-    /// then the third-party packages.
-    pub fn items(&self, mods: &[ModInfo]) -> Vec<Item> {
+    /// The manager, then the mods (this repo's from its newest release, then the sources'; empty
+    /// until fetched) by title, then the third-party packages.
+    pub fn items(&self, mods: &[ModInfo], found: &[Found]) -> Vec<Item> {
         let mut out = vec![Item {
             id: "menu".into(),
             kind: Kind::Menu,
@@ -189,22 +235,10 @@ impl Catalog {
             obsolete: Vec::new(),
         }];
         for m in mods {
-            let (title, tip) = pick(&m.title, &m.tip, &m.tr);
-            out.push(Item {
-                id: format!("mod:{}", m.stem),
-                kind: Kind::Mod { stem: m.stem.clone(), hash: m.hash.clone(), server: m.server },
-                title,
-                tip,
-                repo: self.repo.clone(),
-                tag: None,
-                asset: self.mods.asset.replace("{stem}", &m.stem),
-                skip_asset: None,
-                files: self.mods.files.clone(),
-                set: Vec::new(),
-                detect: Detect { files: vec![format!("scripts/{}.asi", m.stem), format!("scripts/{}.asi.disabled", m.stem)], marker: None },
-                keep: self.mods.keep.clone(),
-                obsolete: self.mods.obsolete.get(&m.stem).cloned().unwrap_or_default(),
-            });
+            out.push(self.mod_item(format!("mod:{}", m.stem), &self.repo, m, false));
+        }
+        for f in found {
+            out.push(self.mod_item(found_id(&f.repo, &f.info.stem), &f.repo, &f.info, true));
         }
         out[1..].sort_by(|a, b| a.title.cmp(&b.title));
         for p in &self.packages {
@@ -227,6 +261,27 @@ impl Catalog {
         }
         out
     }
+
+    /// The row of an ASI mod released by `repo` (`source`: a source's repo, named in its tip).
+    fn mod_item(&self, id: String, repo: &str, m: &ModInfo, source: bool) -> Item {
+        let (title, tip) = pick(&m.title, &m.tip, &m.tr);
+        let tip = if source { leak(&format!("{tip}\ngithub.com/{repo}")) } else { tip };
+        Item {
+            id,
+            kind: Kind::Mod { stem: m.stem.clone(), hash: m.hash.clone(), server: m.server, experimental: m.experimental },
+            title,
+            tip,
+            repo: repo.to_string(),
+            tag: None,
+            asset: self.mods.asset.replace("{stem}", &m.stem),
+            skip_asset: None,
+            files: self.mods.files.clone(),
+            set: Vec::new(),
+            detect: Detect { files: vec![format!("scripts/{}.asi", m.stem), format!("scripts/{}.asi.disabled", m.stem)], marker: None },
+            keep: self.mods.keep.clone(),
+            obsolete: if source { Vec::new() } else { self.mods.obsolete.get(&m.stem).cloned().unwrap_or_default() },
+        }
+    }
 }
 
 impl Item {
@@ -240,10 +295,47 @@ impl Item {
     }
 }
 
-/// `v1.2.10` > `v1.2.9`; non-numeric parts compare as text.
+/// `v1.2.10` > `v1.2.9`, and a release > its pre-releases (`1.1.0` > `1.1.0-rc.2` > `1.1.0-rc.1`).
 pub fn newer(a: &str, b: &str) -> bool {
-    let parts = |s: &str| -> Vec<u64> { s.trim_start_matches(['v', 'V']).split(['.', '-']).map(|p| p.parse().unwrap_or(0)).collect() };
-    parts(a) > parts(b)
+    cmp_version(a, b) == std::cmp::Ordering::Greater
+}
+
+/// Semantic version order of two tags (`v` prefix and `+build` ignored; missing parts are 0).
+pub fn cmp_version(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    let split = |s: &str| -> (Vec<u64>, Option<String>) {
+        let s = s.trim().trim_start_matches(['v', 'V']);
+        let s = s.split('+').next().unwrap_or("");
+        let (core, pre) = match s.split_once('-') {
+            Some((c, p)) => (c, Some(p.to_string())),
+            None => (s, None),
+        };
+        (core.split('.').map(|p| p.parse().unwrap_or(0)).collect(), pre)
+    };
+    let ((mut na, pa), (mut nb, pb)) = (split(a), split(b));
+    let len = na.len().max(nb.len());
+    na.resize(len, 0);
+    nb.resize(len, 0);
+    na.cmp(&nb).then_with(|| match (pa, pb) {
+        (None, None) => Equal,
+        (None, Some(_)) => Greater,
+        (Some(_), None) => Less,
+        (Some(x), Some(y)) => {
+            let (xs, ys): (Vec<&str>, Vec<&str>) = (x.split('.').collect(), y.split('.').collect());
+            for (p, q) in xs.iter().zip(&ys) {
+                let o = match (p.parse::<u64>(), q.parse::<u64>()) {
+                    (Ok(m), Ok(n)) => m.cmp(&n),
+                    (Ok(_), Err(_)) => Less,
+                    (Err(_), Ok(_)) => Greater,
+                    _ => p.cmp(q),
+                };
+                if o != Equal {
+                    return o;
+                }
+            }
+            xs.len().cmp(&ys.len())
+        }
+    })
 }
 
 #[cfg(test)]
@@ -262,10 +354,19 @@ mod tests {
     #[test]
     fn builtin_parses() {
         let c = Catalog::builtin();
-        let items = c.items(&[ModInfo { stem: "ConvictionSights".into(), title: "SIGHTS".into(), tip: String::new(), server: true, hash: String::new(), tr: Default::default() }]);
+        let info = |stem: &str| ModInfo { stem: stem.into(), title: stem.to_uppercase(), tip: String::new(), server: true, hash: String::new(), experimental: false, repo: String::new(), tr: Default::default() };
+        let found = [Found { repo: "someone/scc-hello".into(), info: ModInfo { experimental: true, ..info("SCCHello") } }];
+        let items = c.items(&[ModInfo { title: "SIGHTS".into(), ..info("ConvictionSights") }], &found);
         assert_eq!(items[0].kind, Kind::Menu);
-        assert_eq!(items[1].asset, "ConvictionSights.zip");
-        assert_eq!(items[1].repo, c.repo);
+        let sights = items.iter().find(|i| i.id == "mod:ConvictionSights").unwrap();
+        assert_eq!(sights.asset, "ConvictionSights.zip");
+        assert_eq!(sights.repo, c.repo);
+        let hello = items.iter().find(|i| i.id == "ext:someone/scc-hello:SCCHello").unwrap();
+        assert_eq!((hello.repo.as_str(), hello.asset.as_str()), ("someone/scc-hello", "SCCHello.zip"));
+        assert!(matches!(hello.kind, Kind::Mod { experimental: true, .. }) && hello.tip.ends_with("github.com/someone/scc-hello"));
+        assert_eq!(hello.files[0].to, "scripts/");
+        assert!(hello.obsolete.is_empty());
+        assert!(c.sources.iter().any(|s| s == "sccmods"));
         assert!(items.iter().any(|i| i.id == "dxvk"));
         // Fusion Fix and scc-lan-fix are not offered: our mods do their jobs.
         assert!(!items.iter().any(|i| i.id == "fusionfix" || i.id == "lan-fix"));
@@ -291,5 +392,28 @@ mod tests {
         assert!(newer("v1.2.10", "v1.2.9"));
         assert!(newer("1.1.0", "v1.0.9"));
         assert!(!newer("v1.0.0", "1.0.0"));
+        assert!(!newer("1.0", "1.0.0") && !newer("1.0.0", "1.0"));
+        // A release is newer than its pre-releases, which order among themselves.
+        assert!(newer("v1.1.0", "v1.1.0-rc.1"));
+        assert!(!newer("v1.1.0-rc.1", "v1.1.0"));
+        assert!(newer("v1.1.0-rc.2", "v1.1.0-rc.1"));
+        assert!(newer("v1.1.0-rc.10", "v1.1.0-rc.9"));
+        assert!(newer("v1.1.0-rc.1", "v1.0.9"));
+        assert!(newer("1.1.0-beta", "1.1.0-alpha.3"));
+        assert!(newer("1.1.0-rc.1.1", "1.1.0-rc.1"));
+        assert!(!newer("1.1.0+abc", "1.1.0"));
+    }
+
+    #[test]
+    fn stems_and_repos() {
+        for ok in ["SCCHello", "Conviction.Sync", "my-mod_2"] {
+            assert!(valid_stem(ok), "{ok}");
+        }
+        for bad in ["", "..", "../x", "a/b", "a\\b", "con", "NUL.x", "com1", "LPT9", ".hidden", "-x", "x.", "spa ce", "C:x", &"x".repeat(65)] {
+            assert!(!valid_stem(bad), "{bad}");
+        }
+        assert!(valid_stem("console") && valid_stem("COM"));
+        assert_eq!(repo_key("sccmods/scc-attachments"), repo_key("SCCmods/attachments"));
+        assert_ne!(repo_key("sccmods/scc-attachments"), repo_key("other/attachments"));
     }
 }

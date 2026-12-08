@@ -690,8 +690,8 @@ mod tests {
     }
 
     fn mod_item(stem: &str) -> Item {
-        let info = ModInfo { stem: stem.into(), title: stem.to_uppercase(), tip: String::new(), server: false, hash: String::new(), tr: Default::default() };
-        Catalog::builtin().items(&[info]).into_iter().find(|i| i.id == format!("mod:{stem}")).unwrap()
+        let info = ModInfo { stem: stem.into(), title: stem.to_uppercase(), tip: String::new(), server: false, hash: String::new(), experimental: false, repo: String::new(), tr: Default::default() };
+        Catalog::builtin().items(&[info], &[]).into_iter().find(|i| i.id == format!("mod:{stem}")).unwrap()
     }
 
     fn put(sys: &Path, item: &Item, tag: &str, files: &[(&str, &[u8])]) -> Result<Outcome, String> {
@@ -931,7 +931,7 @@ mod tests {
     #[test]
     fn removal_keeps_unsupported_settings_but_rolls_back_for_locked_settings() {
         use std::os::windows::fs::OpenOptionsExt;
-        let item = fixture_catalog().items(&[]).into_iter().find(|i| i.id == "lan-fix").unwrap();
+        let item = fixture_catalog().items(&[], &[]).into_iter().find(|i| i.id == "lan-fix").unwrap();
         let ini = "scripts/SplinterCellConviction.FusionFix.ini";
         for (name, bytes) in [("wide", b"\xFF\xFE[\0L\0A\0N\0]\0".as_slice()), ("binary", b"\0settings"), ("missing", b""), ("locked", b"[LAN]\nFixLAN=0\n")] {
             let sys = tmp(&format!("remove-settings-{name}"));
@@ -1008,7 +1008,7 @@ mod tests {
             b[0xD0..0xD4].copy_from_slice(&id.image_size.to_le_bytes());
             b
         };
-        let item = fixture_catalog().items(&[]).into_iter().find(|i| i.id == "fusionfix").unwrap();
+        let item = fixture_catalog().items(&[], &[]).into_iter().find(|i| i.id == "fusionfix").unwrap();
         let ini = "[UNLOCKS]\r\nUnlockDLC = 1 // Unlocks all DLC\r\n[SPLITSCREEN]\r\nEnable = 1\r\n";
         let ff = "scripts/SplinterCellConviction.FusionFix.ini";
         for (name, id, dlc) in [("ff-ubi", Some(game::UBI2015), "0"), ("ff-retail", Some(game::RETAIL), "1"), ("ff-noexe", None, "1")] {
@@ -1034,7 +1034,7 @@ mod tests {
         let sys = tmp("pkg");
         fs::write(sys.join("systemdetection.dll"), b"original").unwrap();
         fs::write(sys.join("scripts/SplinterCellConviction.FusionFix.ini"), "[LAN]\nFixLAN = 1\n").unwrap();
-        let item = fixture_catalog().items(&[]).into_iter().find(|i| i.id == "lan-fix").unwrap();
+        let item = fixture_catalog().items(&[], &[]).into_iter().find(|i| i.id == "lan-fix").unwrap();
         let (r, a) = release("v1.4", "systemdetection.dll", 7);
         let out = install(&sys, &item, &r, &a, b"MZ lan fix FusionFix").unwrap();
         assert!(out.summary.contains("FIXLAN = 0"), "{}", out.summary);
@@ -1051,8 +1051,8 @@ mod tests {
     fn mod_update_keeps_settings_and_off_state() {
         let sys = tmp("mod");
         let c = Catalog::builtin();
-        let info = ModInfo { stem: "ConvictionX".into(), title: "X".into(), tip: String::new(), server: false, hash: String::new(), tr: Default::default() };
-        let item = c.items(&[info]).into_iter().find(|i| i.id == "mod:ConvictionX").unwrap();
+        let info = ModInfo { stem: "ConvictionX".into(), title: "X".into(), tip: String::new(), server: false, hash: String::new(), experimental: false, repo: String::new(), tr: Default::default() };
+        let item = c.items(&[info], &[]).into_iter().find(|i| i.id == "mod:ConvictionX").unwrap();
         fs::write(sys.join("scripts/ConvictionX.asi.disabled"), b"old").unwrap();
         fs::write(sys.join("scripts/ConvictionX.ini"), "[X]\nSpeed=9\n").unwrap();
         let zip = {
@@ -1079,8 +1079,8 @@ mod tests {
         fs::write(sys.join("scripts/ConvictionINI_Echelon.asi.disabled"), b"old").unwrap();
         fs::write(sys.join("scripts/UMDMods/ConvictionINI_AiConfig.ini"), "[A]\nMine=1\n").unwrap();
         let c = Catalog::builtin();
-        let info = ModInfo { stem: "ConvictionINI".into(), title: "INI".into(), tip: String::new(), server: true, hash: String::new(), tr: Default::default() };
-        let item = c.items(&[info]).into_iter().find(|i| i.id == "mod:ConvictionINI").unwrap();
+        let info = ModInfo { stem: "ConvictionINI".into(), title: "INI".into(), tip: String::new(), server: true, hash: String::new(), experimental: false, repo: String::new(), tr: Default::default() };
+        let item = c.items(&[info], &[]).into_iter().find(|i| i.id == "mod:ConvictionINI").unwrap();
         // A template for the override file, as a bare asset mapped into UMDMods.
         let tpl = Item { files: vec![crate::catalog::FileRule { from: "*".into(), to: "scripts/UMDMods/".into() }], ..item.clone() };
         let (r, a) = release("v1.0.0", "ConvictionINI_AiConfig.ini", 9);
@@ -1099,7 +1099,7 @@ mod tests {
         let sys = tmp("loader");
         fs::write(sys.join("dinput8.dll"), b"MZ Ultimate-ASI-Loader").unwrap();
         let c = Catalog::builtin();
-        let mut item = c.items(&[]).into_iter().find(|i| i.id == "dxvk").unwrap();
+        let mut item = c.items(&[], &[]).into_iter().find(|i| i.id == "dxvk").unwrap();
         item.files = vec![crate::catalog::FileRule { from: "*".into(), to: "dinput8.dll".into() }];
         let (r, a) = release("v1", "xidi.dll", 3);
         let out = install(&sys, &item, &r, &a, b"MZ xidi").unwrap();

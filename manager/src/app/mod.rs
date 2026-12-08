@@ -129,6 +129,8 @@ struct ModManager {
     dl: picker::Downloads,
     /// UPDATE ALL is running: install the next update when the current one is done.
     update_queue: bool,
+    /// The automatic manager update had its one chance this run.
+    auto_update_tried: bool,
     /// The MOD MENU page and what Conviction.Sync reports.
     live: live::Live,
     /// The selected mod re-reads its settings while the game runs.
@@ -279,6 +281,7 @@ impl ModManager {
             fp_text: String::new(),
             dl: picker::Downloads::new(&system_dir),
             update_queue: false,
+            auto_update_tried: false,
             live: Default::default(),
             sel_live: false,
             save_paths: None,

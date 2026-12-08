@@ -607,7 +607,7 @@ impl ModManager {
             .cursor_pointer()
             .when(self.kb_is("coop-head"), |d| d.text_color(c(LINE)))
             .hover(|s| s.text_color(c(LINE)))
-            .child(div().flex().mirror().items_center().gap(px(10.)).text_size(px(22.)).child(div().w(px(30.)).flex().justify_center().child(self.chevron("fold:coop", open, -90., 0., 16., MUTED))).child(tr("PLAY WITH A FRIEND")))
+            .child(div().flex().mirror().items_center().gap(px(10.)).text_size(px(22.)).child(div().w(px(30.)).flex().justify_center().child(self.chevron("fold:coop", open, -90., 0., 16., MUTED))).child(tr("PLAY WITH A FRIEND")).child(Self::experimental_tag("coop-experimental", cx)))
             .children(summary.map(|(t, col)| div().text_size(px(14.)).text_color(c(col)).child(t)));
         let head = self.nav("coop-head", head, cx, |this, _, cx| this.toggle_coop(cx));
         let head = Self::tipped("coop-head", tr("Play co-op over the internet: one hosts, the other joins."), head, cx);

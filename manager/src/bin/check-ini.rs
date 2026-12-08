@@ -149,6 +149,7 @@ fn manifest(out: &std::path::Path, dir: &std::path::Path, repos: &std::collectio
             "tip": tip,
             "tr": translations(&ini_path, &[&title, tip]),
             "server": schema::mod_server(&ini),
+            "experimental": schema::mod_experimental(&ini),
             "hash": blake3::hash(&asi).to_hex().to_string(),
             "repo": repos.get(&stem).cloned().unwrap_or_default(),
         }));
