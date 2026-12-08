@@ -528,9 +528,12 @@ impl ModManager {
         Self::tipped(key, tr("Not finished: it may not work as described."), tag, cx)
     }
 
-    pub(super) fn logo() -> impl IntoElement {
-        let dot = |x: f32, y: f32| div().absolute().left(px(x)).top(px(y)).size(px(9.)).rounded_full().bg(c(0xd40000));
-        div().relative().w(px(26.)).h(px(22.)).child(dot(8.5, 0.)).child(dot(0., 12.)).child(dot(17., 12.))
+    /// The three red dots of the window icon (assets\app.ico), `h` high: each dot 64/156 of the
+    /// height across, the whole 171/156 of it wide.
+    pub(super) fn logo(h: f32) -> impl IntoElement {
+        let (d, w) = (h * 64. / 156., h * 171. / 156.);
+        let dot = |x: f32, y: f32| div().absolute().left(px(x)).top(px(y)).size(px(d)).rounded_full().bg(c(0xd40000));
+        div().relative().flex_shrink_0().w(px(w)).h(px(h)).child(dot((w - d) / 2., 0.)).child(dot(0., h - d)).child(dot(w - d, h - d))
     }
 
     pub(super) fn hline() -> impl IntoElement {
@@ -624,6 +627,12 @@ impl ModManager {
             Some(n) => buttons.with_animation(("swap", n), anim(), |d, t| d.opacity(t).relative().left(px(lerp(10., 0., t)))).into_any_element(),
             None => buttons.into_any_element(),
         };
+        // The dots are as tall as the title's capitals and level with them. Zekton's capitals are
+        // 803/1024 of the size; its ascent (1075) and descent (191) are centred in the line.
+        const SIZE: f32 = 58.;
+        const LINE: f32 = 62.;
+        let cap = SIZE * 803. / 1024.;
+        let cap_top = (LINE - SIZE * (1075. + 191.) / 1024.) / 2. + SIZE * (1075. - 803.) / 1024.;
         div()
             .flex()
             .mirror()
@@ -637,8 +646,8 @@ impl ModManager {
                     .mirror()
                     .items_center()
                     .gap(px(18.))
-                    .child(Self::logo())
-                    .child(div().text_size(px(58.)).line_height(px(62.)).child(tr("MOD MANAGER"))),
+                    .child(div().h(px(LINE)).pt(px(cap_top)).child(Self::logo(cap)))
+                    .child(div().text_size(px(SIZE)).line_height(px(LINE)).child(tr("MOD MANAGER"))),
             )
             .child(
                 div()
