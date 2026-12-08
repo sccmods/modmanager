@@ -6,7 +6,7 @@ Download it, point it at the game, pick what you want. Done.
 - Fixes for modern PCs, widescreen, windowed mode, controllers
 - 30+ mods: knockouts, smarter enemies, better visuals, cheats, checkpoints and more
 - Change settings while you play, with no restart for most of them
-- Play co-op with a friend over the internet
+- Play co-op with a friend over the internet (experimental)
 - Your saves are backed up automatically
 
 ## Get started
@@ -52,6 +52,8 @@ path through Connect, including its cloud sync. The mod supports the Ubisoft Con
 2015 executable; it backs up save files before replacing them.
 
 ## Playing with a friend
+
+Co-op is **experimental**. LAN co-op, reconnects and split screen passed tests between one PC and a Windows Sandbox running on it, but no real internet match over ZeroTier has been tested yet. Expect rough edges and report problems.
 
 Open **MOD MENU → PLAY WITH A FRIEND**.
 
@@ -100,7 +102,7 @@ Shipped defaults: Media Mix, Smooth Stairs and Taser are off; sound propagation 
 
 ## What's included
 
-✔ = both players need it in co-op (the CO-OP CODE checks this).
+✔ = both players need it in co-op (the CO-OP CODE checks this). *Experimental* = shipped and loading, but not fully tested yet; the manager shows a yellow EXPERIMENTAL tag.
 
 **Gameplay**
 
@@ -115,11 +117,11 @@ Shipped defaults: Media Mix, Smooth Stairs and Taser are off; sound propagation 
 | REMOVABLE ATTACHMENTS | Take bought attachments off at a weapon stash, and put them back on. Solo only. | |
 | SHOOTABLE BODIES | Bullets hit bodies on the floor. | ✔ |
 | INSTANT RAGDOLL | Guards go limp the moment they die. | ✔ |
-| SMOOTH STAIRS | Characters walk smoothly on stairs. | ✔ |
+| SMOOTH STAIRS *(experimental)* | Characters walk smoothly on stairs. | ✔ |
 | AIM & FOV | Accuracy, crosshair and field of view. | ✔ |
-| TASER | A key that turns your gun into a taser that shorts out lights. Solo only. | |
+| TASER *(experimental)* | A key that turns your gun into a taser that shorts out lights. Solo only. | |
 | WHISTLE | A key that makes Sam whistle to lure the nearest guard. Solo only. | |
-| SPLIT SCREEN | Two players on one PC in co-op, each with half the screen. Offline only. | |
+| SPLIT SCREEN *(experimental)* | Two players on one PC in co-op, each with half the screen. Offline only. | |
 
 **Enemies**
 
@@ -147,11 +149,11 @@ Shipped defaults: Media Mix, Smooth Stairs and Taser are off; sound propagation 
 
 | Mod | What it does | Co-op |
 |---|---|---|
-| CO-OP DESYNC FIX | Stops co-op games falling out of sync. | ✔ |
+| CO-OP DESYNC FIX *(experimental)* | Stops co-op games falling out of sync. | ✔ |
 | FAST LOAD | Levels load a little faster. | |
 | INPUT | Raw mouse input, no mouse deceleration or smoothing, pad camera speed. | ✔ |
-| LAN CO-OP | LAN co-op without Ubisoft's servers, at home or over ZeroTier; fixes two co-op crashes. | |
-| SMOOTH CO-OP | Higher frame rate in co-op and LAN; the game's own timing is left alone. | |
+| LAN CO-OP *(experimental)* | LAN co-op without Ubisoft's servers, at home or over ZeroTier; fixes two co-op crashes. | |
+| SMOOTH CO-OP *(experimental)* | Higher frame rate in co-op and LAN; the game's own timing is left alone. | |
 | WINDOWED | Borderless or windowed play, a frame limiter, pause when you switch away. | |
 | 5.1 SURROUND FIX | The main menu remembers 5.1 surround. | |
 | SYSTEM | Quick start (no intro, no Press Start), DLC unlocked, Xbox pad layout, steadier frame pacing, more CPU cores, crash dumps. | ✔ |
@@ -160,7 +162,7 @@ Shipped defaults: Media Mix, Smooth Stairs and Taser are off; sound propagation 
 
 | Mod | What it does | Co-op |
 |---|---|---|
-| LIVE SETTINGS & CO-OP SYNC | Settings apply while you play; co-op guests use the host's settings. | |
+| LIVE SETTINGS & CO-OP SYNC *(experimental)* | Settings apply while you play; co-op guests use the host's settings. | |
 | CHECKPOINTS | Save, reload and jump between checkpoints. | ✔ |
 | CHEATS | God mode, invisibility, unlimited ammo and gadgets, points. Solo only. | |
 | ENGINE INI OVERRIDES | Change the game's own INI settings. | ✔ |
