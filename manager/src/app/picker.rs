@@ -190,6 +190,18 @@ fn save_setting_to(p: &Path, section: &str, key: &str, value: &str, comment: &st
     install::write_atomic(p, text.as_bytes())
 }
 
+/// Saves [Manager] AutoUpdate. Switching it on also forgets the version the last automatic update
+/// tried (AutoUpdated), so a manager that went back to an older version updates on the next start.
+fn save_auto_update_to(p: &Path, on: bool) -> Result<(), String> {
+    if on {
+        let tried = crate::ini::IniFile::load_utf8(p).ok().is_some_and(|f| f.get("Manager", "AutoUpdated").is_some_and(|t| !t.trim().is_empty()));
+        if tried {
+            save_setting_to(p, "Manager", "AutoUpdated", "", AUTO_UPDATED_COMMENT)?;
+        }
+    }
+    save_setting_to(p, "Manager", "AutoUpdate", if on { "1" } else { "0" }, AUTO_UPDATE_COMMENT)
+}
+
 impl Downloads {
     /// Rebuilds the rows in the chosen language.
     pub fn relocalize(&mut self) {
@@ -756,7 +768,7 @@ impl ModManager {
 
     fn toggle_auto_update(&mut self) {
         let on = !self.dl.auto_update;
-        match save_setting("Manager", "AutoUpdate", if on { "1" } else { "0" }, AUTO_UPDATE_COMMENT) {
+        match settings_path().ok_or_else(|| tr("NO EXE FOLDER").to_string()).and_then(|p| save_auto_update_to(&p, on)) {
             Ok(()) => {
                 self.dl.auto_update = on;
                 self.kick("tog-auto-update");
@@ -1002,7 +1014,9 @@ impl ModManager {
         let versions = d.versions(item);
         let tracked = d.state.packages.contains_key(&item.id);
         let busy = self.operation_busy();
-        let chosen = d.version.clone().or_else(|| versions.iter().find(|(r, _)| !r.prerelease).or(versions.first()).map(|(r, _)| r.tag.clone()));
+        // The manager's own page starts at the update it would install (a test version only when asked).
+        let menu_pick = if item.kind == Kind::Menu { d.menu_update(item) } else { None };
+        let chosen = d.version.clone().or(menu_pick).or_else(|| versions.iter().find(|(r, _)| !r.prerelease).or(versions.first()).map(|(r, _)| r.tag.clone()));
         let installed_tag = match &item.kind {
             Kind::Menu => Some(format!("v{}", env!("CARGO_PKG_VERSION"))),
             _ => d.state.packages.get(&item.id).map(|p| p.version.clone()),
@@ -1310,6 +1324,26 @@ mod tests {
         std::fs::write(&path, b"[Game]\r\nSystemDir=C:\\Andr\xe9\r\n").unwrap();
         super::save_setting_to(&path, "Manager", "Language", "fr", "; language").unwrap();
         assert_eq!(crate::ini::IniFile::load_utf8(&path).unwrap().get("Game", "SystemDir"), Some("C:\\Andr\u{e9}"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn switching_automatic_updates_on_tries_the_newest_version_again() {
+        let dir = std::env::temp_dir().join(format!("sccmm-autoupdate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.ini");
+        let get = |key: &str| crate::ini::IniFile::load_utf8(&path).unwrap().get("Manager", key).map(str::to_string);
+        std::fs::write(&path, "[Manager]\r\n; tried\r\nAutoUpdated=v1.1.2-rc.1\r\nAutoUpdate=0\r\n").unwrap();
+        super::save_auto_update_to(&path, true).unwrap();
+        assert_eq!((get("AutoUpdate").as_deref(), get("AutoUpdated").as_deref()), (Some("1"), Some("")));
+        // Switching it off keeps the version tried.
+        std::fs::write(&path, "[Manager]\r\nAutoUpdated=v1.1.3\r\nAutoUpdate=1\r\n").unwrap();
+        super::save_auto_update_to(&path, false).unwrap();
+        assert_eq!((get("AutoUpdate").as_deref(), get("AutoUpdated").as_deref()), (Some("0"), Some("v1.1.3")));
+        // No AutoUpdated key is added when there is none.
+        std::fs::write(&path, "[Manager]\r\nAutoUpdate=0\r\n").unwrap();
+        super::save_auto_update_to(&path, true).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[Manager]\r\nAutoUpdate=1\r\n");
         let _ = std::fs::remove_dir_all(dir);
     }
 
