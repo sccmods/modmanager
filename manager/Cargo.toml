@@ -1,6 +1,6 @@
 [package]
 name = "sccmodmanager"
-version = "1.2.3"
+version = "1.2.4"
 edition = "2021"
 description = "SCC Mod Manager: Splinter Cell: Conviction mod manager - edit mod INIs, enable/disable ASIs, download and update mods from GitHub, launch / stop / restart the game"
 publish = false

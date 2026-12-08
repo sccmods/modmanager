@@ -91,6 +91,31 @@ fn key(item: &Item) -> String {
     format!("{}@{}", item.repo.to_ascii_lowercase(), item.tag.as_deref().unwrap_or(""))
 }
 
+/// Downloads and installs the loader `Downloads::loader_for` picked, after a mod install: the
+/// status line's note, which is the loader's summary or why it didn't install.
+fn bring_loader(
+    client: &Client,
+    system: &Path,
+    with_loader: Option<Result<(Item, Release, crate::github::Asset), String>>,
+    progress: &mut dyn FnMut(u64, Option<u64>) -> bool,
+) -> Option<String> {
+    let r = with_loader?.and_then(|(li, lr, la)| {
+        if !progress(0, Some(la.size)) {
+            return Err(tr("cancelled").to_string());
+        }
+        let mut go = true;
+        let bytes = client.download(&la, &mut |d, t| {
+            go = go && progress(d, t);
+            go
+        })?;
+        if !go {
+            return Err(tr("cancelled").to_string());
+        }
+        install::install(system, &li, &lr, &la, &bytes).map(|o| o.summary)
+    });
+    Some(r.unwrap_or_else(|e| trf("ASI LOADER NOT INSTALLED: {0}", &[&e])))
+}
+
 /// `SCCModManager.ini` next to the exe (also used for [Game] SystemDir).
 pub(crate) fn settings_path() -> Option<PathBuf> {
     std::env::current_exe().ok().map(|e| e.with_file_name("SCCModManager.ini"))
@@ -255,6 +280,22 @@ impl Downloads {
     fn latest<'a>(&'a self, item: &'a Item) -> Option<(&'a Release, &'a crate::github::Asset)> {
         let v = self.versions(item);
         v.iter().find(|(r, _)| !r.prerelease).or(v.first()).copied()
+    }
+
+    /// The ASI loader to install along with `item`: without one the game loads no mods, so a mod
+    /// brings the loader's newest release when the game has none. Err says why it can't.
+    pub fn loader_for(&self, system: &Path, item: &Item) -> Option<Result<(Item, Release, crate::github::Asset), String>> {
+        if !matches!(item.kind, Kind::Mod { .. }) || install::loader(system).is_some() {
+            return None;
+        }
+        let l = self.items.iter().find(|i| i.id == install::LOADER_ID)?;
+        Some(match self.latest(l) {
+            Some((r, a)) => Ok((l.clone(), r.clone(), a.clone())),
+            None => Err(match self.releases_of(l) {
+                Some(Fetch::Failed(e)) => e.clone(),
+                _ => tr("NO DOWNLOAD FOR THAT VERSION").to_string(),
+            }),
+        })
     }
 
     /// The manager release to update to: the highest version above this one, a pre-release only
@@ -553,6 +594,7 @@ impl ModManager {
         let (done, total, cancel) = (job.done.clone(), job.total.clone(), job.cancel.clone());
         self.dl.job = Some(job);
         self.set_status(trf("DOWNLOADING {0} {1}", &[&item.title, &release.tag.to_uppercase()]));
+        let with_loader = self.dl.loader_for(&self.system_dir, &item);
         let client = self.dl.client.clone();
         let system = self.system_dir.clone();
         let paths = self.save_paths.clone();
@@ -570,25 +612,30 @@ impl ModManager {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let bytes = client.download(&asset, &mut |d, t| {
+                    let mut progress = |d: u64, t: Option<u64>| {
                         done.store(d, Ordering::Relaxed);
                         if let Some(t) = t {
                             total.store(t, Ordering::Relaxed);
                         }
                         !cancel.load(Ordering::Relaxed)
-                    })?;
+                    };
+                    let bytes = client.download(&asset, &mut progress)?;
                     if cancel.load(Ordering::Relaxed) {
                         return Err(tr("cancelled").to_string());
                     }
                     if menu {
-                        install::self_update(&bytes).map(|_| None)
-                    } else {
-                        if crate::game::is_running(&system) {
-                            return Err(tr("STOP THE GAME FIRST").to_string());
-                        }
-                        let saved = crate::saves::backup(&system, &super::backups::current_paths(paths));
-                        install::install(&system, &item, &release, &asset, &bytes).map(|o| Some(super::backups::with_backup_note(o.summary, saved)))
+                        return install::self_update(&bytes).map(|_| None);
                     }
+                    if crate::game::is_running(&system) {
+                        return Err(tr("STOP THE GAME FIRST").to_string());
+                    }
+                    let saved = crate::saves::backup(&system, &super::backups::current_paths(paths));
+                    let mut summary = install::install(&system, &item, &release, &asset, &bytes).map(|o| super::backups::with_backup_note(o.summary, saved))?;
+                    // The mod is in; the loader it needs follows. If that fails, the mod stays.
+                    if let Some(s) = bring_loader(&client, &system, with_loader, &mut progress) {
+                        summary = format!("{summary} · {s}");
+                    }
+                    Ok(Some(summary))
                 })
                 .await;
             drop(ticker);
@@ -1285,6 +1332,72 @@ mod tests {
         let mut bare = rel("v97.0.0", false);
         bare.assets[0].name = "other.zip".into();
         assert_eq!(set(&mut d, vec![bare], false), None);
+    }
+
+    #[test]
+    fn a_mod_brings_the_asi_loader_when_the_game_has_none() {
+        let dir = std::env::temp_dir().join(format!("sccmm-loader-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut d = super::Downloads::new(&dir);
+        let loader = d.items.iter().find(|i| i.id == crate::install::LOADER_ID).unwrap().clone();
+        let mut m = loader.clone();
+        m.id = "bloom".into();
+        m.kind = Kind::Mod { stem: "Bloom".into(), hash: String::new(), server: false, experimental: false };
+        // Its releases aren't known (yet): the mod still installs and says why the loader didn't.
+        assert!(matches!(d.loader_for(&dir, &m), Some(Err(_))));
+        d.releases.insert(super::key(&loader), super::Fetch::Failed("GITHUB SAID NO".into()));
+        assert_eq!(d.loader_for(&dir, &m).unwrap().err().as_deref(), Some("GITHUB SAID NO"));
+        let rel = |tag: &str, pre: bool| Release {
+            tag: tag.into(),
+            date: String::new(),
+            prerelease: pre,
+            assets: vec![Asset { id: 7, name: loader.asset.clone(), size: 9, url: String::new(), browser: String::new(), updated: String::new() }],
+        };
+        d.releases.insert(super::key(&loader), super::Fetch::Ready(vec![rel("v9.1.0-beta", true), rel("v9.0.0", false)]));
+        let (li, lr, la) = d.loader_for(&dir, &m).unwrap().unwrap();
+        assert_eq!((li.id.as_str(), lr.tag.as_str(), la.id), (crate::install::LOADER_ID, "v9.0.0", 7));
+        // Packages (the loader itself included) don't bring it, and a game that has a loader, under
+        // any of its names, doesn't get a second one.
+        assert!(d.loader_for(&dir, &loader).is_none());
+        std::fs::write(dir.join("dinput8.dll"), b"MZ ... Ultimate-ASI-Loader ...").unwrap();
+        assert!(d.loader_for(&dir, &m).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Live: the loader a first mod brings, downloaded from GitHub without a token, lands in an
+    /// empty game folder and comes out again (run with `cargo test -- --ignored`).
+    #[test]
+    #[ignore]
+    fn live_a_first_mod_brings_the_asi_loader() {
+        let dir = std::env::temp_dir().join(format!("sccmm-live-loader-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut d = super::Downloads::new(&dir);
+        let loader = d.items.iter().find(|i| i.id == crate::install::LOADER_ID).unwrap().clone();
+        let anonymous = crate::github::Client::default();
+        let rels = anonymous.releases(&loader.repo, loader.tag.as_deref()).unwrap();
+        d.releases.insert(super::key(&loader), super::Fetch::Ready(rels));
+        let mut m = loader.clone();
+        m.id = "bloom".into();
+        m.kind = Kind::Mod { stem: "Bloom".into(), hash: String::new(), server: false, experimental: false };
+        let (mut first, mut last) = (None, 0);
+        let note = super::bring_loader(&anonymous, &dir, d.loader_for(&dir, &m), &mut |done, total| {
+            first.get_or_insert((done, total));
+            last = done;
+            true
+        })
+        .unwrap();
+        assert!(note.starts_with("ASI LOADER V") && note.contains("INSTALLED") && !note.contains("NOT"), "{note}");
+        assert!(matches!(first, Some((0, Some(n))) if n > 0) && last > 0, "{first:?} {last}");
+        assert_eq!(crate::install::loader(&dir), Some("version.dll"));
+        assert!(d.loader_for(&dir, &m).is_none());
+        // A cancelled download installs nothing and says so.
+        let _ = std::fs::remove_file(dir.join("version.dll"));
+        let note = super::bring_loader(&anonymous, &dir, d.loader_for(&dir, &m), &mut |_, _| false).unwrap();
+        assert!(note.starts_with("ASI LOADER NOT INSTALLED"), "{note}");
+        assert_eq!(crate::install::loader(&dir), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

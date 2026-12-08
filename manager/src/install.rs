@@ -25,6 +25,8 @@ use crate::ini::{self, IniFile};
 
 pub(crate) const STATE_DIR: &str = ".sccmodmanager";
 const LOADER_DEFAULT: &str = "version.dll";
+/// The catalog id of the Ultimate ASI Loader package.
+pub const LOADER_ID: &str = "asi-loader";
 const LOADER_MARKER: &str = "Ultimate-ASI-Loader";
 const LOADER_NAMES: &[&str] = &["version.dll", "dinput8.dll", "winmm.dll", "dsound.dll", "d3d9.dll", "xinput1_3.dll"];
 
@@ -351,7 +353,7 @@ pub fn install(system: &Path, item: &Item, release: &Release, asset: &Asset, byt
     let mut state = State::read(system)?;
     let files = archive::read(&asset.name, bytes)?;
     let current_loader = loader(system);
-    let is_loader_pkg = item.id == "asi-loader";
+    let is_loader_pkg = item.id == LOADER_ID;
     let loader_name = current_loader.unwrap_or(LOADER_DEFAULT);
     let mapped = map_files(item, files, loader_name);
     if mapped.is_empty() {
@@ -381,7 +383,7 @@ pub fn install(system: &Path, item: &Item, release: &Release, asset: &Asset, byt
                 let alt = LOADER_NAMES.iter().find(|n| !n.eq_ignore_ascii_case(l) && !system.join(n).exists() && !mapped.iter().any(|(d, _)| d.eq_ignore_ascii_case(n)));
                 let Some(alt) = alt else { return Err(trf("{0} IS YOUR ASI LOADER AND {1} NEEDS THAT NAME", &[&l, &item.title])) };
                 undo.rename(&system.join(l), &system.join(alt)).map_err(|e| trf("CAN'T MOVE THE ASI LOADER: {0}", &[&e]))?;
-                if let Some(p) = state.packages.get_mut("asi-loader") {
+                if let Some(p) = state.packages.get_mut(LOADER_ID) {
                     for f in p.files.iter_mut().filter(|f| f.eq_ignore_ascii_case(l)) {
                         *f = alt.to_string();
                     }

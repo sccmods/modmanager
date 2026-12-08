@@ -27,8 +27,8 @@ Questions, bug reports, finding co-op partners: join the [SCC Mods Discord](http
    To uninstall: **Settings → Apps** (or Control Panel → Programs) → **SCC Mod Manager** →
    **Uninstall**. That removes the manager, its settings and shortcuts. The game, its mods and your
    saves stay; Visual C++ 2005 has its own entry in Apps, DirectX can't be uninstalled.
-2. Press **+** at the bottom of the mod list and install **ASI LOADER** (needed by every mod).
-   Then pick the mods and tools you like.
+2. Press **+** at the bottom of the mod list and pick the mods and tools you like. Every mod needs
+   **ASI LOADER**; your first mod installs it too.
 3. Press **▶** to play.
 
 The manager finds the game in `C:\Games\Splinter Cell Conviction` or where Ubisoft Connect or

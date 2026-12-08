@@ -82,7 +82,8 @@ pub(super) const ICON_CROSS: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" 
 pub(super) const ICON_DISCORD: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 48"><path fill="#fff" d="m40.6 0-1.7 3.4a49 49 0 0 0-14.5 0L22.7 0Q16 1.2 9.7 4A53 53 0 0 0 .2 40a53 53 0 0 0 16 8q2-2.7 3.4-5.5-2.7-1-5.4-2.6l1.3-1a38 38 0 0 0 32 0l1.4 1q-2.5 1.5-5.4 2.6Q45 45.4 47 48a53 53 0 0 0 16-8 53 53 0 0 0-9.4-36 52 52 0 0 0-13-4M21 32.7c-3 0-5.7-2.8-5.7-6.3S18 20 21.1 20s5.8 2.9 5.7 6.4-2.5 6.3-5.7 6.3m21 0c-3 0-5.6-2.8-5.6-6.3S39 20 42.2 20s5.7 2.9 5.7 6.4-2.5 6.3-5.7 6.3"/></svg>"##;
 
 /// The players' Discord server, opened by the icon in the header.
-pub(super) const DISCORD_URL: &str = "https://discord.gg/gCVynsEBpH";
+/// A redirect on sccmods.cc (Cloudflare), so the invite can change without a manager update.
+pub(super) const DISCORD_URL: &str = "https://sccmods.cc/discord";
 
 const ICONS: &[(&str, &str)] = &[
     ("play.svg", ICON_PLAY),
@@ -644,7 +645,8 @@ impl ModManager {
         let line = window.text_system().layout_line(title, px(SIZE), &[run], None);
         let (ascent, descent) = (f32::from(line.ascent), f32::from(line.descent));
         let cap = SIZE * 803. / 1024.;
-        let cap_top = ((LINE - ascent - descent) / 2. + ascent - cap).max(0.);
+        // Measured on screen the dots' centre sits ~0.9 px below the capitals' centre: 1 px up.
+        let cap_top = ((LINE - ascent - descent) / 2. + ascent - cap - 1.).max(0.);
         div()
             .flex()
             .mirror()
