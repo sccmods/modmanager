@@ -627,12 +627,24 @@ impl ModManager {
             Some(n) => buttons.with_animation(("swap", n), anim(), |d, t| d.opacity(t).relative().left(px(lerp(10., 0., t)))).into_any_element(),
             None => buttons.into_any_element(),
         };
-        // The dots are as tall as the title's capitals and level with them. Zekton's capitals are
-        // 803/1024 of the size; its ascent (1075) and descent (191) are centred in the line.
+        // The dots are as tall as the title's capitals (Zekton's are 803/1024 of the size; the font
+        // claims more) and level with them: on the title's baseline, which is where GPUI puts it,
+        // from the line's own ascent and descent centred in the line height.
         const SIZE: f32 = 58.;
         const LINE: f32 = 62.;
+        let title = tr("MOD MANAGER");
+        let run = gpui::TextRun {
+            len: title.len(),
+            font: gpui::font(self.font.clone()),
+            color: c(TEXT),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = window.text_system().layout_line(title, px(SIZE), &[run], None);
+        let (ascent, descent) = (f32::from(line.ascent), f32::from(line.descent));
         let cap = SIZE * 803. / 1024.;
-        let cap_top = (LINE - SIZE * (1075. + 191.) / 1024.) / 2. + SIZE * (1075. - 803.) / 1024.;
+        let cap_top = ((LINE - ascent - descent) / 2. + ascent - cap).max(0.);
         div()
             .flex()
             .mirror()
@@ -647,7 +659,7 @@ impl ModManager {
                     .items_center()
                     .gap(px(18.))
                     .child(div().h(px(LINE)).pt(px(cap_top)).child(Self::logo(cap)))
-                    .child(div().text_size(px(SIZE)).line_height(px(LINE)).child(tr("MOD MANAGER"))),
+                    .child(div().text_size(px(SIZE)).line_height(px(LINE)).child(title)),
             )
             .child(
                 div()
