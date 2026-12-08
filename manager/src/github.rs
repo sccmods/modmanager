@@ -3,6 +3,8 @@
 //! Public repos need no login. A token (from `SCCModManager.ini` [GitHub] Token, or the `GH_TOKEN` /
 //! `GITHUB_TOKEN` environment variables) raises the rate limit and unlocks private repos. It is
 //! only ever sent to api.github.com: `net::get` drops it on the redirect to the storage host.
+//! Without a token, release files come from their github.com download links, which don't count
+//! against the API's 60 requests an hour.
 
 use serde_json::Value;
 
@@ -17,6 +19,8 @@ pub struct Asset {
     pub size: u64,
     /// API URL; downloading it with `Accept: application/octet-stream` works for private repos too.
     pub url: String,
+    /// The github.com download link (`browser_download_url`): public repos only, no API quota.
+    pub browser: String,
     pub updated: String,
 }
 
@@ -73,6 +77,7 @@ fn parse_release(r: &Value) -> Option<Release> {
                 name: s(a, "name"),
                 size: a.get("size").and_then(Value::as_u64).unwrap_or(0),
                 url: s(a, "url"),
+                browser: s(a, "browser_download_url"),
                 updated: s(a, "updated_at"),
             })
         })
@@ -132,10 +137,30 @@ impl Client {
         Ok(v.as_array().map(|a| a.iter().filter_map(parse_release).collect()).unwrap_or_default())
     }
 
+    /// Without a token, a public file comes from its github.com link first; the API (one request
+    /// of the hour's 60) is the fallback, and with a token the only way.
     pub fn download(&self, asset: &Asset, progress: &mut dyn FnMut(u64, Option<u64>) -> bool) -> Result<Vec<u8>, String> {
+        if self.token.is_none() && asset.browser.starts_with("https://github.com/") {
+            let mut stopped = false;
+            let got = net::get(&asset.browser, &[("Accept", "application/octet-stream")], &mut |done, total| {
+                let go = progress(done, total);
+                stopped |= !go;
+                go
+            });
+            match got {
+                Ok(r) if r.status == 200 => return Self::whole(asset, r, false),
+                Err(e) if stopped => return Err(e),
+                // Not public after all, or the link failed: the API says what is wrong.
+                _ => {}
+            }
+        }
         let r = self.get(&asset.url, "application/octet-stream", progress)?;
+        Self::whole(asset, r, self.token.is_some())
+    }
+
+    fn whole(asset: &Asset, r: net::Response, has_token: bool) -> Result<Vec<u8>, String> {
         if r.status != 200 {
-            return Err(status_error(r.status, &asset.name, self.token.is_some()));
+            return Err(status_error(r.status, &asset.name, has_token));
         }
         if asset.size != 0 && r.body.len() as u64 != asset.size {
             return Err(crate::i18n::trf("{0}: DOWNLOAD INCOMPLETE", &[&asset.name]));
@@ -311,6 +336,33 @@ mod tests {
         assert!(r[0].assets.iter().any(|a| a.name == "SplinterCellConviction.FusionFix.zip"));
         let r = c.releases("doitsujin/dxvk", None).unwrap();
         assert!(!r.is_empty());
+    }
+
+    #[test]
+    fn assets_keep_their_github_com_link() {
+        let v: serde_json::Value = serde_json::from_str(
+            r#"{"tag_name":"v1.0.0","assets":[{"id":7,"name":"X.zip","size":3,
+                "url":"https://api.github.com/repos/o/scc-x/releases/assets/7",
+                "browser_download_url":"https://github.com/o/scc-x/releases/download/v1.0.0/X.zip"}]}"#,
+        )
+        .unwrap();
+        let a = &super::parse_release(&v).unwrap().assets[0];
+        assert_eq!(a.url, "https://api.github.com/repos/o/scc-x/releases/assets/7");
+        assert_eq!(a.browser, "https://github.com/o/scc-x/releases/download/v1.0.0/X.zip");
+    }
+
+    /// Live: a public mod's file comes anonymously from its github.com link, whole (run with
+    /// `cargo test -- --ignored`).
+    #[test]
+    #[ignore]
+    fn live_anonymous_download() {
+        let anonymous = super::Client::default();
+        let r = anonymous.releases("sccmods/scc-hello", None).unwrap();
+        let a = r[0].assets.iter().find(|a| a.name.ends_with(".zip")).unwrap();
+        assert!(a.browser.starts_with("https://github.com/sccmods/scc-hello/releases/download/"), "{}", a.browser);
+        let api_only = super::Asset { browser: String::new(), ..a.clone() };
+        assert_eq!(anonymous.download(a, &mut |_, _| true).unwrap(), anonymous.download(&api_only, &mut |_, _| true).unwrap());
+        assert!(anonymous.download(a, &mut |_, _| false).is_err(), "a cancel must not fall back to the API");
     }
 
     /// Live: the public example mod is found anonymously (run with `cargo test -- --ignored`).

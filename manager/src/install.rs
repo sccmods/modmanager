@@ -689,7 +689,7 @@ mod tests {
     }
 
     fn release(tag: &str, asset: &str, id: u64) -> (Release, Asset) {
-        let a = Asset { id, name: asset.into(), size: 0, url: String::new(), updated: String::new() };
+        let a = Asset { id, name: asset.into(), size: 0, url: String::new(), browser: String::new(), updated: String::new() };
         (Release { tag: tag.into(), date: String::new(), prerelease: false, assets: vec![a.clone()] }, a)
     }
 

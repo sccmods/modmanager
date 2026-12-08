@@ -1268,7 +1268,7 @@ mod tests {
             tag: tag.into(),
             date: String::new(),
             prerelease: pre,
-            assets: vec![Asset { id: 1, name: menu.asset.clone(), size: 1, url: String::new(), updated: String::new() }],
+            assets: vec![Asset { id: 1, name: menu.asset.clone(), size: 1, url: String::new(), browser: String::new(), updated: String::new() }],
         };
         let set = |d: &mut super::Downloads, rels: Vec<Release>, test: bool| {
             d.releases.insert(super::key(&menu), super::Fetch::Ready(rels));
