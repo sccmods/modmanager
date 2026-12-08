@@ -124,6 +124,7 @@ fn saved_sources(f: Option<&crate::ini::IniFile>) -> Vec<String> {
 const SOURCES_COMMENT: &str = "; GitHub users / organizations added under + > SOURCES, comma separated: their scc-* repos are offered as mods.";
 const AUTO_UPDATE_COMMENT: &str = "; Install a newer SCC Mod Manager when it starts (1 on, 0 off). Going back to an older version switches it off.";
 const TEST_VERSIONS_COMMENT: &str = "; Also update the manager to test versions (pre-releases) (1 on, 0 off).";
+const AUTO_UPDATED_COMMENT: &str = "; The last version the manager updated itself to when it started: each version is tried once.";
 
 /// The catalog's sources, then the player's, each once.
 fn all_sources(catalog: &Catalog, added: &[String]) -> Vec<String> {
@@ -486,6 +487,11 @@ impl ModManager {
         }
         let Some(i) = self.dl.items.iter().position(|it| it.kind == Kind::Menu) else { return };
         let Some(tag) = self.dl.menu_update(&self.dl.items[i]) else { return };
+        // Each version once: a release whose exe isn't the version it says would restart forever.
+        let tried = settings_path().and_then(|p| crate::ini::IniFile::load_utf8(&p).ok()).and_then(|f| f.get("Manager", "AutoUpdated").map(|t| t.trim().to_string()));
+        if tried.is_some_and(|t| t.eq_ignore_ascii_case(&tag)) || save_setting("Manager", "AutoUpdated", &tag, AUTO_UPDATED_COMMENT).is_err() {
+            return;
+        }
         self.install_item(i, Some(tag.clone()), cx);
         if self.dl.job.is_some() {
             self.set_status(trf("UPDATING THE MOD MANAGER TO {0}", &[&tag.to_uppercase()]));
@@ -1250,7 +1256,7 @@ mod tests {
             prerelease: pre,
             assets: vec![Asset { id: 1, name: menu.asset.clone(), size: 1, url: String::new(), updated: String::new() }],
         };
-        let mut set = |d: &mut super::Downloads, rels: Vec<Release>, test: bool| {
+        let set = |d: &mut super::Downloads, rels: Vec<Release>, test: bool| {
             d.releases.insert(super::key(&menu), super::Fetch::Ready(rels));
             d.test_versions = test;
             d.menu_update(&menu)

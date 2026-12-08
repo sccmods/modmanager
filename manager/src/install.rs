@@ -398,6 +398,10 @@ pub fn install(system: &Path, item: &Item, release: &Release, asset: &Asset, byt
             if matches!(item.kind, Kind::Mod { .. }) && dest.to_ascii_lowercase().ends_with(".asi") && rel(system, &format!("{dest}.disabled")).exists() {
                 target = format!("{dest}.disabled");
             }
+            // A mod from someone's GitHub never takes over another package's files.
+            if item.id.starts_with("ext:") && state.other_owner(&target, &item.id).is_some() {
+                return Err(trf("{0}: {1} BELONGS TO ANOTHER MOD", &[&item.title, &target]));
+            }
             let path = rel(system, &target);
             if path.exists() && item.keep.iter().any(|k| glob(k, &target)) {
                 continue; // the player's own file
@@ -701,6 +705,26 @@ mod tests {
 
     fn read(sys: &Path, f: &str) -> Option<String> {
         fs::read(sys.join(f)).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+    }
+
+    #[test]
+    fn source_mods_keep_off_other_mods_files() {
+        let sys = tmp("extfiles");
+        let ours = mod_item("ConvictionC");
+        put(&sys, &ours, "v1", &[("ConvictionC.asi", b"MZ ours")]).unwrap();
+        let info = ModInfo { stem: "ConvictionE".into(), title: "E".into(), tip: String::new(), server: false, hash: String::new(), experimental: false, repo: String::new(), tr: Default::default() };
+        let found = crate::catalog::Found { repo: "someone/scc-e".into(), info };
+        let ext = Catalog::builtin().items(&[], &[found]).into_iter().find(|i| i.id.starts_with("ext:")).unwrap();
+        let (r, a) = release("v1", "ConvictionE.zip", 2);
+        let before = fs::read(state_path(&sys)).unwrap();
+        let Err(err) = install(&sys, &ext, &r, &a, &crate::archive::tests::zip(&[("ConvictionE.asi", b"MZ e"), ("ConvictionC.asi", b"MZ theirs")])) else { panic!("took another mod's file") };
+        assert!(err.contains("ConvictionC.asi"), "{err}");
+        assert_eq!(read(&sys, "scripts/ConvictionC.asi").as_deref(), Some("MZ ours"));
+        assert!(!sys.join("scripts/ConvictionE.asi").exists());
+        assert_eq!(fs::read(state_path(&sys)).unwrap(), before);
+        install(&sys, &ext, &r, &a, &crate::archive::tests::zip(&[("ConvictionE.asi", b"MZ e")])).unwrap();
+        assert_eq!(read(&sys, "scripts/ConvictionE.asi").as_deref(), Some("MZ e"));
+        let _ = fs::remove_dir_all(&sys);
     }
 
     #[test]

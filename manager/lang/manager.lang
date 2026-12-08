@@ -4902,3 +4902,16 @@ da=En ældre version: automatiske opdateringer slås fra.
 ru=Более старая версия: автообновление будет выключено.
 uk=Старіша версія: автооновлення буде вимкнено.
 zh=较旧的版本：自动更新会被关闭。
+
+en={0}: {1} BELONGS TO ANOTHER MOD
+fr={0} : {1} APPARTIENT À UN AUTRE MOD
+it={0}: {1} APPARTIENE A UN'ALTRA MOD
+de={0}: {1} GEHÖRT ZU EINEM ANDEREN MOD
+es={0}: {1} PERTENECE A OTRO MOD
+nb={0}: {1} TILHØRER EN ANNEN MOD
+nl={0}: {1} HOORT BIJ EEN ANDERE MOD
+sv={0}: {1} TILLHÖR EN ANNAN MODD
+da={0}: {1} TILHØRER ET ANDET MOD
+ru={0}: {1} ПРИНАДЛЕЖИТ ДРУГОМУ МОДУ
+uk={0}: {1} НАЛЕЖИТЬ ІНШОМУ МОДУ
+zh={0}：{1} 属于另一个模组
