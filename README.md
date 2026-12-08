@@ -1,3 +1,5 @@
+![SCC Mod Manager](.github/assets/banner.png)
+
 # SCC Mod Manager
 
 Everything you need to play **Splinter Cell: Conviction** on a modern PC, in one small app.
@@ -8,6 +10,9 @@ Download it, point it at the game, pick what you want. Done.
 - Change settings while you play, with no restart for most of them
 - Play co-op with a friend over the internet (experimental)
 - Your saves are backed up automatically
+- Updates itself, and finds more mods from anyone who publishes `scc-*` repos on GitHub
+
+![One-click mods, live settings, saves backed up, automatic updates](.github/assets/features.png)
 
 ## Get started
 
@@ -27,7 +32,18 @@ The manager finds the game in `C:\Games\Splinter Cell Conviction` or where Ubiso
 Steam installed it; otherwise it asks where it is. On a Ubisoft Connect copy, **▶** starts the game
 through Ubisoft Connect. **SAVES → GAME VERSION** shows which exe you have.
 
-Updates show up on the **+** row. **UPDATE ALL** keeps your settings and leaves switched-off mods off.
+The manager updates itself when it starts. Under **+ → MOD MANAGER** you can switch that off
+(**UPDATE AUTOMATICALLY**), try **TEST VERSIONS**, or go back to an older version (which switches
+automatic updates off, so it stays there). Mod updates show up on the **+** row. **UPDATE ALL**
+keeps your settings and leaves switched-off mods off.
+
+## More mods from GitHub
+
+Any GitHub repo whose name starts with `scc-` is a mod. Under **+ → SOURCES**, press **PASTE SOURCE**
+with a GitHub user or organization (or a link to it) on the clipboard: every `scc-*` repo of theirs
+that has a release shows up in **+** like the built-in mods, with updates. `sccmods` is built in.
+Only add people you trust: mods run inside the game. To make your own, start from the example mod
+[sccmods/scc-hello](https://github.com/sccmods/scc-hello).
 
 ## Using it
 
@@ -94,7 +110,7 @@ off: **SAVES → 4 GB MEMORY**.
 Public catalog and release downloads work without a login. An optional GitHub token in **PASTE TOKEN** in the **+** panel raises the rate limit and permits access to private releases. A rejected token falls back to anonymous access for public downloads.
 It is saved next to the exe and only sent to `api.github.com`.
 
-The current **LIVE SETTINGS & CO-OP SYNC** mod checks missing/extra gameplay mods, full binary hashes, game builds and running settings before confirming compatibility. Guests inherit shared host settings by default; local effects, keys and solo-only options stay personal. Restart-only changes must be applied before compatibility is confirmed. Both managers show the reason when a setup cannot match. See the [Sync behavior and testing limits](https://github.com/sccmods/sync#install).
+The current **LIVE SETTINGS & CO-OP SYNC** mod checks missing/extra gameplay mods, full binary hashes, game builds and running settings before confirming compatibility. Guests inherit shared host settings by default; local effects, keys and solo-only options stay personal. Restart-only changes must be applied before compatibility is confirmed. Both managers show the reason when a setup cannot match. See the [Sync behavior and testing limits](https://github.com/sccmods/scc-sync#install).
 
 Shipped defaults: Media Mix, Smooth Stairs and Taser are off; sound propagation uses SUBTLE. Tinnitus starts faint (0.2 sensitivity, 8% ringing, 5% muffling, 4-second fade, silenced shots ignored, explosions worth two shots). Existing custom profiles keep their values.
 
@@ -185,7 +201,8 @@ Removing a tool puts back whatever it replaced.
 
 ## For modders
 
-Each mod has its own repo (`sccmods/<name>`, listed in `repos.txt`); the notes are in `sccmods/notes`.
+Each mod has its own repo (`sccmods/scc-<name>`, listed in `repos.txt`); the notes are in `sccmods/notes`.
+Those repos hold the source; their builds ship together in this repo's release.
 Clone this repo, then run `clone.bat` to put them in `mods\` and `notes\`.
 
 ```
@@ -206,8 +223,9 @@ notes\               reverse-engineering notes: start at notes\README.md
 - **INIs:** every key has a `;@` annotation line the manager reads, and `;@preset` lines give
   presets (format at the top of `manager\src\schema.rs`). `build.bat` refuses INIs without them.
   Mods export `ConvictionReload` to apply changes live.
-- **Release:** push a tag `vX.Y.Z`; the workflow builds and publishes what the manager downloads.
-  The tag must match the version in `manager/Cargo.toml`; update `manager/Cargo.lock` with it.
+- **Release:** raise the version in `manager/Cargo.toml` (and `manager/Cargo.lock`) on `main`; the
+  release workflow builds, tests and publishes `vX.Y.Z`. Versions, test versions and what may ship
+  are in [RELEASING.md](RELEASING.md).
 
 ### Validate locally
 
