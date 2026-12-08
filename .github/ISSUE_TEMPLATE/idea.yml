@@ -1,0 +1,19 @@
+name: Idea or mod request
+description: Suggest a feature for the manager or a new mod.
+labels: [idea]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: The idea
+      description: What should it do, and why would it make the game better?
+    validations:
+      required: true
+  - type: dropdown
+    id: coop
+    attributes:
+      label: Should it work in co-op?
+      options:
+        - Solo only is fine
+        - Both solo and co-op
+        - Not sure

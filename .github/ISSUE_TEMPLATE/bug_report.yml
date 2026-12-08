@@ -1,0 +1,54 @@
+name: Bug report
+description: Something in the manager or a mod doesn't work.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please check the open issues first. Mod logs are in the game's `src\system\scripts\.log\` folder; crash reports from CRASH & CLASH CHECK are under `scripts\.guard\`.
+  - type: input
+    id: manager
+    attributes:
+      label: Manager version
+      description: "+ → MOD MANAGER shows it (for example v1.0.0)."
+    validations:
+      required: true
+  - type: dropdown
+    id: game
+    attributes:
+      label: Game version
+      description: "SAVES → GAME VERSION"
+      options:
+        - Ubisoft Connect 2015
+        - Retail 1.04
+        - Steam
+        - Unknown
+    validations:
+      required: true
+  - type: input
+    id: mods
+    attributes:
+      label: Mods involved
+      description: The mod or mods the problem is about, as named in the manager.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: coop
+    attributes:
+      label: Co-op
+      options:
+        - Solo
+        - Co-op over LAN
+        - Co-op over the internet (PLAY WITH A FRIEND)
+        - Split screen
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Paste the relevant mod log or crash report, or attach it.
+      render: text
