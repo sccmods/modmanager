@@ -115,7 +115,7 @@ It is saved next to the exe and only sent to `api.github.com`.
 
 The current **LIVE SETTINGS & CO-OP SYNC** mod checks missing/extra gameplay mods, full binary hashes, game builds and running settings before confirming compatibility. Guests inherit shared host settings by default; local effects, keys and solo-only options stay personal. Restart-only changes must be applied before compatibility is confirmed. Both managers show the reason when a setup cannot match. See the [Sync behavior and testing limits](https://github.com/sccmods/scc-sync#install).
 
-Shipped defaults: Media Mix, Smooth Stairs and Taser are off; sound propagation uses SUBTLE. Tinnitus starts faint (0.2 sensitivity, 8% ringing, 5% muffling, 4-second fade, silenced shots ignored, explosions worth two shots). Existing custom profiles keep their values.
+Shipped defaults: Media Mix, Smooth Stairs and Taser are off; bloom and sound propagation use SUBTLE (sound: walls 6 dB, muffling and air 20%), aim uses REALISTIC; Windowed starts borderless, Smooth Co-op aims for 120 FPS and System allows all CPU cores. Tinnitus starts faint (0.2 sensitivity, 8% ringing, 5% muffling, 4-second fade, silenced shots ignored, explosions worth two shots). Existing custom profiles keep their values.
 
 `python tools/audit-mods.py` checks every shipped mod INI for repeated sections/keys and redundant shared-mod flags, and verifies the co-op classification used by both the manager and Sync. `check-ini` additionally validates presets, metadata and translations. Repeated hidden LiveReload options are intentional standalone fallbacks; `common/scc.h` coordinates shared hooks and Fusion Fix overlap.
 
