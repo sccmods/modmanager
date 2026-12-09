@@ -8,10 +8,15 @@ This repo publishes two kinds of release, each on its own schedule:
   hashes) and `sources.txt` (the mod commits and this repo's build inputs it was built from).
   Workflow `mods`.
 
-The manager reads both: it takes `mods.json` from the newest release that has one, each mod from
-the newest release with its zip, and its own updates only from releases with the exe whose `v` tag
-is a higher version, so a `mods-` tag is never taken for a manager version. A mod fix doesn't need
-a manager release, and a manager release doesn't touch the mods.
+The manager reads both: it takes `mods.json` and each mod's zip from the first stable
+(non-pre-release) release in GitHub's list that has them, and its own updates only from releases
+with the exe whose `v` tag is a higher version, so a `mods-` tag is never taken for a manager
+version. A mod fix doesn't need a manager release, and a manager release doesn't touch the mods.
+
+`v0.0.0` to `v0.2.5` are from before the split and still carry `mods.json` and the zips. They stay
+pre-releases, so the pack is the only stable release with mods. GitHub's list isn't reliably in date
+order (`v0.2.5` lists above the newer first pack), so marking one stable again would make managers
+take its old mods.
 
 Releases carry no notes.
 
@@ -46,8 +51,8 @@ when a mod's build changed:
   offline co-op tests) and publishes only if `mods.json` differs from the pack's. The builds are
   reproducible and the manager offers a mod only when its `.asi` hash differs from the installed
   one, so players download just the mods that changed.
-- **One pack.** Publishing a pack deletes the previous one with its tag. GitHub orders releases by
-  their commit's date, and two packs on one commit would be in no defined order.
+- **One pack.** Publishing a pack deletes the previous one with its tag: managers take the first
+  pack in GitHub's list, which isn't reliably in date order.
 - **Co-op.** Both players need matching `server` mods (the CO-OP CODE shows a mismatch): **UPDATE
   ALL** on both PCs. The list of `server` mods, `common\coop-mods.inc`, is compiled into the manager
   and SYNC, so adding a server mod still needs a manager release.

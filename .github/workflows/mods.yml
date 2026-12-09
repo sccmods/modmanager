@@ -227,8 +227,8 @@ jobs:
           done
           gh release create "$tag" out/release/*.zip out/release/mods.json out/release/sources.txt \
             --repo "$repo" --target "$GITHUB_SHA" --title "$tag" --notes "" --latest=false
-          # One pack: GitHub sorts releases by their commit's date, and several packs on one commit
-          # would be in no defined order for the managers that take the first one.
+          # One pack: managers take the first one in GitHub's list, which isn't reliably in date order
+          # (v0.2.5 lists above the newer first pack). The v0 releases stay pre-releases for the same reason.
           gh release list --repo "$repo" --limit 100 --json tagName --jq '.[].tagName' | { grep '^mods-' | grep -vxF "$tag" || true; } | while read -r old; do
             gh release delete "$old" --repo "$repo" --cleanup-tag --yes
           done
