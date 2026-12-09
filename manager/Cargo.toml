@@ -2,6 +2,7 @@
 name = "sccmodmanager"
 version = "1.0.0"
 edition = "2021"
+license = "MIT"
 description = "SCC Mod Manager: Splinter Cell: Conviction mod manager - edit mod INIs, enable/disable ASIs, download and update mods from GitHub, launch / stop / restart the game"
 publish = false
 

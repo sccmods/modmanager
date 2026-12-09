@@ -130,6 +130,22 @@ jobs:
           copy /y manager\target\release\SCCModManager.exe out\publish\SCCModManager-Setup.exe || exit /b 1
           dir out\publish
 
+      # The licences of the crates built into the exe go with it (manager/about.toml).
+      - name: Third-party notices
+        if: steps.tag.outputs.skip != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          v=0.9.3
+          f="cargo-about-$v-x86_64-pc-windows-msvc.tar.gz"
+          gh release download "$v" --repo EmbarkStudios/cargo-about --pattern "$f" --pattern "$f.sha256" --dir "$RUNNER_TEMP"
+          (cd "$RUNNER_TEMP" && echo "$(cut -d' ' -f1 < "$f.sha256")  $f" | sha256sum -c && tar xzf "$f")
+          "$RUNNER_TEMP/cargo-about-$v-x86_64-pc-windows-msvc/cargo-about.exe" generate -c manager/about.toml \
+            --manifest-path manager/Cargo.toml manager/about.hbs -o out/publish/THIRD-PARTY-NOTICES.txt
+          test -s out/publish/THIRD-PARTY-NOTICES.txt
+
       - name: Publish
         if: steps.tag.outputs.skip != 'true'
         shell: bash

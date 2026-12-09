@@ -259,3 +259,9 @@ covers the Ubisoft Connect 2015 lobby, gameplay, settings cleanup and reconnect.
 WAN transport, retail runtime signatures and different hardware remain separate checks.
 
 Exe addresses are absolute (image base 0x400000); LeadD3DRender addresses are RVAs (it is relocated).
+
+## License
+
+MIT ([LICENSE](LICENSE)); so is each mod in its own repo. The licences of the crates built into the
+manager come with each release as `THIRD-PARTY-NOTICES.txt`. Splinter Cell: Conviction and its files
+are Ubisoft's and not covered.

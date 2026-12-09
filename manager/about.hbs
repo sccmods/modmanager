@@ -1,0 +1,15 @@
+Third-party software in SCC Mod Manager
+
+SCCModManager.exe is built from these Rust crates. Their licences follow, each with the crates under it.
+
+{{#each licenses}}
+================================================================================
+{{{name}}} ({{{id}}})
+
+Used by:
+{{#each used_by}}  {{{crate.name}}} {{{crate.version}}}
+{{/each}}
+
+{{{text}}}
+
+{{/each}}
