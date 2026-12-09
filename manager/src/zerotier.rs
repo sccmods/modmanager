@@ -24,7 +24,7 @@ const RULE: &str = "SCC Mod Manager co-op";
 /// Hosted networks hand out 10.147.47.1-254: clear of the usual home LAN ranges.
 const NET_PREFIX: &str = "10.147.47";
 pub const NET_NAME: &str = "SCC co-op";
-/// The LAN fix binds the game to the first line of this file.
+/// The LAN CO-OP mod binds the game to the first line of this file.
 pub const MY_IP: &str = "my_ip.txt";
 
 fn wide(s: &str) -> Vec<u16> {
@@ -281,7 +281,7 @@ fn net_of(v: &Value) -> Net {
 }
 
 // ---------------------------------------------------------------------------------------------
-// my_ip.txt (the LAN fix's interface binding)
+// my_ip.txt (the LAN CO-OP mod's interface binding)
 // ---------------------------------------------------------------------------------------------
 
 /// Writes `ip` as the first line of `<system>\my_ip.txt` unless it is already there.

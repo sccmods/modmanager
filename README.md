@@ -193,9 +193,7 @@ Shipped defaults: Media Mix, Smooth Stairs and Taser are off; bloom and sound pr
 | Tool | From | What it does |
 |---|---|---|
 | ASI LOADER | [ThirteenAG](https://github.com/ThirteenAG/Ultimate-ASI-Loader) | Loads the mods. Needed. |
-| FUSION FIX | [ThirteenAG](https://github.com/ThirteenAG/WidescreenFixesPack/releases/tag/scc) | Not needed: SYSTEM, WINDOWED, WIDESCREEN, INPUT, BLOOM and LOOSE FILES do all of it. Its Press Start skip starts a Deniable Ops match on the next click. |
 | DXVK | [doitsujin](https://github.com/doitsujin/dxvk) | Smoother frame pacing on modern GPUs. Your `dxvk.conf` is kept. |
-| LAN FIX | [Maksidrol](https://github.com/Maksidrol/scc-lan-fix) | Not needed: LAN CO-OP and SYSTEM do all of it. |
 | ZEROTIER | [zerotier.com](https://www.zerotier.com) | Virtual LAN for playing over the internet (official installer). |
 
 Removing a tool puts back whatever it replaced.

@@ -7,8 +7,10 @@
 //! Rules that keep a setup working:
 //! - an `.ini` that already exists is merged, never replaced: the player's values are kept;
 //! - a mod that is switched off (`X.asi.disabled`) stays off when updated;
-//! - the ASI loader is never overwritten by another package (e.g. Fusion Fix ships Xidi as
-//!   dinput8.dll): if a package needs the loader's file name, the loader moves to version.dll;
+//! - the ASI loader is never overwritten by another package: if a package needs the loader's file
+//!   name, the loader moves to version.dll;
+//! - Fusion Fix and scc-lan-fix, which older managers installed, are removed before anything else
+//!   is installed: the mods do their work now (`DROPPED`);
 //! - nothing outside the system folder is written (archive paths are sanitised in `archive`).
 
 use std::collections::BTreeMap;
@@ -348,8 +350,46 @@ pub struct Outcome {
     pub summary: String,
 }
 
+/// Packages older managers installed whose work the mods do now. They have no row any more, so
+/// `install` removes them first, the way the player would have: their files go, what they replaced
+/// comes back and their INI changes are undone. The LAN fix goes first: it changed a value in
+/// Fusion Fix's INI.
+const DROPPED: &[(&str, &str, &str)] = &[
+    ("lan-fix", "LAN FIX", ""),
+    ("fusionfix", "FUSION FIX", "SplinterCellConviction.FusionFix"),
+];
+
+fn remove_dropped(system: &Path) -> Result<Vec<String>, String> {
+    let state = State::read(system)?;
+    let mut done = Vec::new();
+    for &(id, title, stem) in DROPPED {
+        if !state.packages.contains_key(id) {
+            continue;
+        }
+        // As a mod, so an ASI the player switched off (.asi.disabled) goes too.
+        let item = Item {
+            id: id.into(),
+            kind: Kind::Mod { stem: stem.into(), hash: String::new(), server: false, experimental: false },
+            title: title.into(),
+            tip: "",
+            repo: String::new(),
+            tag: None,
+            asset: String::new(),
+            skip_asset: None,
+            files: Vec::new(),
+            set: Vec::new(),
+            detect: Default::default(),
+            keep: Vec::new(),
+            obsolete: Vec::new(),
+        };
+        done.push(remove(system, &item)?);
+    }
+    Ok(done)
+}
+
 /// Installs (or updates to) `release` of `item` from the downloaded `bytes` of `asset`.
 pub fn install(system: &Path, item: &Item, release: &Release, asset: &Asset, bytes: &[u8]) -> Result<Outcome, String> {
+    let dropped = remove_dropped(system)?;
     let mut state = State::read(system)?;
     let files = archive::read(&asset.name, bytes)?;
     let current_loader = loader(system);
@@ -494,7 +534,7 @@ pub fn install(system: &Path, item: &Item, release: &Release, asset: &Asset, byt
         }
     }
     let mut summary = trf("{0} {1} INSTALLED", &[&item.title, &release.tag.to_uppercase()]);
-    for n in notes {
+    for n in notes.into_iter().chain(dropped) {
         summary.push_str(" · ");
         summary.push_str(&n);
     }
@@ -957,12 +997,12 @@ mod tests {
     #[test]
     fn removal_keeps_unsupported_settings_but_rolls_back_for_locked_settings() {
         use std::os::windows::fs::OpenOptionsExt;
-        let item = fixture_catalog().items(&[], &[]).into_iter().find(|i| i.id == "lan-fix").unwrap();
-        let ini = "scripts/SplinterCellConviction.FusionFix.ini";
-        for (name, bytes) in [("wide", b"\xFF\xFE[\0L\0A\0N\0]\0".as_slice()), ("binary", b"\0settings"), ("missing", b""), ("locked", b"[LAN]\nFixLAN=0\n")] {
+        let item = fixture_catalog().items(&[], &[]).into_iter().find(|i| i.id == "test-dll").unwrap();
+        let ini = "scripts/TestPack.ini";
+        for (name, bytes) in [("wide", b"\xFF\xFE[\0L\0A\0N\0]\0".as_slice()), ("binary", b"\0settings"), ("missing", b""), ("locked", b"[LAN]\nFix=0\n")] {
             let sys = tmp(&format!("remove-settings-{name}"));
             let path = sys.join(ini);
-            fs::write(&path, b"[LAN]\nFixLAN=1\n").unwrap();
+            fs::write(&path, b"[LAN]\nFix=1\n").unwrap();
             let (release, asset) = release("v1", "systemdetection.dll", 1);
             install(&sys, &item, &release, &asset, b"MZ installed").unwrap();
             assert_eq!(State::load(&sys).packages[&item.id].sets.len(), 1);
@@ -974,7 +1014,7 @@ mod tests {
                 assert!(State::load(&sys).packages.contains_key(&item.id));
                 assert_eq!(fs::read(sys.join("systemdetection.dll")).unwrap(), b"MZ installed");
                 remove(&sys, &item).unwrap();
-                assert_eq!(IniFile::load(&path).unwrap().get("LAN", "FixLAN"), Some("1"));
+                assert_eq!(IniFile::load(&path).unwrap().get("LAN", "Fix"), Some("1"));
             } else {
                 remove(&sys, &item).unwrap();
                 if name == "missing" { assert!(!path.exists()); } else { assert_eq!(fs::read(&path).unwrap(), bytes); }
@@ -1001,26 +1041,26 @@ mod tests {
         let _ = fs::remove_dir_all(&sys);
     }
 
-    /// The built-in catalog plus two test packages shaped like the third-party ones it used to
-    /// offer (a set that depends on the game build; a file that replaces a game file).
+    /// The built-in catalog plus two test packages: one with INI sets (one of them for one game
+    /// build only), one that replaces a game file and changes a value in the first one's INI.
     fn fixture_catalog() -> Catalog {
         let mut v: serde_json::Value = serde_json::from_str(crate::catalog::BUILTIN).unwrap();
-        let ini = "scripts/SplinterCellConviction.FusionFix.ini";
+        let ini = "scripts/TestPack.ini";
         v["packages"].as_array_mut().unwrap().extend([
-            serde_json::json!({ "id": "fusionfix", "title": "FUSION FIX", "tip": "test", "repo": "ThirteenAG/WidescreenFixesPack",
-                "tag": "scc", "asset": "SplinterCellConviction.FusionFix.zip", "files": [{ "from": "src/system/", "to": "" }],
+            serde_json::json!({ "id": "test-pack", "title": "TEST PACK", "tip": "test", "repo": "someone/test-pack",
+                "tag": "rolling", "asset": "TestPack.zip", "files": [{ "from": "src/system/", "to": "" }],
                 "set": [{ "file": ini, "section": "SPLITSCREEN", "key": "Enable", "value": "0" },
                         { "file": ini, "section": "UNLOCKS", "key": "UnlockDLC", "value": "0", "build": "ubi2015" }],
-                "detect": { "files": ["scripts/SplinterCellConviction.FusionFix.asi"] } }),
-            serde_json::json!({ "id": "lan-fix", "title": "LAN FIX", "tip": "test", "repo": "Maksidrol/scc-lan-fix",
+                "detect": { "files": ["scripts/TestPack.asi"] } }),
+            serde_json::json!({ "id": "test-dll", "title": "TEST DLL", "tip": "test", "repo": "someone/test-dll",
                 "asset": "systemdetection.dll", "files": [{ "from": "systemdetection.dll", "to": "systemdetection.dll" }],
-                "set": [{ "file": ini, "section": "LAN", "key": "FixLAN", "value": "0" }],
-                "detect": { "files": ["systemdetection.dll"], "marker": "FusionFix" } }),
+                "set": [{ "file": ini, "section": "LAN", "key": "Fix", "value": "0" }],
+                "detect": { "files": ["systemdetection.dll"], "marker": "TestMarker" } }),
         ]);
         Catalog::parse(v.to_string().as_bytes()).unwrap()
     }
 
-    /// A set limited to one game build (as Fusion Fix's DLC unlock was, off on Ubisoft Connect).
+    /// A set limited to one game build (here: only on Ubisoft Connect).
     #[test]
     fn set_by_game_build() {
         use crate::game;
@@ -1034,21 +1074,21 @@ mod tests {
             b[0xD0..0xD4].copy_from_slice(&id.image_size.to_le_bytes());
             b
         };
-        let item = fixture_catalog().items(&[], &[]).into_iter().find(|i| i.id == "fusionfix").unwrap();
+        let item = fixture_catalog().items(&[], &[]).into_iter().find(|i| i.id == "test-pack").unwrap();
         let ini = "[UNLOCKS]\r\nUnlockDLC = 1 // Unlocks all DLC\r\n[SPLITSCREEN]\r\nEnable = 1\r\n";
-        let ff = "scripts/SplinterCellConviction.FusionFix.ini";
-        for (name, id, dlc) in [("ff-ubi", Some(game::UBI2015), "0"), ("ff-retail", Some(game::RETAIL), "1"), ("ff-noexe", None, "1")] {
+        let path = "scripts/TestPack.ini";
+        for (name, id, dlc) in [("ubi", Some(game::UBI2015), "0"), ("retail", Some(game::RETAIL), "1"), ("noexe", None, "1")] {
             let sys = tmp(name);
             if let Some(id) = id {
                 fs::write(sys.join(game::GAME_EXE), exe(id)).unwrap();
             }
-            let (r, a) = release("v1", "SplinterCellConviction.FusionFix.zip", 5);
-            install(&sys, &item, &r, &a, &crate::archive::tests::zip(&[("src/system/scripts/SplinterCellConviction.FusionFix.ini", ini.as_bytes())])).unwrap();
-            let f = IniFile::load(&sys.join(ff)).unwrap();
+            let (r, a) = release("v1", "TestPack.zip", 5);
+            install(&sys, &item, &r, &a, &crate::archive::tests::zip(&[("src/system/scripts/TestPack.ini", ini.as_bytes())])).unwrap();
+            let f = IniFile::load(&sys.join(path)).unwrap();
             let get = |k: &str| f.entries.iter().find(|e| e.key == k).map(|e| e.value.trim().to_string());
             assert_eq!(get("UnlockDLC").as_deref(), Some(dlc), "{name}");
             assert_eq!(get("Enable").as_deref(), Some("0"), "{name}: unconditional set");
-            let rec = &State::load(&sys).packages["fusionfix"];
+            let rec = &State::load(&sys).packages["test-pack"];
             assert_eq!(rec.sets.iter().any(|u| u.key == "UnlockDLC"), dlc == "0", "{name}: undo recorded");
             remove(&sys, &item).unwrap();
             let _ = fs::remove_dir_all(&sys);
@@ -1059,17 +1099,52 @@ mod tests {
     fn package_backup_and_restore() {
         let sys = tmp("pkg");
         fs::write(sys.join("systemdetection.dll"), b"original").unwrap();
-        fs::write(sys.join("scripts/SplinterCellConviction.FusionFix.ini"), "[LAN]\nFixLAN = 1\n").unwrap();
-        let item = fixture_catalog().items(&[], &[]).into_iter().find(|i| i.id == "lan-fix").unwrap();
+        fs::write(sys.join("scripts/TestPack.ini"), "[LAN]\nFix = 1\n").unwrap();
+        let item = fixture_catalog().items(&[], &[]).into_iter().find(|i| i.id == "test-dll").unwrap();
         let (r, a) = release("v1.4", "systemdetection.dll", 7);
-        let out = install(&sys, &item, &r, &a, b"MZ lan fix FusionFix").unwrap();
-        assert!(out.summary.contains("FIXLAN = 0"), "{}", out.summary);
-        assert_eq!(fs::read(sys.join("systemdetection.dll")).unwrap(), b"MZ lan fix FusionFix");
-        assert!(fs::read_to_string(sys.join("scripts/SplinterCellConviction.FusionFix.ini")).unwrap().contains("FixLAN = 0"));
+        let out = install(&sys, &item, &r, &a, b"MZ test dll TestMarker").unwrap();
+        assert!(out.summary.contains("FIX = 0"), "{}", out.summary);
+        assert_eq!(fs::read(sys.join("systemdetection.dll")).unwrap(), b"MZ test dll TestMarker");
+        assert!(fs::read_to_string(sys.join("scripts/TestPack.ini")).unwrap().contains("Fix = 0"));
         assert_eq!(detect(&sys, &item).as_deref(), Some("systemdetection.dll"));
         remove(&sys, &item).unwrap();
         assert_eq!(fs::read(sys.join("systemdetection.dll")).unwrap(), b"original");
-        assert!(fs::read_to_string(sys.join("scripts/SplinterCellConviction.FusionFix.ini")).unwrap().contains("FixLAN = 1"));
+        assert!(fs::read_to_string(sys.join("scripts/TestPack.ini")).unwrap().contains("Fix = 1"));
+        let _ = fs::remove_dir_all(&sys);
+    }
+
+    /// Fusion Fix and scc-lan-fix from an older manager go before the next install, the LAN fix
+    /// first: the game's own file comes back and nothing of theirs is left.
+    #[test]
+    fn dropped_packages_go_before_an_install() {
+        let sys = tmp("dropped");
+        fs::write(sys.join("systemdetection.dll"), b"original").unwrap();
+        let items = fixture_catalog().items(&[], &[]);
+        let pack = items.iter().find(|i| i.id == "test-pack").unwrap();
+        let dll = items.iter().find(|i| i.id == "test-dll").unwrap();
+        let (r, a) = release("v1", "TestPack.zip", 5);
+        let zip = crate::archive::tests::zip(&[("src/system/scripts/TestPack.asi", b"MZ pack"), ("src/system/scripts/TestPack.ini", b"[LAN]\nFix = 1\n")]);
+        install(&sys, pack, &r, &a, &zip).unwrap();
+        let (r, a) = release("v1", "systemdetection.dll", 7);
+        install(&sys, dll, &r, &a, b"MZ test dll TestMarker").unwrap();
+        // Recorded under the ids older managers used.
+        let mut st = State::read(&sys).unwrap();
+        let p = st.packages.remove("test-pack").unwrap();
+        st.packages.insert("fusionfix".into(), p);
+        let d = st.packages.remove("test-dll").unwrap();
+        st.packages.insert("lan-fix".into(), d);
+        st.save(&sys).unwrap();
+        fs::rename(sys.join("scripts/TestPack.asi"), sys.join("scripts/TestPack.asi.disabled")).unwrap();
+        let out = put(&sys, &mod_item("ConvictionY"), "v1", &[("ConvictionY.asi", b"MZ y")]).unwrap();
+        let lan = out.summary.find("LAN FIX REMOVED").expect(&out.summary);
+        let fusion = out.summary.find("FUSION FIX REMOVED").expect(&out.summary);
+        assert!(lan < fusion, "{}", out.summary);
+        assert_eq!(fs::read(sys.join("systemdetection.dll")).unwrap(), b"original");
+        for f in ["scripts/TestPack.asi", "scripts/TestPack.asi.disabled", "scripts/TestPack.ini"] {
+            assert!(!sys.join(f).exists(), "{f}");
+        }
+        assert_eq!(State::load(&sys).packages.keys().collect::<Vec<_>>(), ["mod:ConvictionY"]);
+        assert!(sys.join("scripts/ConvictionY.asi").exists());
         let _ = fs::remove_dir_all(&sys);
     }
 
@@ -1127,11 +1202,11 @@ mod tests {
         let c = Catalog::builtin();
         let mut item = c.items(&[], &[]).into_iter().find(|i| i.id == "dxvk").unwrap();
         item.files = vec![crate::catalog::FileRule { from: "*".into(), to: "dinput8.dll".into() }];
-        let (r, a) = release("v1", "xidi.dll", 3);
-        let out = install(&sys, &item, &r, &a, b"MZ xidi").unwrap();
+        let (r, a) = release("v1", "input.dll", 3);
+        let out = install(&sys, &item, &r, &a, b"MZ input").unwrap();
         assert!(out.summary.contains("ASI LOADER MOVED TO VERSION.DLL"), "{}", out.summary);
         assert_eq!(loader(&sys), Some("version.dll"));
-        assert_eq!(fs::read(sys.join("dinput8.dll")).unwrap(), b"MZ xidi");
+        assert_eq!(fs::read(sys.join("dinput8.dll")).unwrap(), b"MZ input");
         let _ = fs::remove_dir_all(&sys);
     }
 }

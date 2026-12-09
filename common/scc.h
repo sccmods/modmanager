@@ -1,7 +1,7 @@
 // scc.h - helpers shared by the Splinter Cell: Conviction ASI mods (header-only).
 //
-// Mods are independent: everything about other mods (overlap checks, shared hook sites, the shared
-// patch lock) lives here, never in a mod. A mod includes it after its system headers and pulls in
+// Mods are independent: everything about other mods (shared hook sites, the shared patch lock)
+// lives here, never in a mod. A mod includes it after its system headers and pulls in
 // what it uses by name:
 //
 //   #define SCC_LOG_LOCK        // optional: Log() serialises on g_logLock (the mod initialises it)
@@ -219,17 +219,6 @@ inline const char* Pick(const char* const (&row)[kLangCount]) {
     return s && *s ? s : row[0];
 }
 
-// Fusion Fix installed (scripts\ or next to the exe) or loaded.
-inline bool FusionFixPresent() {
-    if (GetModuleHandleA("SplinterCellConviction.FusionFix.asi")) return true;
-    char d[MAX_PATH], p[MAX_PATH];
-    ExeDir(d, MAX_PATH);
-    snprintf(p, sizeof(p), "%s\\scripts\\SplinterCellConviction.FusionFix.asi", d);
-    if (IsFile(p)) return true;
-    snprintf(p, sizeof(p), "%s\\SplinterCellConviction.FusionFix.asi", d);
-    return IsFile(p);
-}
-
 // RVA -> offset in a PE file of `size` bytes, through its section table (0 = not in the file).
 inline DWORD PeFileOffset(const IMAGE_NT_HEADERS32* nt, DWORD rva, DWORD size) {
     const IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
@@ -244,8 +233,7 @@ inline DWORD PeFileOffset(const IMAGE_NT_HEADERS32* nt, DWORD rva, DWORD size) {
 }
 
 // systemdetection.dll next to the exe: 0 = the game's own (timestamp 0x4BABAC36) or missing,
-// 1 = replaced by something else, 2 = replaced by a network fix (it imports winsock, or holds the
-// "FusionFix" marker the mod manager detects scc-lan-fix by). why gets a short reason.
+// 1 = replaced by something else, 2 = replaced by a DLL that imports winsock. why gets a short reason.
 inline int SystemDetectionReplaced(char* why, size_t n) {
     char p[MAX_PATH];
     ExeDir(p, MAX_PATH);
@@ -288,12 +276,6 @@ inline int SystemDetectionReplaced(char* why, size_t n) {
                         break;
                     }
                 }
-                static const char kMarker[] = "FusionFix";
-                for (DWORD i = 0; r == 1 && i + sizeof(kMarker) - 1 <= size; ++i)
-                    if (b[i] == 'F' && !memcmp(b + i, kMarker, sizeof(kMarker) - 1)) {
-                        snprintf(why, n, "timestamp %08lX, FusionFix marker", nt->FileHeader.TimeDateStamp);
-                        r = 2;
-                    }
             }
         } __except (EXCEPTION_EXECUTE_HANDLER) {
             snprintf(why, n, "unreadable");
@@ -307,67 +289,8 @@ inline int SystemDetectionReplaced(char* why, size_t n) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Other mods
+// Linear re-reads
 // ---------------------------------------------------------------------------------------------
-// A mod never names or detects another mod itself. It asks DoneByOther whether its job is
-// already done by something installed, and hooks shared code through ChainCall6. Mods that
-// overlap are only known here.
-
-enum class Job {
-    PostFx,         // B&W filter / DoF / glow cue pixel-shader sites
-    Input,          // mouse and controller fixes
-    LooseFiles,     // loose-file loading
-    LinearReread,   // reads behind the linear stream served from the archive
-    Widescreen,     // HUD box, PiP, cutscene bars and FOV
-    WindowedHooks,  // windowed-mode game patches (display, focus)
-    Splitscreen,    // offline split screen
-    LanNetwork,     // LAN socket handling
-    SystemFixes,    // the start-up fixes, all of them
-    LanSystemFixes, // the start-up fixes a LAN fix also does
-    CpuAffinity,    // process CPU affinity
-    PreciseSleep,   // Sleep resolution
-};
-
-// Fusion Fix's ASI (scripts\ or next to the exe) into out; false when it is not installed.
-inline bool FusionFixAsi(char* out, size_t n) {
-    char d[MAX_PATH];
-    ExeDir(d, MAX_PATH);
-    snprintf(out, n, "%s\\scripts\\SplinterCellConviction.FusionFix.asi", d);
-    if (IsFile(out)) return true;
-    snprintf(out, n, "%s\\SplinterCellConviction.FusionFix.asi", d);
-    return IsFile(out) || GetModuleHandleA("SplinterCellConviction.FusionFix.asi");
-}
-
-// Fusion Fix with its own split screen on ([SPLITSCREEN] Enable in the INI next to its ASI).
-inline bool FusionSplitscreenOn() {
-    char p[MAX_PATH];
-    if (!FusionFixAsi(p, sizeof(p))) return false;
-    if (char* dot = strrchr(p, '.')) strcpy_s(dot, p + sizeof(p) - dot, ".ini");
-    return GetPrivateProfileIntA("SPLITSCREEN", "Enable", 0, p) != 0;
-}
-
-// Name of an installed mod that already does job (for the log), or null. Checked once per call;
-// cache the answer if it is asked often.
-inline const char* DoneByOther(Job job) {
-    char why[96];
-    bool fusion = FusionFixPresent();
-    switch (job) {
-        case Job::Splitscreen:
-            return FusionSplitscreenOn() ? "Fusion Fix" : nullptr;
-        case Job::LanNetwork:
-        case Job::LanSystemFixes:
-        case Job::CpuAffinity:
-            if (SystemDetectionReplaced(why, sizeof(why)) == 2) return "scc-lan-fix";
-            return fusion ? "Fusion Fix" : nullptr;
-        case Job::PreciseSleep:
-            return SystemDetectionReplaced(why, sizeof(why)) == 2 ? "scc-lan-fix" : nullptr;
-        case Job::LinearReread:
-            return nullptr;  // with Fusion Fix a read behind the stream still faulted (T04 Hunter, 2026-11-13)
-        default:
-            return fusion ? "Fusion Fix" : nullptr;
-    }
-}
-
 // Set by the mod that serves reads behind the linear stream while its fix is on. A mod that loads
 // packages the level's stream doesn't (or no longer does) hold asks LinearRereadOn first.
 inline HANDLE LinearRereadEvent() {
@@ -385,21 +308,6 @@ inline void SetLinearReread(bool on) {
 inline bool LinearRereadOn() {
     HANDLE h = LinearRereadEvent();
     return h && WaitForSingleObject(h, 0) == WAIT_OBJECT_0;
-}
-
-// For a LAN fix that may hook the game's sockets after start-up: the name of a mod that now owns
-// one of the given IAT slots (or was loaded late), or null. Cheap enough to poll every few seconds.
-inline const char* LanNetworkTakenNow(const DWORD* iatSlots, int n) {
-    if (GetModuleHandleA("SplinterCellConviction.FusionFix.asi")) return "Fusion Fix";
-    HMODULE sd = GetModuleHandleA("systemdetection.dll");
-    if (!sd) return nullptr;
-    for (int i = 0; i < n; ++i) {
-        HMODULE m = nullptr;
-        GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                           static_cast<LPCSTR>(*reinterpret_cast<void**>(iatSlots[i])), &m);
-        if (m == sd) return "scc-lan-fix";
-    }
-    return nullptr;
 }
 
 // ---------------------------------------------------------------------------------------------

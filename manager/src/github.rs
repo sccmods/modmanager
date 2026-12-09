@@ -126,8 +126,8 @@ impl Client {
         serde_json::from_slice(&r.body).map_err(|e| crate::i18n::trf("BAD REPLY FROM GITHUB: {0}", &[&e]))
     }
 
-    /// Newest first. With `tag`, only that release (for repos that keep one rolling release per
-    /// game, like WidescreenFixesPack's `scc`).
+    /// Newest first. With `tag`, only that release (for repos that keep a rolling release under one
+    /// tag, like Ultimate-ASI-Loader's `Win32-latest`).
     pub fn releases(&self, repo: &str, tag: Option<&str>) -> Result<Vec<Release>, String> {
         if let Some(tag) = tag {
             let v = self.json(&format!("/repos/{repo}/releases/tags/{tag}"), repo)?;
@@ -332,8 +332,8 @@ mod tests {
     #[ignore]
     fn live_releases() {
         let c = super::Client::from_env(None);
-        let r = c.releases("ThirteenAG/WidescreenFixesPack", Some("scc")).unwrap();
-        assert!(r[0].assets.iter().any(|a| a.name == "SplinterCellConviction.FusionFix.zip"));
+        let r = c.releases("ThirteenAG/Ultimate-ASI-Loader", Some("Win32-latest")).unwrap();
+        assert!(r[0].assets.iter().any(|a| a.name == "dinput8.zip"));
         let r = c.releases("doitsujin/dxvk", None).unwrap();
         assert!(!r.is_empty());
     }

@@ -368,8 +368,6 @@ mod tests {
         assert!(hello.obsolete.is_empty());
         assert!(c.sources.iter().any(|s| s == "sccmods"));
         assert!(items.iter().any(|i| i.id == "dxvk"));
-        // Fusion Fix and scc-lan-fix are not offered: our mods do their jobs.
-        assert!(!items.iter().any(|i| i.id == "fusionfix" || i.id == "lan-fix"));
     }
 
     #[test]

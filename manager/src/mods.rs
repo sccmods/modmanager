@@ -390,7 +390,7 @@ mod tests {
         assert_eq!(display_name("ConvictionINI_AIAnimConfig"), "AI ANIM CONFIG");
 
         assert_eq!(display_name("ConvictionNoKill"), "NO KILL");
-        assert_eq!(display_name("SplinterCellConviction.FusionFix"), "FUSION FIX");
+        assert_eq!(display_name("SplinterCellConviction.Example"), "EXAMPLE");
         assert_eq!(display_name("ConvictionINI_3DMenuConfig"), "3D MENU CONFIG");
         assert_eq!(display_name("ConvictionDeniableOpsNPCs"), "DENIABLE OPS NPCS");
     }

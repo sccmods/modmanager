@@ -65,12 +65,12 @@
 //!
 //! [`check`] lists everything missing or malformed; `check-ini.exe` runs it from every mod's
 //! build.bat, so a mod can't be built without it. INIs with no `;@` lines at all (third-party
-//! FusionFix) fall back to the built-in rules below and automatic names.
+//! mods) fall back to the built-in rules below and automatic names.
 
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 
-use crate::i18n::{mark, mod_text, tr};
+use crate::i18n::{mod_text, tr};
 use crate::ini::{Entry, IniFile};
 use crate::mods;
 
@@ -119,24 +119,8 @@ impl Rule {
     const fn new(m: &'static str, s: &'static str, k: &'static str) -> Self {
         Rule { m, s, k, label: "", ctl: Ctl::Auto, vis: Vis::Basic, unit: "", zero: "", tip: "", restart: false, range: None }
     }
-    const fn l(mut self, label: &'static str) -> Self {
-        self.label = label;
-        self
-    }
-    const fn adv(mut self) -> Self {
-        self.vis = Vis::Advanced;
-        self
-    }
     const fn hide(mut self) -> Self {
         self.vis = Vis::Hidden;
-        self
-    }
-    const fn sw(mut self) -> Self {
-        self.ctl = Ctl::Switch;
-        self
-    }
-    const fn t(mut self, tip: &'static str) -> Self {
-        self.tip = tip;
         self
     }
 }
@@ -145,39 +129,8 @@ impl Rule {
 // Built-in rules, only for INIs without annotations (third-party files)
 // ---------------------------------------------------------------------------------------------
 
-const FF: &str = "SplinterCellConviction.FusionFix";
-
 /// First match wins: "" = any mod, "*" = any section / key.
-const RULES: &[Rule] = &[
-    Rule::new("", "*", "LiveReload").hide(),
-    // FusionFix (WindowedMode must stay on for the Windowed mod; SkipIntro stays off: its Press Start
-    // skip leaves the any-key listeners alive, so the first click later starts a Deniable Ops match.
-    // ConvictionSystem skips the intro and Press Start instead.)
-    Rule::new(FF, "*", "WindowedMode").hide(),
-    Rule::new(FF, "*", "SkipIntro").hide(),
-    Rule::new(FF, "*", "DisableNegativeMouseAcceleration").sw().t(mark("Mouse turns the same at any speed.")),
-    Rule::new(FF, "*", "UltraWideSupport").sw().t(mark("Correct picture on ultrawide screens.")),
-    Rule::new(FF, "*", "DisableDOF").l(mark("DISABLE DEPTH OF FIELD")).sw().t(mark("No blur on things far away or close up.")),
-    Rule::new(FF, "*", "DisableBlackAndWhiteFilter").sw().t(mark("No black-and-white screen when you're hidden.")),
-    Rule::new(FF, "*", "DisableCharacterLighting").sw().t(mark("Enemies aren't lit up, so they blend into the scene.")),
-    Rule::new(FF, "*", "EnhancedSonarVision").sw().t(mark("Better-looking sonar goggles.")),
-    Rule::new(FF, "*", "BlacklistIndicators").sw().t(mark("Screen glows only when you're in the dark.")),
-    Rule::new(FF, "*", "BlacklistControlScheme").sw().t(mark("Controls like Splinter Cell: Blacklist (toggle cover, hold to aim).")),
-    Rule::new(FF, "*", "UnlockDLC").l(mark("UNLOCK DLC")).sw().t(mark("Unlocks DLC you can't get any more.")),
-    Rule::new(FF, "*", "SkipSystemDetection").sw().adv().t(mark("Skips the hardware check at start-up.")),
-    Rule::new(FF, "*", "ForceCPUAffinityToAllCores").l(mark("USE ALL CPU CORES")).sw().adv().t(mark("Lets the game use every CPU core.")),
-    Rule::new(FF, "*", "ServerAddr").l(mark("LAN SERVER ADDRESS")).adv().t(mark("Address used for LAN play.")),
-    Rule::new(FF, "*", "FixLAN").l(mark("FIX LAN")).sw().adv().t(mark("Makes LAN play work.")),
-    Rule::new(FF, "*", "LightSyncRGB").l(mark("LOGITECH RGB LIGHTING")).sw().adv().t(mark("Logitech keyboard and mouse light up with the game.")),
-    // Crashes the game at start-up; off on install (catalog.json).
-    Rule::new(FF, "SPLITSCREEN", "Enable").hide(),
-    Rule::new(FF, "2InstanceSplitScreen", "Enable").l(mark("TWO-WINDOW SPLIT SCREEN")).sw().adv().t(mark("Experimental: run two copies of the game for split screen.")),
-    Rule::new(FF, "*", "*").sw(),
-];
-
-const BUILTIN_MOD_TIPS: &[(&str, &str)] = &[(FF, mark("General fixes and extras for the game."))];
-
-const BUILTIN_SECTION_TITLES: &[(&str, &str, &str)] = &[(FF, "MAIN", mark("GENERAL")), (FF, "2InstanceSplitScreen", mark("SPLIT SCREEN"))];
+const RULES: &[Rule] = &[Rule::new("", "*", "LiveReload").hide()];
 
 fn matches(pat: &str, s: &str) -> bool {
     pat == "*" || pat.eq_ignore_ascii_case(s)
@@ -767,10 +720,9 @@ pub fn mod_title(stem: &str, ini: Option<&IniFile>) -> String {
         .unwrap_or_else(|| mods::display_name(stem))
 }
 
-pub fn mod_tip(stem: &str, ini: Option<&IniFile>) -> &'static str {
+pub fn mod_tip(_stem: &str, ini: Option<&IniFile>) -> &'static str {
     ini.and_then(|ini| word(&mod_words(ini), "tip").map(|t| mod_text(&ini.path, intern(t))))
         .filter(|t| !t.is_empty())
-        .or_else(|| BUILTIN_MOD_TIPS.iter().find(|(m, _)| m.eq_ignore_ascii_case(stem)).map(|(_, t)| tr(t)))
         .unwrap_or("")
 }
 
@@ -807,16 +759,10 @@ pub fn solo(ini: &IniFile, e: &Entry) -> bool {
         && (has(&section_words(ini, &e.section), "solo") || has(&read_words(&e.meta, KEY_WORDS, &mut Vec::new(), ""), "solo"))
 }
 
-pub fn section_title(stem: &str, ini: &IniFile, section: &str) -> String {
+pub fn section_title(_stem: &str, ini: &IniFile, section: &str) -> String {
     word(&section_words(ini, section), "title")
         .filter(|t| !t.is_empty())
         .map(|t| mod_text(&ini.path, intern(t)).to_string())
-        .or_else(|| {
-            BUILTIN_SECTION_TITLES
-                .iter()
-                .find(|(m, s, _)| m.eq_ignore_ascii_case(stem) && s.eq_ignore_ascii_case(section))
-                .map(|(_, _, t)| tr(t).to_string())
-        })
         .unwrap_or_else(|| if section.is_empty() { tr("GENERAL").to_string() } else { mods::friendly_section(section) })
 }
 
@@ -1076,17 +1022,16 @@ F=1
 
     #[test]
     fn unannotated_files_use_builtin_rules() {
-        let ini = parse("[MAIN]\nSkipIntro=1\nDisableDOF=1\nWindowedMode=1\nLiveReload=1\nLog=1\n");
+        let ini = parse("[MAIN]\nSkipIntro=1\nLiveReload=1\n");
         assert!(!annotated(&ini));
-        let shown: Vec<&str> = rows(FF, &ini).iter().map(|(i, _)| ini.entries[*i].key.as_str()).collect();
-        assert_eq!(shown, ["DisableDOF"]);
-        assert_eq!(section_title(FF, &ini, "MAIN"), "GENERAL");
+        let shown: Vec<&str> = rows("Other.Mod", &ini).iter().map(|(i, _)| ini.entries[*i].key.as_str()).collect();
+        assert_eq!(shown, ["SkipIntro"]);
         // A section named twice: its rows stay together, where it first appears.
         let ini = parse("[A]\nA1=1\n[B]\nB1=1\n[A]\nA2=1\n[C]\nC1=1\n");
         let shown: Vec<&str> = rows("X", &ini).iter().map(|(i, _)| ini.entries[*i].key.as_str()).collect();
         assert_eq!(shown, ["A1", "A2", "B1", "C1"]);
-        assert_eq!(mod_title(FF, Some(&ini)), "FUSION FIX");
-        assert!(!mod_tip(FF, Some(&ini)).is_empty());
+        assert_eq!(mod_title("Other.Mod", Some(&ini)), "OTHER MOD");
+        assert!(mod_tip("Other.Mod", Some(&ini)).is_empty());
     }
 
     /// rows / master / synced / solo / check stay linear: big unannotated files and annotated

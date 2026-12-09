@@ -1,7 +1,7 @@
 //! PLAY WITH A FRIEND: the card at the top of the MOD MENU page. Installs ZeroTier, hosts a
 //! private network on this PC (friends who join are let in while the card is open) or joins a
-//! friend's, and shows the address the game uses. With the LAN fix installed that address is
-//! written to `my_ip.txt` next to the game. Network ids live in SCCModManager.ini [Coop].
+//! friend's, and shows the address the game uses. With the LAN CO-OP mod installed that address
+//! is written to `my_ip.txt` next to the game. Network ids live in SCCModManager.ini [Coop].
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -130,11 +130,9 @@ impl ModManager {
         }
     }
 
-    /// scc-lan-fix or our LAN mod: both bind to the address in my_ip.txt.
-    fn lan_fix_installed(&self) -> bool {
+    /// The LAN CO-OP mod binds to the address in my_ip.txt.
+    fn lan_mod_installed(&self) -> bool {
         self.system_dir.join("scripts").join("ConvictionLAN.asi").exists()
-            || self.dl.state.packages.contains_key("lan-fix")
-            || self.dl.items.iter().find(|i| i.id == "lan-fix").is_some_and(|i| crate::install::detect(&self.system_dir, i).is_some())
     }
 
     /// Called every poll tick: looks at ZeroTier while the card is open.
@@ -184,7 +182,7 @@ impl ModManager {
         .detach();
     }
 
-    /// The LAN fix binds the game to the address in my_ip.txt: keep it current.
+    /// The LAN CO-OP mod binds the game to the address in my_ip.txt: keep it current.
     fn sync_my_ip(&mut self) {
         let Some(ip) = self.coop.ip().map(str::to_string) else {
             // Left outside the manager: don't bind the game to a dead address.
@@ -197,7 +195,7 @@ impl ModManager {
             }
             return;
         };
-        if !self.lan_fix_installed() {
+        if !self.lan_mod_installed() {
             return;
         }
         match zt::write_my_ip(&self.system_dir, &ip) {
