@@ -205,6 +205,7 @@ jobs:
           print("true" if old and new == old else "false")
           EOF
           )
+          same=${same//$'\r'/}
           if [ "$same" = true ] && [ "$FORCE" != "true" ]; then
             echo "Same mods as $PACK; updating its sources.txt only."
             gh release upload "$PACK" out/release/sources.txt --repo "$repo" --clobber
@@ -228,6 +229,6 @@ jobs:
             --repo "$repo" --target "$GITHUB_SHA" --title "$tag" --notes "" --latest=false
           # One pack: GitHub sorts releases by their commit's date, and several packs on one commit
           # would be in no defined order for the managers that take the first one.
-          gh release list --repo "$repo" --limit 100 --json tagName --jq '.[].tagName' | grep '^mods-' | grep -vxF "$tag" | while read -r old; do
+          gh release list --repo "$repo" --limit 100 --json tagName --jq '.[].tagName' | { grep '^mods-' | grep -vxF "$tag" || true; } | while read -r old; do
             gh release delete "$old" --repo "$repo" --cleanup-tag --yes
           done
