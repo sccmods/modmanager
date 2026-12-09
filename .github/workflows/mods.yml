@@ -24,6 +24,7 @@ on:
       - tools/**
       - repos.txt
       # check-ini (INI checks, mods.json) and what it compiles in
+      - manager/build.rs
       - manager/src/bin/check-ini.rs
       - manager/src/i18n.rs
       - manager/src/coop_registry.rs
@@ -76,7 +77,7 @@ jobs:
           done
           # What the build takes from this repo (the same paths as the push trigger): a change here can
           # change every mod. Manager-only changes (and its version bumps) don't rebuild the pack.
-          for p in common build.bat tools repos.txt manager/src/bin/check-ini.rs manager/src/i18n.rs \
+          for p in common build.bat tools repos.txt manager/build.rs manager/src/bin/check-ini.rs manager/src/i18n.rs \
             manager/src/coop_registry.rs manager/src/ini.rs manager/src/mods.rs manager/src/schema.rs \
             manager/src/text.rs manager/lang/manager.lang; do
             echo "sccmods/modmanager:$p $(git rev-parse "HEAD:$p")" >> sources.txt
