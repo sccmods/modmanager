@@ -1,4 +1,4 @@
-# Mod folder -> its repo. clone.bat clones each one into mods\<Folder>; the release workflow builds them all.
+# Mod folder -> its repo. clone.bat clones each one into mods\<Folder>; the mods workflow builds them into the mod pack.
 Attachments sccmods/scc-attachments
 BenchUpgrades sccmods/scc-benchupgrades
 Bloom sccmods/scc-bloom

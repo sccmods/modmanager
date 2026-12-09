@@ -1,0 +1,232 @@
+name: mods
+
+# Builds the mod pack from every repo in repos.txt and publishes it as its own release, apart from
+# the manager's: mods-YYYY.MM.DD (.2, .3 on the same day) with one <Stem>.zip per mod, mods.json
+# (titles, tips, hashes) and sources.txt (the mod commits and this repo's build inputs it was built
+# from). Managers, old and new, read mods.json from the newest release that has one and each mod from
+# the newest release with its zip; they only offer a mod whose .asi hash differs from theirs, and the
+# builds are reproducible, so a pack offers only the mods that changed. Manager releases (release.yml)
+# carry only the exe.
+#
+# check: compares the mod repos' HEADs and this repo's build inputs with the pack's sources.txt, on
+# a cheap runner; nothing changed, nothing more runs. build: builds and tests the pack at exactly those
+# commits and publishes it if mods.json differs from the pack's (otherwise the pack only gets the new
+# sources.txt). Only one pack stays: the others are deleted with their tags. A pack is never marked
+# Latest, so releases/latest stays the manager's installer. RELEASING.md has the scheme.
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  push:
+    branches: [main]
+    paths:
+      - common/**
+      - build.bat
+      - tools/**
+      - repos.txt
+      # check-ini (INI checks, mods.json) and what it compiles in
+      - manager/src/bin/check-ini.rs
+      - manager/src/i18n.rs
+      - manager/src/coop_registry.rs
+      - manager/src/ini.rs
+      - manager/src/mods.rs
+      - manager/src/schema.rs
+      - manager/src/text.rs
+      - manager/lang/manager.lang
+      - .github/workflows/mods.yml
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Build and publish even if nothing changed"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mods
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.compare.outputs.build }}
+      pack: ${{ steps.compare.outputs.pack }}
+      sources: ${{ steps.compare.outputs.sources }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Sources
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.SCCMODS_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Public repos need no secret. An optional token enables private repos.
+          if [ -n "$GH_TOKEN" ]; then gh auth setup-git; fi
+          : > sources.txt
+          tr -d '\r' < repos.txt | grep -v '^#' | while read -r folder repo; do
+            [ -z "$folder" ] && continue
+            sha=$(git ls-remote "https://github.com/$repo.git" HEAD | cut -f1)
+            [ -n "$sha" ] || { echo "no HEAD for $repo"; exit 1; }
+            echo "$repo $sha" >> sources.txt
+          done
+          # What the build takes from this repo (the same paths as the push trigger): a change here can
+          # change every mod. Manager-only changes (and its version bumps) don't rebuild the pack.
+          for p in common build.bat tools repos.txt manager/src/bin/check-ini.rs manager/src/i18n.rs \
+            manager/src/coop_registry.rs manager/src/ini.rs manager/src/mods.rs manager/src/schema.rs \
+            manager/src/text.rs manager/lang/manager.lang; do
+            echo "sccmods/modmanager:$p $(git rev-parse "HEAD:$p")" >> sources.txt
+          done
+          cat sources.txt
+
+      - name: Compare with the pack
+        id: compare
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ github.event.inputs.force }}
+        run: |
+          set -euo pipefail
+          pack=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '.[].tagName' | grep '^mods-' | head -n 1 || true)
+          build=true
+          if [ -n "$pack" ] && [ "$FORCE" != "true" ]; then
+            mkdir -p prev
+            gh release download "$pack" --repo "$GITHUB_REPOSITORY" --pattern sources.txt --dir prev
+            if cmp -s sources.txt prev/sources.txt; then
+              echo "$pack was built from these sources; nothing to do."
+              build=false
+            fi
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "pack=$pack" >> "$GITHUB_OUTPUT"
+          { echo "sources<<EOF_SOURCES"; cat sources.txt; echo "EOF_SOURCES"; } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Mod sources
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.SCCMODS_TOKEN }}
+          SOURCES: ${{ needs.check.outputs.sources }}
+        run: |
+          set -euo pipefail
+          if [ -n "$GH_TOKEN" ]; then gh auth setup-git; fi
+          mkdir -p out/release
+          printf '%s\n' "$SOURCES" > out/release/sources.txt
+          # Each repo at the commit check saw, not a later one.
+          mkdir -p mods
+          tr -d '\r' < repos.txt | grep -v '^#' | while read -r folder repo; do
+            [ -z "$folder" ] && continue
+            sha=$(grep -m1 "^$repo " out/release/sources.txt | cut -d' ' -f2)
+            [ -n "$sha" ] || { echo "no commit for $repo"; exit 1; }
+            git init -q "mods/$folder"
+            git -C "mods/$folder" fetch -q --depth 1 "https://github.com/$repo.git" "$sha"
+            git -C "mods/$folder" checkout -q FETCH_HEAD
+          done
+
+      # The manager's cache, read only: check-ini is a bin of the manager crate.
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            manager/target
+          key: cargo-${{ hashFiles('manager/Cargo.lock') }}
+
+      - name: check-ini
+        shell: cmd
+        run: |
+          cargo build --release --locked --manifest-path manager\Cargo.toml --bin check-ini || exit /b 1
+          if not exist tools mkdir tools
+          copy /y manager\target\release\check-ini.exe tools\ || exit /b 1
+
+      - name: Audit mod settings
+        shell: cmd
+        run: python tools\audit-mods.py
+
+      - name: Mods
+        shell: cmd
+        run: call build.bat
+
+      - name: Offline co-op tests
+        shell: cmd
+        run: |
+          call mods\Sync\test\run.bat || exit /b 1
+          call mods\NoConnect\tests\run.bat || exit /b 1
+
+      - name: Manifest
+        shell: cmd
+        run: |
+          tools\check-ini.exe --manifest out\release\mods.json out\scripts repos.txt || exit /b 1
+          dir out\release
+
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACK: ${{ needs.check.outputs.pack }}
+          FORCE: ${{ github.event.inputs.force }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          mkdir -p prev
+          if [ -n "$PACK" ]; then
+            gh release download "$PACK" --repo "$repo" --pattern mods.json --dir prev
+          fi
+          # Same mods.json (hashes, titles, tips): the mods are the same builds. Record what they
+          # were built from on the pack, so the next check doesn't build them again.
+          # What changed goes to the log only; releases carry no notes.
+          same=$(python - <<'EOF'
+          import json, os, sys
+          new = {m["stem"]: m for m in json.load(open("out/release/mods.json", encoding="utf-8"))}
+          old = {}
+          if os.path.exists("prev/mods.json"):
+              old = {m["stem"]: m for m in json.load(open("prev/mods.json", encoding="utf-8"))}
+          for head, stems in [
+              ("new", [s for s in new if s not in old]),
+              ("changed", [s for s in new if s in old and new[s]["hash"] != old[s]["hash"]]),
+              ("texts or settings only", [s for s in new if s in old and new[s]["hash"] == old[s]["hash"] and new[s] != old[s]]),
+              ("removed", [s for s in old if s not in new]),
+          ]:
+              if stems:
+                  print(f"{head}: {', '.join(sorted(stems))}", file=sys.stderr)
+          print("true" if old and new == old else "false")
+          EOF
+          )
+          if [ "$same" = true ] && [ "$FORCE" != "true" ]; then
+            echo "Same mods as $PACK; updating its sources.txt only."
+            gh release upload "$PACK" out/release/sources.txt --repo "$repo" --clobber
+            exit 0
+          fi
+          day=$(date -u +%Y.%m.%d)
+          n=1
+          same_day="^mods-${day//./[.]}[.]([0-9]+)$"
+          if [ "$PACK" = "mods-$day" ]; then
+            n=2
+          elif [[ "$PACK" =~ $same_day ]]; then
+            n=$((BASH_REMATCH[1] + 1))
+          fi
+          tag="mods-$day"
+          if [ "$n" -gt 1 ]; then tag="mods-$day.$n"; fi
+          while gh api "repos/$repo/git/refs/tags/$tag" >/dev/null 2>&1; do
+            n=$((n + 1))
+            tag="mods-$day.$n"
+          done
+          gh release create "$tag" out/release/*.zip out/release/mods.json out/release/sources.txt \
+            --repo "$repo" --target "$GITHUB_SHA" --title "$tag" --notes "" --latest=false
+          # One pack: GitHub sorts releases by their commit's date, and several packs on one commit
+          # would be in no defined order for the managers that take the first one.
+          gh release list --repo "$repo" --limit 100 --json tagName --jq '.[].tagName' | grep '^mods-' | grep -vxF "$tag" | while read -r old; do
+            gh release delete "$old" --repo "$repo" --cleanup-tag --yes
+          done

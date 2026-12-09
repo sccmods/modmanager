@@ -1,9 +1,11 @@
 name: release
 
-# Builds every mod and the manager and publishes them as one GitHub release, which the manager's
-# download picker and updater read: one <Stem>.zip per mod, mods.json (titles, tips, hashes),
-# SCCModManager.exe and sources.txt (the mod commits it was built from). SCCModManager-Setup.exe
-# is the same exe: run under that name it installs itself (manager/src/selfinstall.rs).
+# Builds and publishes the manager: SCCModManager.exe, which the manager's updater reads, and
+# SCCModManager-Setup.exe, the same exe: run under that name it installs itself
+# (manager/src/selfinstall.rs). The mods are released apart from it, as the mod pack (mods.yml);
+# they are still built and tested here, as a check, but not published. A stable manager release is
+# marked Latest: the site's Download button follows releases/latest/download/SCCModManager-Setup.exe.
+# Releases carry no notes.
 #
 # Automatic: a push to main that changes manager/Cargo.toml publishes v<version> unless that
 # release already exists. A version with a suffix (1.2.0-rc.1) becomes a pre-release, which only
@@ -75,13 +77,11 @@ jobs:
         run: |
           # Public source checkouts need no secret. An optional token enables private repos.
           if [ -n "$GH_TOKEN" ]; then gh auth setup-git; fi
-          mkdir -p out/release
-          grep -v '^#' repos.txt | while read -r folder repo; do
+          # The mods are built here as a check; the mod pack (mods.yml) publishes them.
+          tr -d '\r' < repos.txt | grep -v '^#' | while read -r folder repo; do
             [ -z "$folder" ] && continue
             git clone -q --depth 1 "https://github.com/$repo.git" "mods/$folder"
-            echo "$repo $(git -C "mods/$folder" rev-parse HEAD)" >> out/release/sources.txt
           done
-          echo "sccmods/modmanager $GITHUB_SHA" >> out/release/sources.txt
 
       - uses: actions/cache@v4
         if: steps.tag.outputs.skip != 'true'
@@ -122,11 +122,13 @@ jobs:
         if: steps.tag.outputs.skip != 'true'
         shell: cmd
         run: |
+          rem A check only: the mod pack (mods.yml) publishes mods.json and the zips.
           tools\check-ini.exe --manifest out\release\mods.json out\scripts repos.txt || exit /b 1
-          copy /y manager\target\release\SCCModManager.exe out\release\ || exit /b 1
+          if not exist out\publish mkdir out\publish
+          copy /y manager\target\release\SCCModManager.exe out\publish\ || exit /b 1
           rem The installer is the same exe: under a name with "setup" in it, it installs itself.
-          copy /y manager\target\release\SCCModManager.exe out\release\SCCModManager-Setup.exe || exit /b 1
-          dir out\release
+          copy /y manager\target\release\SCCModManager.exe out\publish\SCCModManager-Setup.exe || exit /b 1
+          dir out\publish
 
       - name: Publish
         if: steps.tag.outputs.skip != 'true'
@@ -137,10 +139,11 @@ jobs:
           PRERELEASE: ${{ steps.tag.outputs.prerelease }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" out/release/* --clobber
+            gh release upload "$TAG" out/publish/* --clobber
             exit 0
           fi
-          args=(--title "$TAG" --target "$GITHUB_SHA")
-          if [ -f "docs/releases/$TAG.md" ]; then args+=(--notes-file "docs/releases/$TAG.md"); else args+=(--generate-notes); fi
-          if [ "$PRERELEASE" = true ]; then args+=(--prerelease); fi
-          gh release create "$TAG" out/release/* "${args[@]}"
+          args=(--title "$TAG" --target "$GITHUB_SHA" --notes "")
+          # A stable release is Latest (the site's Download button follows releases/latest); a mod
+          # pack never is, and neither is a pre-release.
+          if [ "$PRERELEASE" = true ]; then args+=(--prerelease --latest=false); else args+=(--latest); fi
+          gh release create "$TAG" out/publish/* "${args[@]}"

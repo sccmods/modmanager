@@ -9,4 +9,4 @@
 - [ ] New manager text has every language in `manager/lang/manager.lang`
 - [ ] Tested in the game (which build, solo or co-op), or explained why not
 - [ ] Anything not fully tested is marked `experimental`
-- [ ] Version bump and `docs/releases/vX.Y.Z.md` only when this should be released ([RELEASING.md](../RELEASING.md))
+- [ ] Manager version bump only when the manager should be released; mods go out with the mod pack ([RELEASING.md](../RELEASING.md))

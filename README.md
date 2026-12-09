@@ -205,7 +205,7 @@ Removing a tool puts back whatever it replaced.
 ## For modders
 
 Each mod has its own repo (`sccmods/scc-<name>`, listed in `repos.txt`); the notes are in `sccmods/notes`.
-Those repos hold the source; their builds ship together in this repo's release.
+Those repos hold the source; their builds ship together as this repo's mod pack release.
 Clone this repo, then run `clone.bat` to put them in `mods\` and `notes\`.
 
 ```
@@ -226,9 +226,11 @@ notes\               reverse-engineering notes: start at notes\README.md
 - **INIs:** every key has a `;@` annotation line the manager reads, and `;@preset` lines give
   presets (format at the top of `manager\src\schema.rs`). `build.bat` refuses INIs without them.
   Mods export `ConvictionReload` to apply changes live.
-- **Release:** raise the version in `manager/Cargo.toml` (and `manager/Cargo.lock`) on `main`; the
-  release workflow builds, tests and publishes `vX.Y.Z`. Versions, test versions and what may ship
-  are in [RELEASING.md](RELEASING.md).
+- **Release:** the manager and the mods are released apart. Raise the version in
+  `manager/Cargo.toml` (and `manager/Cargo.lock`) on `main`; the release workflow builds, tests and
+  publishes the manager as `vX.Y.Z`. The mods workflow publishes the mod pack (`mods-YYYY.MM.DD`) by
+  itself when a mod repo's build changes. Versions, test versions and what may ship are in
+  [RELEASING.md](RELEASING.md).
 
 ### Validate locally
 
@@ -246,8 +248,8 @@ python tools/audit-mods.py
 ```
 
 The **validate** workflow runs these checks for pull requests and manual runs with read-only
-repository permissions. It does not publish a release. The release workflow also runs manager
-and offline co-op tests before packaging.
+repository permissions. It does not publish a release. The release and mods workflows run the
+same checks before they publish.
 
 Offline tests cover settings, file recovery and compatibility logic. Before a production
 release, test the manager's main flows on a clean Windows account and co-op with two PCs,
