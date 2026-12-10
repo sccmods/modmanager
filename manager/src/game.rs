@@ -258,20 +258,29 @@ fn launch_connect(product: u32) -> bool {
 /// Both the ASI checkbox and its master setting must be on. The ASI only knows
 /// the Ubisoft Connect 2015 executable; leave other builds on their normal path.
 fn skip_connect(system_dir: &Path) -> bool {
-    if read_exe_id(system_dir).map(|id| id.build()) != Some(Build::Ubi2015) {
+    launcher_skip_enabled(system_dir, Build::Ubi2015, "ConvictionNoConnect")
+}
+
+/// An early ASI handles both startup layers of the original Steam executable.
+fn skip_steam(system_dir: &Path) -> bool {
+    launcher_skip_enabled(system_dir, Build::Steam, "ConvictionNoSteam")
+}
+
+fn launcher_skip_enabled(system_dir: &Path, build: Build, stem: &str) -> bool {
+    if read_exe_id(system_dir).map(|id| id.build()) != Some(build) {
         return false;
     }
     let scripts = system_dir.join("scripts");
-    if !scripts.join("ConvictionNoConnect.asi").is_file() {
+    if !scripts.join(format!("{stem}.asi")).is_file() {
         return false;
     }
-    crate::ini::IniFile::load(&scripts.join("ConvictionNoConnect.ini"))
+    crate::ini::IniFile::load(&scripts.join(format!("{stem}.ini")))
         .ok()
         .and_then(|ini| ini.get("MAIN", "Enabled").and_then(|v| v.parse::<i32>().ok()))
         == Some(1)
 }
 
-/// Starts the game. With No Connect enabled, starts the exe directly; otherwise a Ubisoft
+/// Starts the game. With the matching launcher-skip mod enabled, starts the exe directly; otherwise a Ubisoft
 /// Connect install goes the way Connect's own shortcuts do (started
 /// directly, its exe loads Connect's ubiorbitapi_r2.dll and can hand the start to Connect). Otherwise
 /// the exe runs from its system folder (its working directory), with no shell and no arguments.
@@ -287,13 +296,14 @@ pub fn launch(system_dir: &Path) -> Result<(Started, Option<String>), String> {
         Ok(name) => (name, None),
         Err(e) => (String::new(), Some(e)),
     };
-    if steam_install(system_dir) {
+    let local_steam = skip_steam(system_dir);
+    if !local_steam && steam_install(system_dir) {
         if !launch_url(&format!("steam://rungameid/{STEAM_APP}")) {
             return Err(crate::i18n::tr("COULD NOT START STEAM").to_string());
         }
         return Ok((Started::Steam, warning));
     }
-    if !skip_connect(system_dir) && ubisoft_product(system_dir).is_some_and(launch_connect) {
+    if !local_steam && !skip_connect(system_dir) && ubisoft_product(system_dir).is_some_and(launch_connect) {
         return Ok((Started::Connect, warning));
     }
     let mut command = Command::new(&exe);
@@ -617,6 +627,29 @@ pub(crate) mod tests {
         exe[0x170..0x174].copy_from_slice(&STEAM.image_size.to_le_bytes());
         std::fs::write(exe_path(&sys), &exe).unwrap();
         assert!(!skip_connect(&sys));
+        // Steam's separate package is the only way to select its direct path.
+        let steam_ini = scripts.join("ConvictionNoSteam.ini");
+        let steam_asi = scripts.join("ConvictionNoSteam.asi");
+        std::fs::write(&steam_ini, "[MAIN]\nEnabled=1\n").unwrap();
+        assert!(!skip_steam(&sys));
+        std::fs::write(&steam_asi, b"test marker").unwrap();
+        assert!(skip_steam(&sys));
+        for content in ["[MAIN]\nEnabled=0\n", "[MAIN]\nEnabled=invalid\n", "[MAIN]\nEnabled=-1\n", "[MAIN]\n"] {
+            std::fs::write(&steam_ini, content).unwrap();
+            assert!(!skip_steam(&sys), "{content}");
+        }
+        std::fs::write(&steam_ini, "[MAIN]\nEnabled=1\n").unwrap();
+        std::fs::rename(&steam_asi, scripts.join("ConvictionNoSteam.asi.disabled")).unwrap();
+        assert!(!skip_steam(&sys));
+        std::fs::write(&steam_asi, b"test marker").unwrap();
+        exe[0x128..0x12C].copy_from_slice(&UBI2015.stamp.to_le_bytes());
+        exe[0x170..0x174].copy_from_slice(&UBI2015.image_size.to_le_bytes());
+        std::fs::write(exe_path(&sys), &exe).unwrap();
+        assert!(!skip_steam(&sys));
+        exe[0x128..0x12C].copy_from_slice(&RETAIL.stamp.to_le_bytes());
+        exe[0x170..0x174].copy_from_slice(&RETAIL.image_size.to_le_bytes());
+        std::fs::write(exe_path(&sys), &exe).unwrap();
+        assert!(!skip_steam(&sys));
         std::fs::remove_dir_all(&sys).unwrap();
     }
 }

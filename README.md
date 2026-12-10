@@ -6,7 +6,7 @@ Everything you need to play **Splinter Cell: Conviction** on a modern PC, in one
 Download it, point it at the game, pick what you want. Done.
 
 - Fixes for modern PCs, widescreen, windowed mode, controllers
-- 48 mods: knockouts, smarter enemies, better visuals, cheats, checkpoints and more
+- 49 mods: knockouts, smarter enemies, better visuals, cheats, checkpoints and more
 - Change settings while you play, with no restart for most of them
 - Play co-op with a friend over the internet (experimental)
 - Your saves are backed up automatically
@@ -35,6 +35,9 @@ The manager finds the game in `C:\Games\Splinter Cell Conviction` or where Ubiso
 Steam installed it; otherwise it asks where it is. On a Steam copy, **▶** starts the game through
 Steam; on a Ubisoft Connect copy, through Ubisoft Connect. **SAVES → GAME VERSION** shows which exe
 you have. Steam support is new: CHECKPOINTS and SKIP UBISOFT CONNECT don't work on Steam yet.
+The separate experimental **SKIP STEAM** mod uses a direct launch with local profile
+and save callbacks for the Steam copy, skipping both launchers. It needs an ASI
+Loader with early-plugin support. Disable it to return to normal launcher startup.
 
 The manager updates itself when it starts. Under **+ → MOD MANAGER** you can switch that off
 (**UPDATE AUTOMATICALLY**), try **TEST VERSIONS**, or go back to an older version (which switches

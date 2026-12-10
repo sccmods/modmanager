@@ -120,6 +120,7 @@ jobs:
         run: |
           call mods\Sync\test\run.bat || exit /b 1
           call mods\NoConnect\tests\run.bat || exit /b 1
+          call mods\NoSteam\tests\run.bat || exit /b 1
 
       - name: Package
         if: steps.tag.outputs.skip != 'true'

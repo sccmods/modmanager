@@ -23,6 +23,7 @@ rem   cflags=<flags>       extra compiler flags (/D, /arch, /fp, /wd ...)
 rem   libs=<libs>          extra import libraries (kernel32.lib user32.lib are always linked;
 rem                        an import library only adds imports the code really uses)
 rem   ldflags=<flags>      extra linker flags
+rem   resource=<file>      optional Windows resource script (.rc), compiled with rc.exe
 rem   crt=static           link the whole CRT statically instead of the hybrid CRT (default hybrid).
 rem                        Needed when lockstep co-op results depend on CRT math (sin, exp, ...):
 rem                        ucrtbase.dll differs between Windows versions and Wine, a static copy does not.
@@ -43,7 +44,7 @@ rem /EMITPOGOPHASEINFO drops the linker's POGO debug record.
 set "BASE_CFLAGS=/nologo /std:c++17 /Oi /GS- /Gy /Gw /GL /MT /GR- /DNDEBUG /D_CRT_SECURE_NO_WARNINGS /I"%ROOT%\common""
 set "BASE_LDFLAGS=/DLL /MACHINE:X86 /LTCG /OPT:REF /OPT:ICF /INCREMENTAL:NO /MANIFEST:NO /DEBUG:NONE /Brepro /EMITPOGOPHASEINFO kernel32.lib user32.lib"
 set "HYBRID_CRT=/NODEFAULTLIB:libucrt.lib ucrt.lib"
-set "KNOWN_KEYS= name sources ini checkini opt eh warn cflags libs ldflags crt extra "
+set "KNOWN_KEYS= name sources ini checkini opt eh warn cflags libs ldflags resource crt extra "
 
 set "MODS="
 if "%~1"=="" (
@@ -112,6 +113,7 @@ set "C_warn=/W4"
 set "C_cflags="
 set "C_libs="
 set "C_ldflags="
+set "C_resource="
 set "C_crt=hybrid"
 set "C_extra="
 if exist "%MD%\mod.cfg" (
@@ -153,8 +155,14 @@ if defined INIS if "!C_checkini!"=="1" (
 set "OBJ=%OUT%\obj\%MOD%"
 if exist "%OBJ%" rd /s /q "%OBJ%"
 mkdir "%OBJ%" || goto :mod_fail
+set "RESOURCE="
+if defined C_resource (
+    rc /nologo /fo "%OBJ%\mod.res" "!C_resource!"
+    if errorlevel 1 goto :mod_fail
+    set "RESOURCE="%OBJ%\mod.res""
+)
 cl %BASE_CFLAGS% !C_opt! !C_eh! !C_warn! !C_cflags! /LD !C_sources! /Fo"%OBJ%\\" /Fe"%OBJ%\!C_name!.asi" ^
-   /link %BASE_LDFLAGS% !CRTLIBS! /IMPLIB:"%OBJ%\!C_name!.lib" !C_libs! !C_ldflags!
+   /link %BASE_LDFLAGS% !CRTLIBS! /IMPLIB:"%OBJ%\!C_name!.lib" !C_libs! !C_ldflags! !RESOURCE!
 if errorlevel 1 goto :mod_fail
 if not exist "%OBJ%\!C_name!.asi" goto :mod_fail
 
