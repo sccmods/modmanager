@@ -44,9 +44,9 @@ keeps your settings and leaves switched-off mods off.
 
 Any GitHub repo whose name starts with `scc-` is a mod. Under **+ → SOURCES**, press **PASTE SOURCE**
 with a GitHub user or organization (or a link to it) on the clipboard: every `scc-*` repo of theirs
-that has a release shows up in **+** like the built-in mods, with updates. `sccmods` is built in.
-Only add people you trust: mods run inside the game. To make your own, start from the example mod
-[sccmods/scc-hello](https://github.com/sccmods/scc-hello).
+whose release has a mods list (`mods.json`) shows up in **+** like the built-in mods, with updates.
+`sccmods` is built in. Only add people you trust: mods run inside the game. To make your own, start
+from the example mod [sccmods/scc-hello](https://github.com/sccmods/scc-hello).
 
 ## Using it
 
@@ -76,9 +76,10 @@ Co-op is **experimental**. LAN co-op, reconnects and split screen passed tests b
 
 Open **MOD MENU → PLAY WITH A FRIEND**.
 
-1. Both players install **ZEROTIER** from the card (one admin prompt, free, no account).
-2. One player presses **HOST** and sends the code it shows.
-3. The other pastes the code and presses **JOIN**.
+1. Both players install **LAN CO-OP** and **LIVE SETTINGS & CO-OP SYNC** from **+**, and
+   **ZEROTIER** from the card (one admin prompt, free, no account).
+2. One player presses **HOST** and sends the **NETWORK ID** it shows.
+3. The other pastes it and presses **JOIN**.
 4. Start co-op from the game's **LAN** menu.
 
 The **CO-OP CODE** in the corner must be the same on both PCs: that means you have the same game
@@ -88,7 +89,7 @@ During a match, settings that must match are locked, and the guest uses the host
 ## Saves
 
 Before every play, install, update or removal, your saves and game settings are copied to a backup
-when they have changed (the newest 20 are kept). To restore: **+ → SAVES → RESTORE**.
+when they have changed (the newest 20 are kept). To restore: **SAVES → RESTORE**.
 Close Ubisoft Connect first so its cloud sync doesn't overwrite the restore.
 The manager verifies a backup's recorded contents before restoring it. A damaged backup is
 left alone, and the current saves stay in place.
@@ -135,10 +136,11 @@ Shipped defaults: Media Mix, Smooth Stairs and Taser are off; bloom and sound pr
 | REAL MAGAZINES | Reloading drops the old magazine and its rounds. | ✔ |
 | STASH-ONLY ATTACHMENTS | Guns picked up in the field have no attachments. | ✔ |
 | REMOVABLE ATTACHMENTS | Take bought attachments off at a weapon stash, and put them back on. Solo only. | |
-| SHOOTABLE BODIES | Bullets hit bodies on the floor. | ✔ |
+| SHOOTABLE BODIES | Bullets hit bodies on the floor. Offline only. | ✔ |
 | INSTANT RAGDOLL | Guards go limp the moment they die. | ✔ |
 | SMOOTH STAIRS *(experimental)* | Characters walk smoothly on stairs. | ✔ |
 | AIM & FOV | Accuracy, crosshair and field of view. | ✔ |
+| SOUND MASKING | Explosions, enemy gunfire and alarms drown out the noise you make. | ✔ |
 | TASER *(experimental)* | A key that turns your gun into a taser that shorts out lights. Solo only. | |
 | WHISTLE | A key that makes Sam whistle to lure the nearest guard. Solo only. | |
 | SPLIT SCREEN *(experimental)* | Two players on one PC in co-op, each with half the screen. Offline only. | |
@@ -150,6 +152,7 @@ Shipped defaults: Media Mix, Smooth Stairs and Taser are off; bloom and sound pr
 | SMARTER ENEMIES | Enemies see, search and fight smarter. | ✔ |
 | MORE GUARDS | More enemies in Deniable Ops. | ✔ |
 | ENEMY VARIETY | New enemy looks, voices and guns in Deniable Ops. | ✔ |
+| GUARD ATTACHMENTS | Guards' guns get attachments, more of them the further you are in the campaign. | ✔ |
 | GUARD CONVERSATIONS | More, less repetitive guard conversations. | ✔ |
 | DEAD GUARD RADIO | Kill a guard mid radio call: his line stops, and the guard on the other end comes to check. | ✔ |
 | VOICES & BANNERS | Turn off match voices, banners and stat panels. | ✔ |
@@ -162,7 +165,7 @@ Shipped defaults: Media Mix, Smooth Stairs and Taser are off; bloom and sound pr
 | BLOOM | Glow around bright lights. | |
 | DARK AMBIENT | Darker shadows; lamps stay as bright. | |
 | SHADOW GLOW | Your goggle lights glow when you're hidden. | |
-| SONAR VISION | Sonar goggles show the world, not just enemies. | |
+| SONAR VISION | Sonar goggles show the world, not enemies. | |
 | WIDESCREEN | HUD, cutscenes and videos fit any screen shape. | |
 
 **Fixes**
@@ -171,12 +174,21 @@ Shipped defaults: Media Mix, Smooth Stairs and Taser are off; bloom and sound pr
 |---|---|---|
 | CO-OP DESYNC FIX *(experimental)* | Stops co-op games falling out of sync. | ✔ |
 | FAST LOAD | Levels load a little faster. | |
+| LEVEL FIXES | Fixes level bugs: Deniable Ops leftovers, doubled and floating meshes. | ✔ |
 | INPUT | Raw mouse input, no mouse deceleration or smoothing, pad camera speed. | ✔ |
 | LAN CO-OP *(experimental)* | LAN co-op without Ubisoft's servers, at home or over ZeroTier; fixes two co-op crashes. | |
 | SMOOTH CO-OP *(experimental)* | Higher frame rate in co-op and LAN; the game's own timing is left alone. | |
 | WINDOWED | Borderless or windowed play, a frame limiter, pause when you switch away. | |
-| 5.1 SURROUND FIX | The main menu remembers 5.1 surround. | |
 | SYSTEM | Quick start (no intro, no Press Start), DLC unlocked, Xbox pad layout, steadier frame pacing, more CPU cores, crash dumps. | ✔ |
+
+**Sound**
+
+| Mod | What it does | Co-op |
+|---|---|---|
+| SOUND PROPAGATION | Walls muffle sounds, distance dulls them, far sounds arrive late. | |
+| TINNITUS | Gunfire near you makes your ears ring and muffles the sound. | |
+| MEDIA MIX *(experimental)* | Your own music follows the action and can replace the game's soundtrack. | |
+| 5.1 SURROUND FIX | The main menu remembers 5.1 surround. | |
 
 **Tools**
 
@@ -188,6 +200,8 @@ Shipped defaults: Media Mix, Smooth Stairs and Taser are off; bloom and sound pr
 | ENGINE INI OVERRIDES | Change the game's own INI settings. | ✔ |
 | LOOSE FILES | Files in scripts\Loose replace the game's packed files; fixes a crash on files read out of order. | |
 | DISCORD STATUS | Shows what you're playing on Discord. | |
+| CRASH & CLASH CHECK | Tells you which mod crashed the game, or changes the same code as another mod. | |
+| SKIP UBISOFT CONNECT | Starts without Ubisoft Connect, using your existing local saves and the username from your mod profile. | |
 
 **Other tools in +**
 
