@@ -51,8 +51,11 @@ when a mod's build changed:
   offline co-op tests) and publishes only if `mods.json` differs from the pack's. The builds are
   reproducible and the manager offers a mod only when its `.asi` hash differs from the installed
   one, so players download just the mods that changed.
-- **One pack.** Publishing a pack deletes the previous one with its tag: managers take the first
-  pack in GitHub's list, which isn't reliably in date order.
+- **One stable pack.** Managers take the first stable pack in GitHub's list, which isn't reliably in
+  date order, so only one is stable. Publishing a pack turns the previous one into a pre-release and
+  deletes the older ones with their tags. The previous one has to stay: a manager keeps the release
+  list it fetched (15 minutes, longer while it stays open) and downloads the zips at the URLs in it,
+  so deleting that pack makes those downloads fail as `NOT FOUND`.
 - **Co-op.** Both players need matching `server` mods (the CO-OP CODE shows a mismatch): **UPDATE
   ALL** on both PCs. The list of `server` mods, `common\coop-mods.inc`, is compiled into the manager
   and SYNC, so adding a server mod still needs a manager release.

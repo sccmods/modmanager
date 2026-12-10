@@ -11,8 +11,10 @@ name: mods
 # check: compares the mod repos' HEADs and this repo's build inputs with the pack's sources.txt, on
 # a cheap runner; nothing changed, nothing more runs. build: builds and tests the pack at exactly those
 # commits and publishes it if mods.json differs from the pack's (otherwise the pack only gets the new
-# sources.txt). Only one pack stays: the others are deleted with their tags. A pack is never marked
-# Latest, so releases/latest stays the manager's installer. RELEASING.md has the scheme.
+# sources.txt). One pack is stable; the one it replaced stays as a pre-release until the next, so
+# managers still holding the old release list can download from it, and older ones are deleted with
+# their tags. A pack is never marked Latest, so releases/latest stays the manager's installer.
+# RELEASING.md has the scheme.
 on:
   schedule:
     - cron: "23 */6 * * *"
@@ -92,7 +94,8 @@ jobs:
           FORCE: ${{ github.event.inputs.force }}
         run: |
           set -euo pipefail
-          pack=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '.[].tagName' | grep '^mods-' | head -n 1 || true)
+          # The stable pack; the one it replaced stays as a pre-release (see Publish).
+          pack=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --exclude-pre-releases --json tagName --jq '.[].tagName' | grep '^mods-' | head -n 1 || true)
           build=true
           if [ -n "$pack" ] && [ "$FORCE" != "true" ]; then
             mkdir -p prev
@@ -227,8 +230,14 @@ jobs:
           done
           gh release create "$tag" out/release/*.zip out/release/mods.json out/release/sources.txt \
             --repo "$repo" --target "$GITHUB_SHA" --title "$tag" --notes "" --latest=false
-          # One pack: managers take the first one in GitHub's list, which isn't reliably in date order
-          # (v0.2.5 lists above the newer first pack). The v0 releases stay pre-releases for the same reason.
-          gh release list --repo "$repo" --limit 100 --json tagName --jq '.[].tagName' | { grep '^mods-' | grep -vxF "$tag" || true; } | while read -r old; do
+          # One stable pack: managers take the first stable one in GitHub's list, which isn't reliably
+          # in date order (v0.2.5 lists above the newer first pack). The v0 releases stay pre-releases
+          # for the same reason. The pack this one replaces stays as a pre-release until the next: a
+          # manager keeps the release list it fetched (15 minutes, longer while it stays open) and
+          # downloads the zips at the URLs in it, which must not go away under it.
+          if [ -n "$PACK" ]; then
+            gh release edit "$PACK" --repo "$repo" --prerelease
+          fi
+          gh release list --repo "$repo" --limit 100 --json tagName --jq '.[].tagName' | { grep '^mods-' | grep -vxF -e "$tag" -e "${PACK:-$tag}" || true; } | while read -r old; do
             gh release delete "$old" --repo "$repo" --cleanup-tag --yes
           done
