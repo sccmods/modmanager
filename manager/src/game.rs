@@ -88,6 +88,62 @@ pub fn read_exe_id(system_dir: &Path) -> Option<ExeId> {
     exe_id(&b).map(|(_, id)| id)
 }
 
+/// The game's own systemdetection.dll: its PE header's TimeDateStamp.
+const SYSTEMDETECTION_STAMP: u32 = 0x4BAB_AC36;
+
+/// True when `systemdetection.dll` next to the game isn't the game's own and imports winsock, as
+/// the LAN fixes that replace it do. The same test the mods make (`scc::SystemDetectionReplaced`
+/// == 2); the file is only read.
+pub fn lan_dll(system_dir: &Path) -> bool {
+    let path = system_dir.join("systemdetection.dll");
+    let Ok(m) = std::fs::metadata(&path) else { return false };
+    if !m.is_file() || m.len() == 0 || m.len() >= 64 << 20 {
+        return false;
+    }
+    std::fs::read(&path).is_ok_and(|b| imports_winsock(&b))
+}
+
+/// A 32-bit PE that isn't the game's own systemdetection.dll and imports ws2_32.dll or
+/// wsock32.dll. Any bytes are safe: whatever doesn't fit is "no".
+fn imports_winsock(b: &[u8]) -> bool {
+    let at = |o: u64| usize::try_from(o).ok();
+    let u32_ = |o: u64| at(o).and_then(|o| u32_at(b, o)).map(u64::from);
+    let u16_ = |o: u64| at(o).and_then(|o| u16_at(b, o)).map(u64::from);
+    let Some((pe, id)) = exe_id(b) else { return false };
+    if id.stamp == SYSTEMDETECTION_STAMP {
+        return false;
+    }
+    let pe = pe as u64;
+    let (Some(sections), Some(opt)) = (u16_(pe + 6), u16_(pe + 0x14)) else { return false };
+    let table = pe + 0x18 + opt;
+    // An RVA's offset in the file, from the section that holds it.
+    let offset = |rva: u64| {
+        (0..sections).find_map(|i| {
+            let s = table + i * 40;
+            let (va, raw, ptr) = (u32_(s + 12)?, u32_(s + 16)?, u32_(s + 20)?);
+            (rva >= va && rva < va + raw).then(|| rva - va + ptr)
+        })
+        .filter(|&o| o < b.len() as u64)
+    };
+    let Some(dir) = u32_(pe + 0x80).filter(|&r| r != 0).and_then(offset) else { return false };
+    for k in 0..64 {
+        let d = dir + k * 20;
+        if d + 20 > b.len() as u64 {
+            break;
+        }
+        let Some(name) = u32_(d + 12) else { break };
+        if name == 0 {
+            break;
+        }
+        let Some(n) = offset(name).and_then(at) else { continue };
+        let dll: Vec<u8> = b[n..].iter().take(31).take_while(|&&c| c != 0).copied().collect();
+        if dll.eq_ignore_ascii_case(b"ws2_32.dll") || dll.eq_ignore_ascii_case(b"wsock32.dll") {
+            return true;
+        }
+    }
+    false
+}
+
 /// Case-insensitive path comparison after resolving `.`/`..` and symlinks where possible.
 fn same_file(a: &Path, b: &Path) -> bool {
     let norm = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
@@ -350,8 +406,77 @@ pub fn detect() -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// A 32-bit DLL with one section (RVA 0x1000 at file offset 0x200) holding an import
+    /// directory that names `dlls`.
+    pub(crate) fn dll(stamp: u32, dlls: &[&str]) -> Vec<u8> {
+        let mut b = vec![0u8; 0x400];
+        b[..2].copy_from_slice(b"MZ");
+        b[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        let pe = 0x80;
+        b[pe..pe + 4].copy_from_slice(b"PE\0\0");
+        b[pe + 6..pe + 8].copy_from_slice(&1u16.to_le_bytes());
+        b[pe + 8..pe + 12].copy_from_slice(&stamp.to_le_bytes());
+        b[pe + 0x14..pe + 0x16].copy_from_slice(&0xE0u16.to_le_bytes());
+        b[pe + 0x18..pe + 0x1A].copy_from_slice(&0x10Bu16.to_le_bytes());
+        b[pe + 0x80..pe + 0x84].copy_from_slice(&0x1000u32.to_le_bytes());
+        let s = pe + 0x18 + 0xE0;
+        b[s..s + 5].copy_from_slice(b".idat");
+        b[s + 12..s + 16].copy_from_slice(&0x1000u32.to_le_bytes());
+        b[s + 16..s + 20].copy_from_slice(&0x200u32.to_le_bytes());
+        b[s + 20..s + 24].copy_from_slice(&0x200u32.to_le_bytes());
+        // Descriptors at 0x200 (a zero one ends them), names from 0x300.
+        let mut name = 0x300;
+        for (i, n) in dlls.iter().enumerate() {
+            let d = 0x200 + i * 20;
+            b[d + 12..d + 16].copy_from_slice(&(name as u32 - 0x200 + 0x1000).to_le_bytes());
+            b[name..name + n.len()].copy_from_slice(n.as_bytes());
+            name += n.len() + 1;
+        }
+        b
+    }
+
+    #[test]
+    fn lan_dll_is_a_replaced_systemdetection_that_imports_winsock() {
+        assert!(imports_winsock(&dll(0x5000_0000, &["KERNEL32.dll", "WS2_32.dll"])));
+        assert!(imports_winsock(&dll(0x5000_0000, &["wsock32.DLL"])));
+        assert!(!imports_winsock(&dll(0x5000_0000, &["KERNEL32.dll", "USER32.dll"])));
+        assert!(!imports_winsock(&dll(SYSTEMDETECTION_STAMP, &["WS2_32.dll"])), "the game's own");
+        assert!(!imports_winsock(b"original"));
+
+        let dir = std::env::temp_dir().join(format!("sccmm-landll-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!lan_dll(&dir), "missing");
+        std::fs::write(dir.join("systemdetection.dll"), dll(0x5000_0000, &["WS2_32.dll"])).unwrap();
+        assert!(lan_dll(&dir));
+        std::fs::write(dir.join("systemdetection.dll"), dll(SYSTEMDETECTION_STAMP, &[])).unwrap();
+        assert!(!lan_dll(&dir));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Cut short anywhere, or with any header field at its largest, it's read without a panic.
+    #[test]
+    fn lan_dll_check_survives_bad_bytes() {
+        let good = dll(0x5000_0000, &["WS2_32.dll"]);
+        for n in 0..good.len() {
+            let _ = imports_winsock(&good[..n]);
+        }
+        for at in 0..0x300 {
+            for v in [0xFFu8, 0x7F, 0x80] {
+                let mut b = good.clone();
+                b[at] = v;
+                let _ = imports_winsock(&b);
+            }
+        }
+        for at in (0..0x2FC).step_by(2) {
+            let mut b = good.clone();
+            b[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+            let _ = imports_winsock(&b);
+        }
+    }
 
     #[test]
     fn browse_prefers_existing_ubisoft_directory_and_falls_back_to_c() {

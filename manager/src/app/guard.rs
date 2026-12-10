@@ -1,7 +1,8 @@
 //! Conviction.Guard's findings in the mod list: a CRASH tag on the mod that crashed the game last
 //! time, a CLASH tag on two switched-on mods that change the same game code, a KEYS tag (and a red
 //! key field) where two switched-on mods use the same hotkey, and a footer note when a crash
-//! happens while the manager is open.
+//! happens while the manager is open. Tools the mods replaced get a CLASH tag too: Fusion Fix's
+//! row while it's on, and the LAN CO-OP mod's while a LAN fix's systemdetection.dll is in place.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -39,6 +40,19 @@ pub(super) struct GuardState {
     key_mods: HashMap<String, &'static str>,
     /// Each mod's hotkeys, by mod name.
     pub binds: HashMap<String, Arc<Vec<Bind>>>,
+    /// systemdetection.dll is a LAN fix's (`game::lan_dll`).
+    pub lan_dll: bool,
+}
+
+/// The CLASH tip for mod `name` when it is, or runs next to, a tool the mods replaced.
+fn replaced_tool(name: &str, lan_dll: bool) -> Option<&'static str> {
+    if name.eq_ignore_ascii_case(crate::install::FUSION_FIX) {
+        Some(tr("Not needed any more: the mods do what it did, and it changes the same game code they do. Turn it off."))
+    } else if lan_dll && name.eq_ignore_ascii_case("ConvictionLAN") {
+        Some(tr("systemdetection.dll isn't the game's own and uses the network, as LAN fixes do. This mod does that work: verify the game files in your launcher to put the game's file back."))
+    } else {
+        None
+    }
 }
 
 impl GuardState {
@@ -175,6 +189,9 @@ impl ModManager {
                 return Some((tr("CRASH"), tip));
             }
         }
+        if let Some(tip) = replaced_tool(&m.name, self.guard.lan_dll) {
+            return Some((tr("CLASH"), tip));
+        }
         let c = self.guard.report.clashes.iter().find(|c| {
             (c.first.eq_ignore_ascii_case(&m.name) && self.mod_on(&c.second)) || (c.second.eq_ignore_ascii_case(&m.name) && self.mod_on(&c.first))
         });
@@ -220,5 +237,19 @@ impl ModManager {
             .text_color(c(ERROR))
             .child(label);
         Some(Self::tipped(format!("guard-{i}"), tip, tag, cx).into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::replaced_tool;
+
+    #[test]
+    fn replaced_tools_get_a_clash_tip() {
+        assert!(replaced_tool("SplinterCellConviction.FusionFix", false).is_some());
+        assert!(replaced_tool("splintercellconviction.fusionfix", false).is_some());
+        assert!(replaced_tool("ConvictionLAN", false).is_none());
+        assert!(replaced_tool("ConvictionLAN", true).is_some());
+        assert!(replaced_tool("ConvictionSystem", true).is_none());
     }
 }

@@ -354,10 +354,10 @@ pub struct Outcome {
 /// `install` removes them first, the way the player would have: their files go, what they replaced
 /// comes back and their INI changes are undone. The LAN fix goes first: it changed a value in
 /// Fusion Fix's INI.
-const DROPPED: &[(&str, &str, &str)] = &[
-    ("lan-fix", "LAN FIX", ""),
-    ("fusionfix", "FUSION FIX", "SplinterCellConviction.FusionFix"),
-];
+const DROPPED: &[(&str, &str, &str)] = &[("lan-fix", "LAN FIX", ""), ("fusionfix", "FUSION FIX", FUSION_FIX)];
+
+/// Fusion Fix's ASI (file stem). Installed by hand it gets a CLASH tag in the mod list.
+pub const FUSION_FIX: &str = "SplinterCellConviction.FusionFix";
 
 fn remove_dropped(system: &Path) -> Result<Vec<String>, String> {
     let state = State::read(system)?;

@@ -89,6 +89,8 @@ pub(super) struct Scan {
     /// Mod name -> its master switch's (solo, synced).
     pub masters: HashMap<String, (bool, bool)>,
     pub live: Vec<Slot>,
+    /// systemdetection.dll is a LAN fix's.
+    pub lan_dll: bool,
 }
 
 /// What the last looks found, by INI (lower-case file name).
@@ -99,6 +101,8 @@ pub(super) struct Disk {
     lang: usize,
     fp: Fingerprint,
     inis: HashMap<String, Info>,
+    /// systemdetection.dll's stamp when last checked, and whether it's a LAN fix's.
+    lan_dll: (Stamp, bool),
 }
 
 impl Disk {
@@ -181,7 +185,13 @@ impl Disk {
                 masters.insert(m.name.clone(), x);
             }
         }
-        Scan { keys: guard::key_clashes(&mods, &binds), fp: self.fp.compute(scripts, exe), mods, binds, masters, live: slots }
+        let system = scripts.parent().unwrap_or(scripts);
+        let dll = fs::metadata(system.join("systemdetection.dll")).ok().filter(|m| m.is_file()).and_then(|m| Some((m.modified().ok()?, m.len())));
+        if dll != self.lan_dll.0 {
+            self.lan_dll = (dll, dll.is_some() && crate::game::lan_dll(system));
+        }
+        let lan_dll = self.lan_dll.1;
+        Scan { keys: guard::key_clashes(&mods, &binds), fp: self.fp.compute(scripts, exe), mods, binds, masters, live: slots, lan_dll }
     }
 }
 
@@ -269,6 +279,7 @@ impl ModManager {
     fn apply_scan(&mut self, s: Scan) -> bool {
         let mut changed = std::mem::replace(&mut self.fp_text, s.fp) != self.fp_text;
         changed |= self.guard.set_keys(s.keys);
+        changed |= std::mem::replace(&mut self.guard.lan_dll, s.lan_dll) != s.lan_dll;
         self.guard.binds = s.binds;
         self.masters = s.masters;
         // Not while typing, dragging or choosing: entry ids and rows would move. Retried next second.
@@ -342,6 +353,31 @@ mod tests {
 
     fn same(a: &[Mod], b: &[Mod]) -> bool {
         a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same_mod(x, y))
+    }
+
+    /// A hand-installed Fusion Fix (an INI with no `;@` lines) is listed under its file name, so
+    /// its row gets the CLASH tag; a LAN fix's systemdetection.dll next to the game is seen, and
+    /// seen again once the game's own is back.
+    #[test]
+    fn replaced_tools_are_seen() {
+        let root = std::env::temp_dir().join(format!("sccmm-tools-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let dir = root.join("scripts");
+        fs::create_dir_all(&dir).unwrap();
+        let ff = crate::install::FUSION_FIX;
+        fs::write(dir.join(format!("{ff}.asi")), b"MZ").unwrap();
+        fs::write(dir.join(format!("{ff}.ini")), "[GENERAL]\nSkipIntro = 1\nWindowedMode = 1\n").unwrap();
+        let reloads = Reloads::default();
+        let mut d = Disk::default();
+        let s = d.scan(&dir, None, &HashMap::new(), &reloads);
+        assert!(s.mods.iter().any(|m| m.name == ff && m.on()));
+        assert!(!s.lan_dll);
+        let lan = crate::game::tests::dll(0x5000_0000, &["WS2_32.dll"]);
+        fs::write(root.join("systemdetection.dll"), &lan).unwrap();
+        assert!(d.scan(&dir, None, &HashMap::new(), &reloads).lan_dll);
+        fs::write(root.join("systemdetection.dll"), b"MZ no winsock").unwrap();
+        assert!(!d.scan(&dir, None, &HashMap::new(), &reloads).lan_dll);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

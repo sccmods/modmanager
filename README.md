@@ -109,6 +109,7 @@ off: **SAVES → 4 GB MEMORY**.
 | Stutter | Install **DXVK** from **+**. |
 | A mod does nothing | Make sure **ASI LOADER** is installed and the mod is ticked. Mod logs are in `src\system\scripts\.log\`. |
 | Friend can't join | Both of you must use the same code in **PLAY WITH A FRIEND**, and the same **CO-OP CODE**. |
+| **CLASH** on Fusion Fix, or on LAN CO-OP | Fusion Fix and LAN fixes such as scc-lan-fix aren't needed: the mods do their work. Turn Fusion Fix off. For a LAN fix's `systemdetection.dll`, verify the game files in your launcher to put the game's own back. |
 
 Public catalog and release downloads work without a login. An optional GitHub token in **PASTE TOKEN** in the **+** panel raises the rate limit and permits access to private releases. A rejected token falls back to anonymous access for public downloads.
 It is saved next to the exe and only sent to `api.github.com`.
@@ -117,7 +118,7 @@ The current **LIVE SETTINGS & CO-OP SYNC** mod checks missing/extra gameplay mod
 
 Shipped defaults: Media Mix, Smooth Stairs and Taser are off; bloom and sound propagation use SUBTLE (sound: walls 6 dB, muffling and air 20%), aim uses REALISTIC; Windowed starts borderless, Smooth Co-op aims for 120 FPS and System allows all CPU cores. Tinnitus starts faint (0.2 sensitivity, 8% ringing, 5% muffling, 4-second fade, silenced shots ignored, explosions worth two shots). Existing custom profiles keep their values.
 
-`python tools/audit-mods.py` checks every shipped mod INI for repeated sections/keys and redundant shared-mod flags, and verifies the co-op classification used by both the manager and Sync. `check-ini` additionally validates presets, metadata and translations. Repeated hidden LiveReload options are intentional standalone fallbacks; `common/scc.h` coordinates shared hooks and Fusion Fix overlap.
+`python tools/audit-mods.py` checks every shipped mod INI for repeated sections/keys and redundant shared-mod flags, and verifies the co-op classification used by both the manager and Sync. `check-ini` additionally validates presets, metadata and translations. Repeated hidden LiveReload options are intentional standalone fallbacks; `common/scc.h` coordinates the hooks mods share.
 
 ## What's included
 

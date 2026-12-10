@@ -1222,6 +1222,32 @@ ru=Перезаписывает код игры, измененный модом
 uk=Перезаписує код гри, змінений модом {0}. Вимкніть один із них.
 zh=会覆盖 {0} 修改过的游戏代码。请关闭其中一个。
 
+en=Not needed any more: the mods do what it did, and it changes the same game code they do. Turn it off.
+fr=N'est plus nécessaire : les mods font ce qu'il faisait, et il modifie le même code du jeu qu'eux. Désactivez-le.
+it=Non serve più: le mod fanno ciò che faceva, e modifica lo stesso codice di gioco che modificano loro. Disattivala.
+de=Nicht mehr nötig: Die Mods erledigen, was es getan hat, und es ändert denselben Spielcode wie sie. Schalte es aus.
+es=Ya no hace falta: los mods hacen lo que hacía, y cambia el mismo código del juego que ellos. Desactívalo.
+nb=Trengs ikke lenger: moddene gjør det den gjorde, og den endrer den samme spillkoden som dem. Slå den av.
+nl=Niet meer nodig: de mods doen wat het deed, en het wijzigt dezelfde gamecode als zij. Zet het uit.
+sv=Behövs inte längre: moddarna gör det den gjorde, och den ändrar samma spelkod som de. Stäng av den.
+da=Ikke længere nødvendig: disse mods gør det, den gjorde, og den ændrer den samme spilkode som dem. Slå den fra.
+ru=Больше не нужен: моды делают то же, что делал он, и он меняет тот же код игры, что и они. Отключите его.
+uk=Більше не потрібен: моди роблять те саме, що робив він, і він змінює той самий код гри, що й вони. Вимкніть його.
+zh=已不再需要：这些模组已能完成它的工作，而且它会修改与它们相同的游戏代码。请关闭它。
+
+en=systemdetection.dll isn't the game's own and uses the network, as LAN fixes do. This mod does that work: verify the game files in your launcher to put the game's file back.
+fr=systemdetection.dll n'est pas celui du jeu et utilise le réseau, comme les correctifs LAN. Ce mod fait déjà ce travail : vérifiez les fichiers du jeu dans votre launcher pour remettre celui du jeu.
+it=systemdetection.dll non è quello del gioco e usa la rete, come fanno le fix LAN. Questa mod fa già quel lavoro: verifica i file del gioco nel tuo launcher per rimettere quello del gioco.
+de=systemdetection.dll ist nicht die des Spiels und nutzt das Netzwerk, wie LAN-Fixes es tun. Diese Mod erledigt das bereits: Überprüfe die Spieldateien in deinem Launcher, um die Datei des Spiels zurückzubekommen.
+es=systemdetection.dll no es el del juego y usa la red, como hacen los arreglos de LAN. Este mod ya hace ese trabajo: verifica los archivos del juego en tu launcher para recuperar el del juego.
+nb=systemdetection.dll er ikke spillets egen og bruker nettverket, slik LAN-fikser gjør. Denne modden gjør allerede den jobben: bekreft spillfilene i launcheren din for å få tilbake spillets fil.
+nl=systemdetection.dll is niet die van de game en gebruikt het netwerk, zoals LAN-fixes doen. Deze mod doet dat werk al: controleer de gamebestanden in je launcher om het bestand van de game terug te zetten.
+sv=systemdetection.dll är inte spelets egen och använder nätverket, som LAN-fixar gör. Den här modden gör redan det jobbet: verifiera spelfilerna i din launcher för att få tillbaka spelets fil.
+da=systemdetection.dll er ikke spillets egen og bruger netværket, som LAN-fixes gør. Denne mod gør allerede det arbejde: bekræft spilfilerne i din launcher for at få spillets fil tilbage.
+ru=systemdetection.dll — не файл самой игры, и он использует сеть, как LAN-фиксы. Этот мод уже делает эту работу: проверьте файлы игры в лаунчере, чтобы вернуть файл игры.
+uk=systemdetection.dll — не файл самої гри, і він використовує мережу, як LAN-фікси. Цей мод уже робить цю роботу: перевірте файли гри в лаунчері, щоб повернути файл гри.
+zh=systemdetection.dll 不是游戏自带的文件，而且会使用网络，就像 LAN 修复工具那样。此模组已能完成这项工作：请在启动器中验证游戏文件，以恢复游戏自带的文件。
+
 en=CLASH
 fr=CONFLIT
 it=CONFLITTO
