@@ -83,14 +83,17 @@ jobs:
             git clone -q --depth 1 "https://github.com/$repo.git" "mods/$folder"
           done
 
-      - uses: actions/cache@v4
+      # The dependencies' build, debug (tests) and release (exe). The key is rustc's version,
+      # .cargo/config.toml and Cargo.lock/Cargo.toml without the manager's own version: a version
+      # bump hits it, so only the manager crate is built. mods.yml reads it (shared-key manager).
+      # 2.9.2 or later: Cargo's build-dir layout (target/release/build/<crate>/<hash>).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: steps.tag.outputs.skip != 'true'
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            manager/target
-          key: cargo-${{ hashFiles('manager/Cargo.lock') }}
+          workspaces: manager
+          shared-key: manager
+          # Tag runs can't share their caches with other tags; main's is the one every run reads.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Manager
         if: steps.tag.outputs.skip != 'true'
