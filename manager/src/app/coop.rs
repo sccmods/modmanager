@@ -388,11 +388,9 @@ impl ModManager {
     // ---- rendering
 
     pub(super) fn coop_mods_ready(&mut self, check_running: bool, cx: &mut Context<Self>) -> bool {
+        // No game-build check: an exe the manager doesn't recognise still gets to try co-op (the
+        // mods log whether they patched it, and the CO-OP CODE shows a mismatch).
         let scripts = self.system_dir.join("scripts");
-        if crate::game::read_exe_id(&self.system_dir).is_none_or(|id| id.build() == crate::game::Build::Unknown) {
-            self.set_error(tr("CO-OP NEEDS RETAIL 1.04 OR UBISOFT CONNECT"));
-            return false;
-        }
         let enabled = super::live::supports_coop(&scripts)
             && crate::ini::IniFile::load(&scripts.join("Conviction.Sync.ini")).ok()
                 .is_some_and(|ini| ini.get("Sync", "Enabled").is_some_and(|value| value.trim() == "1"))
