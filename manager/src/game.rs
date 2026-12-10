@@ -33,18 +33,21 @@ pub struct ExeId {
 pub enum Build {
     Retail,
     Ubi2015,
+    Steam,
     Unknown,
 }
 
 /// The builds the mods know (scc::GameBuild in common\scc.h).
 pub const RETAIL: ExeId = ExeId { stamp: 0x4BF6_EA5E, image_size: 0x0112_1000 };
 pub const UBI2015: ExeId = ExeId { stamp: 0x55DC_9376, image_size: 0x0112_2000 };
+pub const STEAM: ExeId = ExeId { stamp: 0x4C09_7BE1, image_size: 0x0117_A000 };
 
 impl ExeId {
     pub fn build(self) -> Build {
         match self {
             RETAIL => Build::Retail,
             UBI2015 => Build::Ubi2015,
+            STEAM => Build::Steam,
             _ => Build::Unknown,
         }
     }
@@ -55,6 +58,7 @@ impl Build {
         match self {
             Build::Retail => crate::i18n::mark("RETAIL 1.04"),
             Build::Ubi2015 => crate::i18n::mark("UBISOFT CONNECT 2015"),
+            Build::Steam => crate::i18n::mark("STEAM"),
             Build::Unknown => crate::i18n::mark("UNKNOWN"),
         }
     }
@@ -233,16 +237,22 @@ pub enum Started {
     Direct,
     /// Ubisoft Connect starts it; the game shows up a few seconds later.
     Connect,
+    /// Steam and then Ubisoft Connect start it asynchronously.
+    Steam,
 }
 
-/// Opens `uplay://launch/<id>/0` (what Connect's own shortcuts point at) through its URL handler.
-fn launch_connect(product: u32) -> bool {
+/// Opens a launcher URL through its registered Windows handler.
+fn launch_url(url: &str) -> bool {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-    let (verb, url) = (wide("open"), wide(&format!("uplay://launch/{product}/0")));
+    let (verb, url) = (wide("open"), wide(url));
     let r = unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), url.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
     r as isize > 32
+}
+
+fn launch_connect(product: u32) -> bool {
+    launch_url(&format!("uplay://launch/{product}/0"))
 }
 
 /// Both the ASI checkbox and its master setting must be on. The ASI only knows
@@ -277,6 +287,12 @@ pub fn launch(system_dir: &Path) -> Result<(Started, Option<String>), String> {
         Ok(name) => (name, None),
         Err(e) => (String::new(), Some(e)),
     };
+    if steam_install(system_dir) {
+        if !launch_url(&format!("steam://rungameid/{STEAM_APP}")) {
+            return Err(crate::i18n::tr("COULD NOT START STEAM").to_string());
+        }
+        return Ok((Started::Steam, warning));
+    }
     if !skip_connect(system_dir) && ubisoft_product(system_dir).is_some_and(launch_connect) {
         return Ok((Started::Connect, warning));
     }
@@ -400,6 +416,21 @@ fn steam_installs() -> Vec<PathBuf> {
         .collect()
 }
 
+/// Match the managed folder to an actual Steam app 33220 installation.
+fn steam_install(system_dir: &Path) -> bool {
+    steam_install_from(system_dir, &steam_installs())
+}
+
+/// A standard Steam library path also works when Steam's registry/VDF isn't readable.
+fn steam_install_from(system_dir: &Path, roots: &[PathBuf]) -> bool {
+    let root = system_dir.parent().and_then(Path::parent);
+    let standard_path = root.and_then(Path::parent).is_some_and(|common| {
+        common.file_name().is_some_and(|n| n.eq_ignore_ascii_case("common"))
+            && common.parent().and_then(Path::file_name).is_some_and(|n| n.eq_ignore_ascii_case("steamapps"))
+    });
+    standard_path || roots.iter().filter_map(|root| find_system(root)).any(|system| same_file(&system, system_dir))
+}
+
 /// The system folder of a game Ubisoft Connect or Steam installed, if there is one.
 pub fn detect() -> Option<PathBuf> {
     ubisoft_installs().into_iter().map(|(_, r)| r).chain(steam_installs()).find_map(|r| find_system(&r))
@@ -504,8 +535,26 @@ pub(crate) mod tests {
         };
         assert_eq!(with(RETAIL), Some((0x120, Build::Retail)));
         assert_eq!(with(UBI2015), Some((0x120, Build::Ubi2015)));
+        assert_eq!(with(STEAM), Some((0x120, Build::Steam)));
+        assert_eq!(Build::Steam.label(), "STEAM");
+        assert_eq!(with(ExeId { stamp: STEAM.stamp, image_size: RETAIL.image_size }), Some((0x120, Build::Unknown)));
         assert_eq!(with(ExeId { stamp: RETAIL.stamp, image_size: UBI2015.image_size }), Some((0x120, Build::Unknown)));
         assert_eq!(exe_id(b"MZ"), None);
+    }
+
+    #[test]
+    fn steam_launch_matches_library_path_or_registered_install() {
+        let base = std::env::temp_dir().join(format!("sccmm-steam-launch-{}", std::process::id()));
+        let root = base.join("custom install");
+        let system = root.join("src/system");
+        std::fs::create_dir_all(&system).unwrap();
+        std::fs::write(exe_path(&system), b"test marker").unwrap();
+        assert!(steam_install_from(&system, &[root]));
+        assert!(!steam_install_from(&system, &[]));
+        assert!(steam_install_from(Path::new(r"D:\SteamLibrary\steamapps\common\Conviction\src\system"), &[]));
+        assert!(steam_install_from(Path::new(r"D:\STEAMAPPS\COMMON\Conviction\src\system"), &[]));
+        assert!(!steam_install_from(Path::new(r"D:\games\Conviction\src\system"), &[]));
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
@@ -562,6 +611,10 @@ pub(crate) mod tests {
         std::fs::write(&asi, b"test marker").unwrap();
         exe[0x128..0x12C].copy_from_slice(&RETAIL.stamp.to_le_bytes());
         exe[0x170..0x174].copy_from_slice(&RETAIL.image_size.to_le_bytes());
+        std::fs::write(exe_path(&sys), &exe).unwrap();
+        assert!(!skip_connect(&sys));
+        exe[0x128..0x12C].copy_from_slice(&STEAM.stamp.to_le_bytes());
+        exe[0x170..0x174].copy_from_slice(&STEAM.image_size.to_le_bytes());
         std::fs::write(exe_path(&sys), &exe).unwrap();
         assert!(!skip_connect(&sys));
         std::fs::remove_dir_all(&sys).unwrap();

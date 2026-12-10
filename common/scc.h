@@ -313,16 +313,19 @@ inline bool LinearRereadOn() {
 // ---------------------------------------------------------------------------------------------
 // Game builds
 // ---------------------------------------------------------------------------------------------
-// Two PC builds of Conviction_game.exe are known. Mods keep the retail 1.04 address and add the
+// Three PC builds of Conviction_game.exe are known. Mods keep the retail 1.04 address and add the
 // Ubisoft Connect one; VA() picks the running build's value. 0 means "not on this build": the
-// feature stays off. Every patch still checks its bytes on both builds.
+// feature stays off. Every patch still checks its bytes on every build.
 //   retail 1.04 (disc / older stores)   TimeDateStamp 0x4BF6EA5E, SizeOfImage 0x1121000
 //   Ubisoft Connect (2015 rebuild)      TimeDateStamp 0x55DC9376, SizeOfImage 0x1122000
+//   Steam                               TimeDateStamp 0x4C097BE1, SizeOfImage 0x117A000
+// Steam addresses come from a generated Ubisoft Connect -> Steam table (steam_map.inc).
 // LeadD3DRender.dll is relocated at run time, so its addresses are RVAs (RVA()):
 //   retail 0x4C097A39, Ubisoft Connect 0x55DB6413.
-enum Build { BUILD_UNKNOWN = 0, BUILD_RETAIL = 1, BUILD_UBI2015 = 2 };
+enum Build { BUILD_UNKNOWN = 0, BUILD_RETAIL = 1, BUILD_UBI2015 = 2, BUILD_STEAM = 3 };
 
-inline int BuildOf(const BYTE* base, DWORD retailStamp, DWORD retailSize, DWORD ubiStamp, DWORD ubiSize) {
+inline int BuildOf(const BYTE* base, DWORD retailStamp, DWORD retailSize, DWORD ubiStamp, DWORD ubiSize,
+                   DWORD steamStamp = 0, DWORD steamSize = 0) {
     if (!base) return BUILD_UNKNOWN;
     __try {
         auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
@@ -331,6 +334,7 @@ inline int BuildOf(const BYTE* base, DWORD retailStamp, DWORD retailSize, DWORD 
         DWORD t = nt->FileHeader.TimeDateStamp, s = nt->OptionalHeader.SizeOfImage;
         if (t == retailStamp && (!retailSize || s == retailSize)) return BUILD_RETAIL;
         if (t == ubiStamp && (!ubiSize || s == ubiSize)) return BUILD_UBI2015;
+        if (steamStamp && t == steamStamp && s == steamSize) return BUILD_STEAM;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
     return BUILD_UNKNOWN;
@@ -340,18 +344,95 @@ inline int BuildOf(const BYTE* base, DWORD retailStamp, DWORD retailSize, DWORD 
 // there; this also works in a test host that maps the game exe itself).
 inline int GameBuild() {
     static int b = -1;
-    if (b < 0) b = BuildOf(reinterpret_cast<const BYTE*>(0x400000), 0x4BF6EA5E, 0x1121000, 0x55DC9376, 0x1122000);
+    if (b < 0) b = BuildOf(reinterpret_cast<const BYTE*>(0x400000), 0x4BF6EA5E, 0x1121000, 0x55DC9376, 0x1122000,
+                           0x4C097BE1, 0x117A000);
     return b;
 }
 
 inline const char* BuildName(int b) {
-    return b == BUILD_RETAIL ? "retail 1.04" : b == BUILD_UBI2015 ? "Ubisoft Connect 2015" : "unknown";
+    return b == BUILD_RETAIL ? "retail 1.04" : b == BUILD_UBI2015 ? "Ubisoft Connect 2015" : b == BUILD_STEAM ? "Steam" : "unknown";
+}
+
+// Steam's code is laid out like Ubisoft Connect's: pick the Ubisoft code paths and signatures.
+// Addresses still go through VA().
+inline bool UbiLayout(int b = GameBuild()) { return b == BUILD_UBI2015 || b == BUILD_STEAM; }
+
+// The running exe's SizeOfImage, for caller-range checks.
+inline DWORD GameImageSize() {
+    if (GameBuild() == BUILD_UNKNOWN) return 0;
+    auto base = reinterpret_cast<const BYTE*>(0x400000);
+    auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    return reinterpret_cast<const IMAGE_NT_HEADERS32*>(base + dos->e_lfanew)->OptionalHeader.SizeOfImage;
+}
+
+// The build identity Sync sends to co-op peers. Retail and Ubisoft Connect keep their old values.
+inline DWORD GameBuildStamp() {
+    int b = GameBuild();
+    return b == BUILD_RETAIL ? 0x4BF6EA5Eu : b == BUILD_UBI2015 ? 0x55DC9376u : b == BUILD_STEAM ? 0x4C097BE1u : 0;
+}
+inline DWORD GameBuildImage() {
+    int b = GameBuild();
+    return b == BUILD_RETAIL ? 0x1121000u : b == BUILD_UBI2015 ? 0x1122000u : b == BUILD_STEAM ? 0x117A000u : 0;
+}
+
+// Generated, sorted Ubisoft -> Steam address pairs; exact lookup only. No nearest-address fallback.
+struct SteamAddress { DWORD ubi, steam; };
+inline constexpr SteamAddress kSteamAddresses[] = {
+#include "steam_map.inc"
+};
+inline DWORD SteamVA(DWORD ubi) {
+    size_t lo = 0, hi = sizeof(kSteamAddresses) / sizeof(kSteamAddresses[0]);
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (kSteamAddresses[mid].ubi < ubi) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < sizeof(kSteamAddresses) / sizeof(kSteamAddresses[0]) && kSteamAddresses[lo].ubi == ubi
+               ? kSteamAddresses[lo].steam : 0;
+}
+
+// Generated Steam byte patterns, for checks where only address operands differ from the Ubisoft
+// Connect bytes. Checks not in the table keep their original bytes and wildcards.
+struct SteamSignature { DWORD va; const char* hex; };
+inline constexpr SteamSignature kSteamSignatures[] = {
+    {0, nullptr}, // permits an empty generated include
+#include "steam_sigs.inc"
+};
+inline const char* SteamPattern(DWORD va, const char* fallback, int build = GameBuild()) {
+    if (build != BUILD_STEAM || !va) return fallback;
+    size_t lo = 1, hi = sizeof(kSteamSignatures) / sizeof(kSteamSignatures[0]);
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (kSteamSignatures[mid].va < va) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < sizeof(kSteamSignatures) / sizeof(kSteamSignatures[0]) && kSteamSignatures[lo].va == va
+               ? kSteamSignatures[lo].hex : fallback;
+}
+
+// Fixed-byte generated tables (DesyncFix) also supply the bytes copied into trampolines. Convert
+// a complete exact override only; wildcarded or differently sized patterns cannot replace them.
+inline bool SteamExpectedBytes(DWORD va, BYTE* bytes, size_t size) {
+    const char* hex = SteamPattern(va, nullptr, BUILD_STEAM);
+    if (!hex || size > 24) return false;
+    BYTE expected[24];
+    for (size_t i = 0; i < size; ++i) {
+        while (*hex == ' ') ++hex;
+        if (!isxdigit(static_cast<unsigned char>(hex[0])) || !isxdigit(static_cast<unsigned char>(hex[1]))) return false;
+        char b[] = {hex[0], hex[1], 0};
+        expected[i] = static_cast<BYTE>(strtoul(b, nullptr, 16));
+        hex += 2;
+    }
+    while (*hex == ' ') ++hex;
+    if (*hex) return false;
+    memcpy(bytes, expected, size);
+    return true;
 }
 
 // Exe address for the running build (retail value, Ubisoft Connect value); 0 if not mapped.
 inline DWORD VA(DWORD retail, DWORD ubi) {
     int b = GameBuild();
-    return b == BUILD_RETAIL ? retail : b == BUILD_UBI2015 ? ubi : 0;
+    return b == BUILD_RETAIL ? retail : b == BUILD_UBI2015 ? ubi : b == BUILD_STEAM ? SteamVA(ubi) : 0;
 }
 
 // LeadD3DRender.dll build of a loaded module, and an RVA for it (retail, Ubisoft Connect); 0 if
@@ -372,6 +453,7 @@ inline DWORD RVA(HMODULE m, DWORD retail, DWORD ubi) {
 // True when the bytes at va match hex ("8B 4D 08 E8 ?? ?? ?? ??"; spaces optional, "?" or "??"
 // matches any byte). A fault while reading counts as a mismatch.
 inline bool CheckBytes(DWORD va, const char* hex) {
+    hex = SteamPattern(va, hex);
     auto p = reinterpret_cast<const BYTE*>(va);
     __try {
         for (const char* h = hex; *h;) {

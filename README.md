@@ -32,8 +32,9 @@ Questions, bug reports, finding co-op partners: join the [SCC Mods Discord](http
 3. Press **▶** to play.
 
 The manager finds the game in `C:\Games\Splinter Cell Conviction` or where Ubisoft Connect or
-Steam installed it; otherwise it asks where it is. On a Ubisoft Connect copy, **▶** starts the game
-through Ubisoft Connect. **SAVES → GAME VERSION** shows which exe you have.
+Steam installed it; otherwise it asks where it is. On a Steam copy, **▶** starts the game through
+Steam; on a Ubisoft Connect copy, through Ubisoft Connect. **SAVES → GAME VERSION** shows which exe
+you have. Steam support is new: CHECKPOINTS and SKIP UBISOFT CONNECT don't work on Steam yet.
 
 The manager updates itself when it starts. Under **+ → MOD MANAGER** you can switch that off
 (**UPDATE AUTOMATICALLY**), try **TEST VERSIONS**, or go back to an older version (which switches
@@ -99,7 +100,8 @@ left alone, and the current saves stay in place.
 The manager sets the large address aware flag in `Conviction_game.exe`, so the game can use 4 GB
 instead of 2 GB. The original is kept as `Conviction_game.exe.orig`. It is set again at every PLAY
 (a game update or file check, such as Ubisoft Connect's **VERIFY FILES**, undoes it). To turn it
-off: **SAVES → 4 GB MEMORY**.
+off: **SAVES → 4 GB MEMORY**. Not on the Steam version: Steam checks its exe at startup, so it is
+left unchanged.
 
 ## Problems?
 

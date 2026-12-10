@@ -43,6 +43,7 @@ const ERROR_LIFE: Duration = Duration::from_secs(9);
 /// How long a game PLAY asked Ubisoft Connect to start counts as running before it shows up.
 const CONNECT_WAIT: Duration = Duration::from_secs(60);
 const CONNECT_NOTE: &str = crate::i18n::mark("UBISOFT CONNECT IS STARTING THE GAME");
+const STEAM_NOTE: &str = crate::i18n::mark("STEAM IS STARTING THE GAME");
 
 // ---------------------------------------------------------------------------------------------
 // State
@@ -1036,10 +1037,10 @@ impl ModManager {
                             note = (if note.0.is_empty() { e } else { format!("{} \u{b7} {e}", note.0) }, true);
                         }
                         this.set_running(true);
-                        if started == game::Started::Connect {
+                        if matches!(started, game::Started::Connect | game::Started::Steam) {
                             this.connect_wait = Some(Instant::now());
                             if note.0.is_empty() {
-                                note.0 = tr(CONNECT_NOTE).into();
+                                note.0 = tr(if started == game::Started::Steam { STEAM_NOTE } else { CONNECT_NOTE }).into();
                             }
                         }
                         this.show_note(note);
@@ -1122,10 +1123,10 @@ impl ModManager {
                 this.set_running(game::is_running(&dir) || (relaunch && result.is_ok()));
                 match result {
                     Ok((mut note, started)) => {
-                        if started == Some(game::Started::Connect) {
+                        if matches!(started, Some(game::Started::Connect | game::Started::Steam)) {
                             this.connect_wait = Some(Instant::now());
                             if note.0.is_empty() {
-                                note.0 = tr(CONNECT_NOTE).into();
+                                note.0 = tr(if started == Some(game::Started::Steam) { STEAM_NOTE } else { CONNECT_NOTE }).into();
                             }
                         }
                         this.show_note(note)

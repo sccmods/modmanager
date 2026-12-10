@@ -20,7 +20,7 @@ pub struct IniSet {
     pub section: String,
     pub key: String,
     pub value: String,
-    /// Only on this game build ("retail" or "ubi2015"); empty = any.
+    /// Only on this game build ("retail", "ubi2015", "steam"); empty = any.
     #[serde(default)]
     pub build: String,
 }
@@ -33,6 +33,7 @@ impl IniSet {
             "" => return true,
             "retail" => Build::Retail,
             "ubi2015" => Build::Ubi2015,
+            "steam" => Build::Steam,
             _ => return false,
         };
         exe.is_some_and(|id| id.build() == want)
@@ -375,7 +376,7 @@ mod tests {
         use crate::game::{RETAIL, UBI2015};
         for p in Catalog::builtin().packages {
             for s in &p.set {
-                assert!(["", "retail", "ubi2015"].contains(&s.build.as_str()), "catalog.json {}: build \"{}\"", p.id, s.build);
+                assert!(["", "retail", "ubi2015", "steam"].contains(&s.build.as_str()), "catalog.json {}: build \"{}\"", p.id, s.build);
             }
         }
         let s = |b: &str| IniSet { file: String::new(), section: String::new(), key: String::new(), value: String::new(), build: b.into() };
@@ -383,6 +384,9 @@ mod tests {
         assert!(s("ubi2015").applies(Some(UBI2015)) && !s("ubi2015").applies(Some(RETAIL)) && !s("ubi2015").applies(None));
         assert!(s("retail").applies(Some(RETAIL)) && !s("retail").applies(Some(UBI2015)));
         assert!(!s("steam").applies(Some(RETAIL)));
+        assert!(s("steam").applies(Some(crate::game::STEAM)));
+        assert!(!s("ubi2015").applies(Some(crate::game::STEAM)));
+        assert!(!s("retail").applies(Some(crate::game::STEAM)));
     }
 
     #[test]

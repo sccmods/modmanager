@@ -54,7 +54,7 @@ impl Fingerprint {
         asis.sort();
 
         let mut all = blake3::Hasher::new();
-        // Two builds aren't known to play together.
+        // Different executable builds are not known to play together.
         if let Some(id) = exe {
             all.update(b"exe\0").update(&id.stamp.to_le_bytes()).update(&id.image_size.to_le_bytes());
         }
@@ -286,7 +286,11 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let mut fp = Fingerprint::default();
         let retail = fp.compute(&dir, Some(game::RETAIL));
-        assert_ne!(fp.compute(&dir, Some(game::UBI2015)), retail);
+        let ubi = fp.compute(&dir, Some(game::UBI2015));
+        let steam = fp.compute(&dir, Some(game::STEAM));
+        assert_ne!(ubi, retail);
+        assert_ne!(steam, retail);
+        assert_ne!(steam, ubi);
         assert_ne!(fp.compute(&dir, None), retail);
         assert_eq!(fp.compute(&dir, Some(game::RETAIL)), retail);
         let _ = fs::remove_dir_all(&dir);

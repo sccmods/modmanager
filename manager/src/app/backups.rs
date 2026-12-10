@@ -144,14 +144,14 @@ impl ModManager {
             .child(Self::info_label(w, tr("GAME VERSION")));
         match self.exe.map(|id| id.build()) {
             None => line.child(div().text_color(c(DIM)).child(tr("CAN'T READ THE GAME EXE"))),
-            Some(game::Build::Unknown) => line.child(div().text_color(c(DIM)).child(tr("UNKNOWN: THE MODS NEED RETAIL 1.04 OR UBISOFT CONNECT"))),
+            Some(game::Build::Unknown) => line.child(div().text_color(c(DIM)).child(tr("UNKNOWN: THE MODS NEED RETAIL 1.04, STEAM OR UBISOFT CONNECT"))),
             Some(b) => line.child(tr(b.label())),
         }
     }
 
     /// The 4 GB MEMORY checkbox; none for an unknown build.
     fn laa_line(&self, w: f32, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        if self.laa == Some(crate::laa::State::Unknown) || self.exe.is_none_or(|id| id.build() == game::Build::Unknown) {
+        if self.laa == Some(crate::laa::State::Unknown) || self.exe.is_none_or(|id| !matches!(id, game::RETAIL | game::UBI2015)) {
             return None;
         }
         let line = div()

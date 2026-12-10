@@ -1077,7 +1077,7 @@ mod tests {
         let item = fixture_catalog().items(&[], &[]).into_iter().find(|i| i.id == "test-pack").unwrap();
         let ini = "[UNLOCKS]\r\nUnlockDLC = 1 // Unlocks all DLC\r\n[SPLITSCREEN]\r\nEnable = 1\r\n";
         let path = "scripts/TestPack.ini";
-        for (name, id, dlc) in [("ubi", Some(game::UBI2015), "0"), ("retail", Some(game::RETAIL), "1"), ("noexe", None, "1")] {
+        for (name, id, dlc) in [("ubi", Some(game::UBI2015), "0"), ("retail", Some(game::RETAIL), "1"), ("steam", Some(game::STEAM), "1"), ("noexe", None, "1")] {
             let sys = tmp(name);
             if let Some(id) = id {
                 fs::write(sys.join(game::GAME_EXE), exe(id)).unwrap();

@@ -27,7 +27,9 @@ pub enum State {
 /// data within it (a cut-off copy has the right header too).
 fn pe(b: &[u8]) -> Option<usize> {
     let (pe, id) = game::exe_id(b)?;
-    if id.build() == game::Build::Unknown || b.len() < pe + 0x5C {
+    // Only retail and Ubisoft Connect: Steam checks its exe's signature at startup, and the
+    // changed flag would stop the game from starting.
+    if !matches!(id, game::RETAIL | game::UBI2015) || b.len() < pe + 0x5C {
         return None;
     }
     let sections = usize::from(u16_at(b, pe + 6)?);
@@ -177,6 +179,24 @@ mod tests {
             *x = (i * 7) as u8;
         }
         b
+    }
+
+    #[test]
+    fn steam_exe_is_never_changed() {
+        let dir = std::env::temp_dir().join(format!("sccmm-laa-steam-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for flags in [0x103, 0x123] {
+            let b = fake_of(game::STEAM, flags);
+            assert_eq!(state_of(&b), State::Unknown);
+            for on in [false, true] {
+                assert!(with_flag(&b, on).is_none());
+                fs::write(exe(&dir), &b).unwrap();
+                assert_eq!(apply(&dir, on), Ok(State::Unknown));
+                assert_eq!(fs::read(exe(&dir)).unwrap(), b);
+                assert!(!dir.join(BACKUP).exists());
+            }
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     fn fake(ch: u16) -> Vec<u8> {
