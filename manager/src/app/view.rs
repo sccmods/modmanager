@@ -1315,13 +1315,15 @@ impl ModManager {
             .gap(px(8.))
             .child(div().text_size(px(12.)).text_color(c(DIM)).child(tr("CO-OP CODE")))
             .child(div().font_family("Consolas").text_size(px(12.)).text_color(c(MUTED)).child(self.fp_text.clone()));
-        let msg = div().text_size(px(16.)).text_color(c(if self.status_err { ERROR } else { MUTED })).child(self.status.clone());
+        let msg = div().truncate().text_size(px(16.)).text_color(c(if self.status_err { ERROR } else { MUTED })).child(self.status.clone());
         let msg = match (self.status_fading, self.fx("status-out"), self.fx("status")) {
             (true, Some(n), _) => Some(msg.with_animation(("note-out", n), anim(), |d, t| d.opacity(1. - t)).into_any_element()),
             (true, None, _) => None,
             (false, _, Some(n)) => Some(msg.with_animation(("note-in", n), anim(), |d, t| d.opacity(t)).into_any_element()),
             (false, _, None) => Some(msg.into_any_element()),
         };
+        let copy = self.action_button("copy-logs", tr("COPY LOGS").into(), !self.copying_logs, false, cx, |this, _, cx| this.copy_logs(cx));
+        let copy = Self::tipped("copy-logs", tr("Copy recent mod and crash logs for troubleshooting."), copy, cx);
         div()
             .h(px(36.))
             .flex()
@@ -1329,7 +1331,8 @@ impl ModManager {
             .items_center()
             .gap(px(16.))
             .when(!self.need_game, |d| d.child(Self::tipped("fingerprint", tr("Same code on both PCs = same game version and mods."), fp, cx)))
-            .children(msg)
+            .child(div().flex_1().min_w_0().overflow_hidden().children(msg))
+            .child(copy)
     }
 
     fn render_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

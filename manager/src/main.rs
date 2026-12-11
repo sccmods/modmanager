@@ -7,6 +7,7 @@ mod app;
 mod archive;
 mod catalog;
 mod coop_registry;
+mod diagnostics;
 mod fingerprint;
 mod folder;
 mod game;

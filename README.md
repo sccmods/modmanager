@@ -17,6 +17,9 @@ Download it, point it at the game, pick what you want. Done.
 Questions, bug reports, finding co-op partners: join the [SCC Mods Discord](https://discord.gg/gCVynsEBpH)
 (also the Discord icon at the top of the manager).
 
+For troubleshooting, press **COPY LOGS** at the bottom of the manager and paste the report into
+your support conversation. It includes the game build, mod states, recent logs and crash reports.
+
 ## Get started
 
 1. Download **`SCCModManager-Setup.exe`** from the [latest release](../../releases/latest) and run it.

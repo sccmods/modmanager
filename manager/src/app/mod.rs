@@ -21,6 +21,7 @@ use crate::{fingerprint, game, keys, saves};
 
 mod backups;
 mod coop;
+mod diagnostics;
 mod disk;
 mod frame;
 mod guard;
@@ -81,6 +82,7 @@ struct ModManager {
     status_at: Instant,
     /// The footer message is fading out.
     status_fading: bool,
+    copying_logs: bool,
     running: bool,
     /// Mods whose ASI was on when the game started (only these can change while it runs).
     loaded: HashSet<String>,
@@ -250,6 +252,7 @@ impl ModManager {
             status_err: false,
             status_at: Instant::now(),
             status_fading: false,
+            copying_logs: false,
             running: false,
             loaded: HashSet::new(),
             need_game: !found,
