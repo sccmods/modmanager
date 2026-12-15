@@ -62,6 +62,9 @@ pub(super) struct SyncStatus {
     pub compatible: bool,
     pub compatibility: String,
     pub restore_restart: Vec<String>,
+    /// Why Sync held back the gameplay traffic of the last co-op session (empty: it didn't). The game
+    /// then reports a lost connection with no reason of its own.
+    pub last_block: String,
 }
 
 impl SyncStatus {
@@ -90,6 +93,7 @@ impl SyncStatus {
                 "CompatReady" => s.compatible = v == "1",
                 "Compatibility" => s.compatibility = v.chars().filter(|c| !c.is_control()).take(3000).collect(),
                 "RestoreRestart" => s.restore_restart = list(),
+                "LastBlock" => s.last_block = v.chars().filter(|c| !c.is_control()).take(3000).collect(),
                 _ => {}
             }
         }
@@ -432,6 +436,9 @@ impl ModManager {
                 if s.role != Role::Solo && !s.compatible && !s.compatibility.is_empty() {
                     out.push((s.compatibility.clone(), ERROR));
                 }
+                if s.role == Role::Solo && !s.last_block.is_empty() {
+                    out.push((trf("THE LAST CO-OP MATCH LOST ITS CONNECTION BECAUSE CO-OP SYNC HELD ITS TRAFFIC BACK: {0}", &[&s.last_block]), ERROR));
+                }
                 if s.locked {
                     out.push((tr("CO-OP MATCH: SHARED SETTINGS ARE LOCKED UNTIL IT ENDS").to_string(), RED_HOVER));
                 } else if s.role == Role::Guest && !s.host_settings.is_empty() {
@@ -721,7 +728,7 @@ mod tests {
         std::fs::create_dir_all(dir.join(".sync")).unwrap();
         std::fs::write(
             dir.join(".sync").join("Status.txt"),
-            "; x\r\nPid=42\r\nLive=1\r\nSync=1\r\nRole=guest\r\nMatch=1\r\nLocked=1\r\nHostSettings=ConvictionWhistle,ConvictionTaser\r\nRestart=\r\nCompatReady=0\r\nCompatibility=Missing mod: Example\r\nRestoreRestart=Example\r\nFutureField=ignored\r\n",
+            "; x\r\nPid=42\r\nLive=1\r\nSync=1\r\nRole=guest\r\nMatch=1\r\nLocked=1\r\nHostSettings=ConvictionWhistle,ConvictionTaser\r\nRestart=\r\nCompatReady=0\r\nCompatibility=Missing mod: Example\r\nRestoreRestart=Example\r\nBlocked=0\r\nLastBlock=No co-op sync reply.\r\nFutureField=ignored\r\n",
         )
         .unwrap();
         assert!(SyncStatus::read(&dir, &[7]).is_none());
@@ -732,6 +739,7 @@ mod tests {
         assert!(!s.compatible);
         assert_eq!(s.compatibility, "Missing mod: Example");
         assert_eq!(s.restore_restart, vec!["Example"]);
+        assert_eq!(s.last_block, "No co-op sync reply.");
         std::fs::remove_dir_all(&dir).ok();
     }
 

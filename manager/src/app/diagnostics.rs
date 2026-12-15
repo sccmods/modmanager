@@ -16,6 +16,7 @@ impl ModManager {
                 if m.enabled { "ON" } else { "OFF" },
                 if m.master == Some(false) { " (Enabled=0)" } else { "" },
                 if self.loaded.contains(&m.name) { " [enabled at startup]" } else { "" })).collect(),
+            coop: self.coop.report_lines(&self.system_dir),
         };
         self.copying_logs = true;
         self.set_status(tr("COPYING LOGS..."));

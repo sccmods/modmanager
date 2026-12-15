@@ -8,7 +8,13 @@ use std::path::{Path, PathBuf};
 
 const LOG_LIMIT: usize = 12 * 1024;
 const REPORT_LIMIT: usize = 256 * 1024;
-const FILE_LIMIT: usize = 64;
+const FILE_LIMIT: usize = 128;
+
+/// Under `scripts\.log`: one folder per earlier game session, named by its last log write.
+const PREVIOUS: &str = "previous";
+const KEEP_SESSIONS: usize = 3;
+/// Logs that explain co-op problems: first in the report, for this session and the one before.
+const KEY_LOGS: [&str; 3] = ["Conviction.Sync.log", "ConvictionLAN.log", "ConvictionDesyncFix.log"];
 
 pub struct Snapshot {
     pub coop_code: String,
@@ -16,6 +22,8 @@ pub struct Snapshot {
     pub running: bool,
     pub language: &'static str,
     pub mods: Vec<String>,
+    /// ZeroTier and co-op network state, one line each.
+    pub coop: Vec<String>,
 }
 
 pub fn collect(system: &Path, snapshot: Snapshot) -> String {
@@ -35,6 +43,18 @@ pub fn collect(system: &Path, snapshot: Snapshot) -> String {
     out.push_str("\nInstalled mods (on disk; startup state recorded by the manager):\n");
     if snapshot.mods.is_empty() { out.push_str("(none detected)\n"); }
     for m in snapshot.mods { let _ = writeln!(out, "{m}"); }
+    if !snapshot.coop.is_empty() {
+        out.push_str("\nCo-op:\n");
+        for line in snapshot.coop { let _ = writeln!(out, "{line}"); }
+    }
+    let status = system.join("scripts").join(".sync").join("Status.txt");
+    if ordinary(&status, false) {
+        if let Ok(text) = read_tail(&status) {
+            out.push_str("\nCo-op sync status (scripts\\.sync\\Status.txt, written by the last game run):\n");
+            for line in text.lines().filter(|l| !l.starts_with(';') && !l.trim().is_empty()) { let _ = writeln!(out, "{line}"); }
+        }
+    }
+    divergence(system, &mut out);
     out = scrub.text(&out);
     out.push_str("\nRecent logs (tails only; personal folder paths and credential fields removed):\n");
     let logs = log_files(system);
@@ -82,15 +102,113 @@ fn log_files(system: &Path) -> Vec<PathBuf> {
     }
     let dir = scripts.join(".log");
     if ordinary(&scripts, true) && ordinary(&dir, true) {
-        if let Ok(entries) = fs::read_dir(dir) {
-            let mut logs: Vec<_> = entries.take(512).filter_map(Result::ok).map(|e| e.path())
-                .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("log")) && ordinary(p, false)).collect();
-            // A fresh failure should survive the report limit, even with many older mod logs.
-            logs.sort_by_cached_key(|p| (std::cmp::Reverse(fs::metadata(p).and_then(|m| m.modified()).ok()), p.clone()));
-            files.extend(logs);
-        }
+        let mut current = logs_in(&dir);
+        // The session before: a relaunch after a failed co-op match must not lose its logs.
+        let mut previous = previous_sessions(&dir).into_iter().next().map(|d| logs_in(&d)).unwrap_or_default();
+        // Co-op failures are explained by these; with every mod installed the rest can fill the report.
+        let key = |p: &PathBuf| p.file_name().is_some_and(|n| KEY_LOGS.iter().any(|k| n.eq_ignore_ascii_case(k)));
+        for list in [&mut current, &mut previous] { list.sort_by_key(|p| !key(p)); }
+        let (key_previous, rest_previous): (Vec<_>, Vec<_>) = previous.into_iter().partition(key);
+        let at = current.iter().take_while(|p| key(p)).count();
+        files.extend(current.drain(..at));
+        files.extend(key_previous);
+        files.extend(current);
+        files.extend(rest_previous);
     }
     files
+}
+
+/// The `*.log` files directly in `dir`, newest first.
+fn logs_in(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
+    let mut logs: Vec<_> = entries.take(512).filter_map(Result::ok).map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("log")) && ordinary(p, false)).collect();
+    // A fresh failure should survive the report limit, even with many older mod logs.
+    logs.sort_by_cached_key(|p| (std::cmp::Reverse(fs::metadata(p).and_then(|m| m.modified()).ok()), p.clone()));
+    logs
+}
+
+/// The earlier sessions' folders under `scripts\.log\previous`, newest first (their names sort by time).
+fn previous_sessions(log_dir: &Path) -> Vec<PathBuf> {
+    let root = log_dir.join(PREVIOUS);
+    if !ordinary(&root, true) { return Vec::new(); }
+    let Ok(entries) = fs::read_dir(&root) else { return Vec::new() };
+    let mut dirs: Vec<_> = entries.take(256).filter_map(Result::ok).map(|e| e.path()).filter(|p| ordinary(p, true)).collect();
+    dirs.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
+    dirs
+}
+
+/// `YYYY-MM-DD HH-MM-SS` in local time, for a session folder name.
+fn stamp(t: std::time::SystemTime) -> String {
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+    let since = t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let ticks = (since.as_secs() + 11_644_473_600) * 10_000_000 + u64::from(since.subsec_nanos() / 100);
+    let ft = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+    let (mut utc, mut local): (SYSTEMTIME, SYSTEMTIME) = unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
+    let ok = unsafe { FileTimeToSystemTime(&ft, &mut utc) != 0 && SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) != 0 };
+    if !ok { return format!("session-{}", since.as_secs()); }
+    format!("{:04}-{:02}-{:02} {:02}-{:02}-{:02}", local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute, local.wSecond)
+}
+
+/// Before the game starts: moves the last session's mod logs (`scripts\.log\*.log`) into
+/// `scripts\.log\previous\<time of its last log write>\` and keeps the newest three sessions, so
+/// starting the game again doesn't overwrite the logs of a session that went wrong. Crash dumps
+/// and other files stay where they are. Best effort: a log that can't move is left alone.
+pub fn keep_previous_logs(system: &Path) {
+    let dir = system.join("scripts").join(".log");
+    if !ordinary(&system.join("scripts"), true) || !ordinary(&dir, true) { return; }
+    // The manager's own frame log appends across runs; it stays.
+    let logs: Vec<_> = logs_in(&dir).into_iter()
+        .filter(|p| !p.file_name().is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().starts_with("sccmodmanager"))).collect();
+    let Some(newest) = logs.iter().filter_map(|p| fs::metadata(p).and_then(|m| m.modified()).ok()).max() else { return };
+    let root = dir.join(PREVIOUS);
+    if fs::create_dir_all(&root).is_err() || !ordinary(&root, true) { return; }
+    let name = stamp(newest);
+    let mut target = root.join(&name);
+    let mut n = 2;
+    while target.exists() {
+        target = root.join(format!("{name} ({n})"));
+        n += 1;
+    }
+    if fs::create_dir(&target).is_err() { return; }
+    let mut moved = 0;
+    for log in &logs {
+        if let Some(file) = log.file_name() {
+            if fs::rename(log, target.join(file)).is_ok() { moved += 1; }
+        }
+    }
+    if moved == 0 { let _ = fs::remove_dir(&target); }
+    for old in previous_sessions(&dir).into_iter().skip(KEEP_SESSIONS) {
+        let _ = fs::remove_dir_all(old);
+    }
+}
+
+/// The game writes `DivergenceTracking\` (next to the exe or in its working folder) when a co-op
+/// simulation check fails: a desync, as opposed to a dropped connection.
+fn divergence(system: &Path, out: &mut String) {
+    let roots = [Some(system.to_path_buf()), system.parent().and_then(Path::parent).map(Path::to_path_buf)];
+    for root in roots.into_iter().flatten() {
+        let dir = root.join("DivergenceTracking");
+        if !ordinary(&dir, true) { continue; }
+        let mut files = Vec::new();
+        let mut stack = vec![(dir.clone(), 0)];
+        while let Some((d, depth)) = stack.pop() {
+            let Ok(entries) = fs::read_dir(&d) else { continue };
+            for e in entries.take(256).filter_map(Result::ok) {
+                let p = e.path();
+                if ordinary(&p, true) && depth < 4 { stack.push((p, depth + 1)); } else if ordinary(&p, false) { files.push(p); }
+            }
+            if files.len() > 2000 { break; }
+        }
+        let mut dated: Vec<_> = files.into_iter().filter_map(|p| Some((fs::metadata(&p).and_then(|m| m.modified()).ok()?, p))).collect();
+        dated.sort_by(|a, b| b.0.cmp(&a.0));
+        let age = |t: std::time::SystemTime| t.elapsed().map_or_else(|_| "age unknown".into(), |d| format!("{}s ago", d.as_secs()));
+        let _ = writeln!(out, "\nDivergenceTracking found (the game logs a co-op desync there): {} files", dated.len());
+        for (t, p) in dated.iter().take(8) {
+            let _ = writeln!(out, "{} ({})", p.strip_prefix(&root).unwrap_or(p).to_string_lossy(), age(*t));
+        }
+    }
 }
 
 fn read_tail(path: &Path) -> std::io::Result<String> {
@@ -175,11 +293,12 @@ mod tests {
             let path = std::env::temp_dir().join(format!("sccmm-logs-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
             fs::create_dir_all(path.join("scripts/.log")).unwrap();
             fs::create_dir_all(path.join("scripts/.guard")).unwrap();
+            fs::create_dir_all(path.join("scripts/.sync")).unwrap();
             Self(path)
         }
         fn put(&self, name: &str, data: impl AsRef<[u8]>) { fs::write(self.0.join(name), data).unwrap(); }
         fn report(&self) -> String {
-            collect(&self.0, Snapshot { coop_code: "AB12CD34".into(), status: "Ready".into(), running: false, language: "en", mods: vec!["Conviction.Test: ON".into()] })
+            collect(&self.0, Snapshot { coop_code: "AB12CD34".into(), status: "Ready".into(), running: false, language: "en", mods: vec!["Conviction.Test: ON".into()], coop: vec!["ZeroTier: ready".into()] })
         }
     }
     impl Drop for Fixture { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
@@ -197,6 +316,65 @@ mod tests {
         for text in ["AB12CD34", "Conviction.Test: ON", "Hook installed", "Loader started", "Fault: C0000005", "Previous crash", "Clash Test Other", "<game>\\scripts\\test"] { assert!(report.contains(text), "missing {text}"); }
         for text in ["PRIVATE_CONTENT", "do-not-share", &f.0.to_string_lossy()] { assert!(!report.contains(text), "leaked {text}"); }
         assert_eq!(fs::read_to_string(f.0.join("SCCModManager.ini")).unwrap(), "PRIVATE_CONTENT");
+    }
+
+    #[test]
+    fn a_relaunch_keeps_the_last_sessions_logs_for_the_report() {
+        let f = Fixture::new();
+        let base = std::time::SystemTime::now() - std::time::Duration::from_secs(10 * 3600);
+        for session in 0..5u64 {
+            f.put("scripts/.log/ConvictionLAN.log", format!("session {session} lan"));
+            fs::File::options().write(true).open(f.0.join("scripts/.log/ConvictionLAN.log")).unwrap()
+                .set_modified(base + std::time::Duration::from_secs(session * 3600)).unwrap();
+            keep_previous_logs(&f.0);
+        }
+        f.put("scripts/.log/ConvictionLAN.log", "current lan");
+        f.put("scripts/.log/SCCModManager-frames.log", "frames");
+        f.put("scripts/.log/Crash.dmp", "PRIVATE_DUMP");
+        keep_previous_logs(&f.0);
+        let log = f.0.join("scripts/.log");
+        // The manager's own log and anything that isn't a .log stay put; three sessions are kept.
+        assert!(log.join("SCCModManager-frames.log").is_file() && log.join("Crash.dmp").is_file());
+        assert!(!log.join("ConvictionLAN.log").exists());
+        let kept = previous_sessions(&log);
+        assert_eq!(kept.len(), KEEP_SESSIONS);
+        assert_eq!(fs::read_to_string(kept[0].join("ConvictionLAN.log")).unwrap(), "current lan");
+        assert_eq!(fs::read_to_string(kept[2].join("ConvictionLAN.log")).unwrap(), "session 3 lan");
+        // The game's next run writes a fresh log; the report carries both.
+        f.put("scripts/.log/ConvictionLAN.log", "short relaunch");
+        f.put("scripts/.sync/Status.txt", "; comment\r\nReady=0\r\nLastBlock=Different mods.\r\n");
+        let report = f.report();
+        for text in ["short relaunch", "current lan", "previous\\", "LastBlock=Different mods.", "ZeroTier: ready"] { assert!(report.contains(text), "missing {text}"); }
+        for text in ["session 3 lan", "PRIVATE_DUMP", "; comment"] { assert!(!report.contains(text), "unexpected {text}"); }
+        // Nothing to move: no empty session folder.
+        let empty = Fixture::new();
+        keep_previous_logs(&empty.0);
+        assert!(previous_sessions(&empty.0.join("scripts/.log")).is_empty());
+    }
+
+    #[test]
+    fn the_last_sessions_co_op_logs_survive_a_full_report() {
+        let f = Fixture::new();
+        f.put("scripts/.log/Conviction.Sync.log", "OLD SYNC VERDICT");
+        f.put("scripts/.log/ConvictionLAN.log", "OLD LAN LOG");
+        keep_previous_logs(&f.0);
+        let data = format!("{}\n", "line of a busy mod log\n".repeat(1000));
+        for i in 0..60 { f.put(&format!("scripts/.log/Conviction{i:02}.log"), &data); }
+        f.put("scripts/.log/Conviction.Sync.log", "NEW SYNC VERDICT");
+        let report = f.report();
+        assert!(report.contains("Report limit reached"));
+        for text in ["NEW SYNC VERDICT", "OLD SYNC VERDICT", "OLD LAN LOG"] { assert!(report.contains(text), "missing {text}"); }
+        assert!(report.find("NEW SYNC VERDICT") < report.find("OLD SYNC VERDICT"));
+    }
+
+    #[test]
+    fn divergence_tracking_files_are_listed_without_their_contents() {
+        let f = Fixture::new();
+        fs::create_dir_all(f.0.join("DivergenceTracking/Session1/Station1")).unwrap();
+        f.put("DivergenceTracking/Session1/Station1/Frame42.txt", "PRIVATE_STATE");
+        let report = f.report();
+        assert!(report.contains("DivergenceTracking found") && report.contains("Frame42.txt"));
+        assert!(!report.contains("PRIVATE_STATE"));
     }
 
     #[test]

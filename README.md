@@ -14,11 +14,15 @@ Download it, point it at the game, pick what you want. Done.
 
 ![One-click mods, live settings, saves backed up, automatic updates](.github/assets/features.png)
 
-Questions, bug reports, finding co-op partners: join the [SCC Mods Discord](https://discord.gg/gCVynsEBpH)
+Questions, bug reports, finding co-op partners: join the [SCC Mods Discord](https://sccmods.cc/discord)
 (also the Discord icon at the top of the manager).
 
 For troubleshooting, press **COPY LOGS** at the bottom of the manager and paste the report into
-your support conversation. It includes the game build, mod states, recent logs and crash reports.
+your support conversation (on Discord: the #logs channel). It includes the game build, mod states,
+co-op state, recent logs and crash reports. **COPY LOGS** is new in manager 1.1.0-rc.2: until it is
+in a regular release, turn on **TEST VERSIONS** under **+ → MOD MANAGER** to get it. Every **▶** or
+**RESTART** moves the last game's mod logs to `scripts\.log\previous\` (the last three are kept), so
+the report still has a failed game after you start the game again.
 
 ## Get started
 
@@ -26,6 +30,8 @@ your support conversation. It includes the game build, mod states, recent logs a
    It installs in one go (no admin, no questions), adds Start menu and desktop shortcuts and opens
    the manager. If the PC lacks the game's Microsoft runtimes (Visual C++ 2005, DirectX June 2010)
    it offers to install them. Prefer no install? The bare **`SCCModManager.exe`** runs from anywhere.
+   The files aren't code-signed yet, so your browser or Windows SmartScreen may warn about them:
+   choose **Keep**, or **More info → Run anyway**.
 
    To uninstall: **Settings → Apps** (or Control Panel → Programs) → **SCC Mod Manager** →
    **Uninstall**. That removes the manager, its settings and shortcuts. The game, its mods and your
@@ -86,12 +92,20 @@ Open **MOD MENU → PLAY WITH A FRIEND**.
 1. Both players install **LAN CO-OP** and **LIVE SETTINGS & CO-OP SYNC** from **+**, and
    **ZEROTIER** from the card (one admin prompt, free, no account).
 2. One player presses **HOST** and sends the **NETWORK ID** it shows.
-3. The other pastes it and presses **JOIN**.
-4. Start co-op from the game's **LAN** menu.
+3. The other copies it (a whole chat message with the ID in it works too), clicks the
+   **NETWORK ID** field to paste it, presses **JOIN** and waits until the card says **CONNECTED**.
+4. The host creates a match in the game's **LAN** menu; the friend opens **LAN** and joins it.
 
+Both players need the same game version: a Steam copy and a Ubisoft Connect copy are different
+builds and can't play together. **SAVES → GAME VERSION** shows yours.
 The **CO-OP CODE** in the corner must be the same on both PCs: that means you have the same game
 version and mods.
 During a match, settings that must match are locked, and the guest uses the host's values.
+
+If the game says the connection was lost (or that the other player aborted) as the mission
+starts, the mission started before co-op sync had confirmed both setups, so it held the match
+back. The co-op card says why (**THE LAST CO-OP MATCH LOST ITS CONNECTION ...**), and so do
+`Conviction.Sync.log` and **COPY LOGS**. Fix that, restart the game on both PCs and try again.
 
 ## Saves
 
@@ -114,10 +128,13 @@ left unchanged.
 | Problem | Fix |
 |---|---|
 | Game closes right away | Install **SYSTEM** with **NO HARDWARE POPUP** on: it skips the system check that crashes on new PCs. |
-| Controller buttons are wrong | Press **▶** in the manager once with the controller plugged in; it fixes the saved controller type. |
+| Controller doesn't work, or its buttons are wrong | Press **▶** in the manager once with the controller plugged in; it fixes the saved controller type. The game reads Xbox-style pads only: for a PlayStation or other pad on the Steam copy, turn on Steam Input for the game (**Properties → Controller**). |
+| Mouse or pad camera far too slow | Install **INPUT**: raw mouse input without the game's deceleration and smoothing, and a pad camera speed setting. |
 | Stutter | Install **DXVK** from **+**. |
 | A mod does nothing | Make sure **ASI LOADER** is installed and the mod is ticked. Mod logs are in `src\system\scripts\.log\`. |
-| Friend can't join | Both of you must use the same code in **PLAY WITH A FRIEND**, and the same **CO-OP CODE**. |
+| Friend can't join | Both of you must use the same code in **PLAY WITH A FRIEND**, the same **CO-OP CODE** and the same game version (Steam or Ubisoft Connect). |
+| Connection lost as a co-op mission starts | The two setups didn't match yet: see the reason on the co-op card (above, **Playing with a friend**). |
+| ZeroTier download fails with 451 | ZeroTier's server refused the manager's download for your region. Download the Windows installer from [zerotier.com](https://www.zerotier.com/download/) in your browser, install it, then press **FINISH SETUP**. |
 | **CLASH** on Fusion Fix, or on LAN CO-OP | Fusion Fix and LAN fixes such as scc-lan-fix aren't needed: the mods do their work. Turn Fusion Fix off. For a LAN fix's `systemdetection.dll`, verify the game files in your launcher to put the game's own back. |
 
 Public catalog and release downloads work without a login. An optional GitHub token in **PASTE TOKEN** in the **+** panel raises the rate limit and permits access to private releases. A rejected token falls back to anonymous access for public downloads.
@@ -209,7 +226,7 @@ Shipped defaults: Media Mix, Smooth Stairs and Taser are off; bloom and sound pr
 | LOOSE FILES | Files in scripts\Loose replace the game's packed files; fixes a crash on files read out of order. | |
 | DISCORD STATUS | Shows what you're playing on Discord. | |
 | CRASH & CLASH CHECK | Tells you which mod crashed the game, or changes the same code as another mod. | |
-| SKIP UBISOFT CONNECT | Starts without Ubisoft Connect, using your existing local saves and the username from your mod profile. | |
+| SKIP UBISOFT CONNECT | Ubisoft Connect copy only: starts without Ubisoft Connect, using your existing local saves and the username from your mod profile. | |
 
 **Other tools in +**
 

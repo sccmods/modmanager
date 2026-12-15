@@ -99,6 +99,46 @@ impl Coop {
         let Some(s) = &self.snap else { return Vec::new() };
         s.members.iter().filter(|m| m.id != s.node).collect()
     }
+
+    /// For COPY LOGS: the co-op network state, without network ids or tokens (the report gets
+    /// pasted in public). ZeroTier addresses are private to the network, so they stay.
+    pub(super) fn report_lines(&self, system: &Path) -> Vec<String> {
+        let mut out = Vec::new();
+        if !self.installed {
+            out.push("ZeroTier: not installed".into());
+            return out;
+        }
+        out.push(format!("ZeroTier: installed; setup {}", if self.needs_setup(system) { "NOT finished (FINISH SETUP)" } else { "finished" }));
+        if let Some(e) = &self.err {
+            out.push(format!("ZeroTier error: {}", match e {
+                ApiError::Down => "service not answering".to_string(),
+                ApiError::Denied => "access token refused".to_string(),
+                ApiError::NotFound => "not found".to_string(),
+                ApiError::Other(o) => o.chars().filter(|c| !c.is_control()).take(200).collect(),
+            }));
+        }
+        let Some(snap) = &self.snap else {
+            out.push("ZeroTier state: not read yet".into());
+            return out;
+        };
+        out.push(format!("ZeroTier service: {}", if snap.online { "online" } else { "OFFLINE" }));
+        match self.active() {
+            None => out.push(format!("Co-op network: none joined (saved: hosted {}, joined {})",
+                if self.hosted.is_some() { "yes" } else { "no" }, if self.joined.is_some() { "yes" } else { "no" })),
+            Some((host, net)) => {
+                out.push(format!("Co-op network: {} ({}), this PC {}", if host { "hosting" } else { "joined a friend's" }, net.status,
+                    net.ip.as_deref().unwrap_or("has no address yet")));
+                if host {
+                    let friends = self.friends();
+                    if friends.is_empty() { out.push("Friends in the network: none".into()); }
+                    for f in friends {
+                        out.push(format!("Friend: {}, {}", if f.authorized { "let in" } else { "NOT let in" }, f.ip.as_deref().unwrap_or("no address")));
+                    }
+                }
+            }
+        }
+        out
+    }
 }
 
 fn status_text(s: &str) -> (&'static str, u32) {
@@ -463,6 +503,9 @@ impl ModManager {
         if let Some(status) = &self.live.status {
             if status.role != super::live::Role::Solo && !status.compatibility.is_empty() {
                 body = body.child(Self::msg(status.compatibility.clone(), if status.compatible { TEXT } else { ERROR }));
+            }
+            if status.role == super::live::Role::Solo && !status.last_block.is_empty() {
+                body = body.child(Self::msg(trf("THE LAST CO-OP MATCH LOST ITS CONNECTION BECAUSE CO-OP SYNC HELD ITS TRAFFIC BACK: {0}", &[&status.last_block]), ERROR));
             }
         }
         if let Some(j) = &co.job {

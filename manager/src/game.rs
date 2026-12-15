@@ -289,6 +289,8 @@ pub fn launch(system_dir: &Path) -> Result<(Started, Option<String>), String> {
     if !std::fs::metadata(&exe).is_ok_and(|m| m.is_file()) {
         return Err(crate::i18n::tr("GAME NOT FOUND").to_string());
     }
+    // Each mod rewrites its log at startup: keep the last session's for COPY LOGS.
+    crate::diagnostics::keep_previous_logs(system_dir);
     let settings = std::env::current_exe().ok().map(|e| e.with_file_name("SCCModManager.ini"));
     let paths = crate::saves::Paths::find(settings.as_deref());
     // A display-name preference must not prevent an otherwise working game from starting.

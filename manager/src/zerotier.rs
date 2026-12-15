@@ -156,10 +156,15 @@ fn str_of(v: &Value, k: &str) -> String {
     v.get(k).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
-/// 16 hex digits, lower case (spaces and a trailing newline from a paste are dropped).
+/// 16 hex digits, lower case (spaces and a trailing newline from a paste are dropped). A friend's
+/// chat message works too ("my id: 8056c2e21c000001"), as long as it holds exactly one id.
 pub fn clean_network_id(s: &str) -> Option<String> {
-    let t: String = s.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase();
-    (t.len() == 16 && t.bytes().all(|b| b.is_ascii_hexdigit())).then_some(t)
+    let id = |t: &str| (t.len() == 16 && t.bytes().all(|b| b.is_ascii_hexdigit())).then(|| t.to_ascii_lowercase());
+    let joined: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+    if let Some(t) = id(&joined) { return Some(t); }
+    let mut found = s.split(|c: char| !c.is_ascii_alphanumeric()).filter_map(id).collect::<Vec<_>>();
+    found.dedup();
+    (found.len() == 1).then(|| found.remove(0))
 }
 
 fn valid_node(s: &str) -> bool {
@@ -355,6 +360,10 @@ pub fn check_installer(path: &Path) -> Result<(), String> {
 /// Downloads the MSI to `%TEMP%\sccmodmanager-zerotier\` and checks its signature.
 pub fn download_installer(progress: &mut dyn FnMut(u64, Option<u64>) -> bool) -> Result<PathBuf, String> {
     let r = net::get(MSI_URL, &[], progress)?;
+    if r.status == 451 {
+        // "Unavailable for legal reasons": ZeroTier's server refuses some countries.
+        return Err(crate::i18n::tr("ZEROTIER REFUSED THE DOWNLOAD (451, YOUR REGION): GET THE WINDOWS INSTALLER FROM ZEROTIER.COM IN YOUR BROWSER, INSTALL IT, THEN PRESS FINISH SETUP").into());
+    }
     if r.status != 200 {
         return Err(crate::i18n::trf("ZEROTIER DOWNLOAD FAILED ({0})", &[&r.status]));
     }
@@ -519,6 +528,10 @@ mod tests {
         assert_eq!(clean_network_id(" 8056C2E21C000001\r\n").as_deref(), Some("8056c2e21c000001"));
         assert!(clean_network_id("8056c2e21c00000").is_none());
         assert!(clean_network_id("8056c2e21c00000g").is_none());
+        assert_eq!(clean_network_id("Network ID: 8056C2E21C000001, see you in LAN").as_deref(), Some("8056c2e21c000001"));
+        assert_eq!(clean_network_id("8056c2e21c000001\n8056c2e21c000001").as_deref(), Some("8056c2e21c000001"));
+        assert!(clean_network_id("8056c2e21c000001 or 8056c2e21c000002").is_none());
+        assert!(clean_network_id("x8056c2e21c000001").is_none());
     }
 
     #[test]
