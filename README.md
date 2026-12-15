@@ -19,10 +19,10 @@ Questions, bug reports, finding co-op partners: join the [SCC Mods Discord](http
 
 For troubleshooting, press **COPY LOGS** at the bottom of the manager and paste the report into
 your support conversation (on Discord: the #logs channel). It includes the game build, mod states,
-co-op state, recent logs and crash reports. **COPY LOGS** is new in manager 1.1.0-rc.2: until it is
-in a regular release, turn on **TEST VERSIONS** under **+ → MOD MANAGER** to get it. Every **▶** or
-**RESTART** moves the last game's mod logs to `scripts\.log\previous\` (the last three are kept), so
-the report still has a failed game after you start the game again.
+co-op state, recent logs and crash reports. **COPY LOGS** needs manager 1.1.0 or newer (the manager
+updates itself when it starts). Every **▶** or **RESTART** moves the last game's mod logs to
+`scripts\.log\previous\` (the last three are kept), so the report still has a failed game after you
+start the game again.
 
 ## Get started
 
@@ -96,8 +96,8 @@ Open **MOD MENU → PLAY WITH A FRIEND**.
    **NETWORK ID** field to paste it, presses **JOIN** and waits until the card says **CONNECTED**.
 4. The host creates a match in the game's **LAN** menu; the friend opens **LAN** and joins it.
 
-Both players need the same game version: a Steam copy and a Ubisoft Connect copy are different
-builds and can't play together. **SAVES → GAME VERSION** shows yours.
+Both players need the same game version for now: co-op sync refuses a Steam copy paired with a
+Ubisoft Connect copy, because mixed play hasn't been tested. **SAVES → GAME VERSION** shows yours.
 The **CO-OP CODE** in the corner must be the same on both PCs: that means you have the same game
 version and mods.
 During a match, settings that must match are locked, and the guest uses the host's values.
