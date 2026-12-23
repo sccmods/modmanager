@@ -6,6 +6,8 @@ use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+mod sync;
+
 const LOG_LIMIT: usize = 12 * 1024;
 const REPORT_LIMIT: usize = 256 * 1024;
 const FILE_LIMIT: usize = 128;
@@ -39,7 +41,7 @@ pub fn collect(system: &Path, snapshot: Snapshot) -> String {
         Some(id) => { let _ = writeln!(out, "Game: {} (timestamp {:08X}, image {:08X})", id.build().label(), id.stamp, id.image_size); }
         None => out.push_str("Game: executable missing or unreadable\n"),
     }
-    let _ = writeln!(out, "Game running: {}\nCO-OP code: {}\nLast manager status: {}", snapshot.running, snapshot.coop_code, snapshot.status);
+    let _ = writeln!(out, "Game running (cached UI): {}\nCO-OP code: {}\nLast manager status: {}", snapshot.running, snapshot.coop_code, snapshot.status);
     out.push_str("\nInstalled mods (on disk; startup state recorded by the manager):\n");
     if snapshot.mods.is_empty() { out.push_str("(none detected)\n"); }
     for m in snapshot.mods { let _ = writeln!(out, "{m}"); }
@@ -47,26 +49,27 @@ pub fn collect(system: &Path, snapshot: Snapshot) -> String {
         out.push_str("\nCo-op:\n");
         for line in snapshot.coop { let _ = writeln!(out, "{line}"); }
     }
-    let status = system.join("scripts").join(".sync").join("Status.txt");
-    if ordinary(&status, false) {
-        if let Ok(text) = read_tail(&status) {
-            out.push_str("\nCo-op sync status (scripts\\.sync\\Status.txt, written by the last game run):\n");
-            for line in text.lines().filter(|l| !l.starts_with(';') && !l.trim().is_empty()) { let _ = writeln!(out, "{line}"); }
-        }
-    }
     divergence(system, &mut out);
-    out = scrub.text(&out);
+    // Reserve room for all six priority tails even when redaction expands the text.
+    out = bounded(scrub.text(&out), 24 * 1024);
+    out.push_str(&bounded(scrub.text(&sync::report(system)), 48 * 1024));
     out.push_str("\nRecent logs (tails only; personal folder paths and credential fields removed):\n");
     let logs = log_files(system);
     if logs.is_empty() { out.push_str("No log files found. Start the game to generate mod logs.\n"); }
     for (i, path) in logs.iter().enumerate() {
         let name = path.strip_prefix(system).unwrap_or(path).to_string_lossy();
-        let body = match read_tail(path) {
+        let mut body = match read_tail(path) {
             Ok(s) => scrub.text(&s),
             Err(e) => format!("[Could not read log: {:?}]\n", e.kind()),
         };
         let age = fs::metadata(path).and_then(|m| m.modified()).ok()
             .and_then(|t| t.elapsed().ok()).map_or_else(|| "age unknown".into(), |d| format!("updated {}s ago", d.as_secs()));
+        // Redaction may expand short credential lines. Keep the latest complete lines.
+        if body.len() > 26 * 1024 {
+            let start = body.ceil_char_boundary(body.len() - 26 * 1024);
+            let tail = body[start..].split_once('\n').map_or("", |(_, tail)| tail);
+            body = format!("[Earlier log content omitted]\n{tail}");
+        }
         let section = format!("\n--- {} ({age}) ---\n{}", scrub.text(&name), body);
         if i == FILE_LIMIT || out.len() + section.len() + 100 > REPORT_LIMIT {
             let _ = writeln!(out, "\n[Report limit reached; {} more logs omitted]", logs.len() - i);
@@ -76,6 +79,15 @@ pub fn collect(system: &Path, snapshot: Snapshot) -> String {
         if !out.ends_with('\n') { out.push('\n'); }
     }
     out
+}
+
+fn bounded(mut text: String, limit: usize) -> String {
+    if text.len() > limit {
+        let marker = "\n[Section truncated]\n";
+        text.truncate(text.floor_char_boundary(limit - marker.len()));
+        text.push_str(marker);
+    }
+    text
 }
 
 // Do not follow junctions or symlinks into unrelated folders.
@@ -110,8 +122,10 @@ fn log_files(system: &Path) -> Vec<PathBuf> {
         for list in [&mut current, &mut previous] { list.sort_by_key(|p| !key(p)); }
         let (key_previous, rest_previous): (Vec<_>, Vec<_>) = previous.into_iter().partition(key);
         let at = current.iter().take_while(|p| key(p)).count();
+        let other = std::mem::take(&mut files);
         files.extend(current.drain(..at));
         files.extend(key_previous);
+        files.extend(other);
         files.extend(current);
         files.extend(rest_previous);
     }
@@ -302,6 +316,60 @@ mod tests {
         }
     }
     impl Drop for Fixture { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+
+    #[test]
+    fn oversized_status_retains_identity_and_last_block_without_cut_lines() {
+        let f = Fixture::new();
+        f.put("scripts/.sync/Status.txt", format!("; comment\r\nPid=42\r\nLive=1\r\nToken={}\r\nBlocked=0\r\nLastBlock=Past event\r\n", "PRIVATE".repeat(LOG_LIMIT)));
+        let report = f.report();
+        for s in ["cached UI", "none verified", "PID unmatched", "Pid=42", "Live=1", "Middle of status omitted", "Blocked=0", "LastBlock=Past event"] {
+            assert!(report.contains(s), "missing {s}");
+        }
+        assert!(!report.contains("PRIVATE"));
+        f.put("scripts/.sync/Status.txt", format!("Pid=bad\nPassword=PRIVATE\nLastBlock={}\\scripts", f.0.display()));
+        let report = f.report();
+        assert!(report.contains("PID missing or invalid") && report.contains("LastBlock=<game>\\scripts"));
+        assert!(!report.contains("PRIVATE"));
+    }
+
+    #[test]
+    fn unicode_profile_port_and_unsupported_status_are_safe() {
+        let f = Fixture::new();
+        let wide = |s: &str| s.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>();
+        f.put("scripts/Conviction.Sync.ini", wide("\u{feff}[Sync]\r\nPort=12345\r\n"));
+        f.put("scripts/.sync/Status.txt", wide("\u{feff}Pid=42\r\nPassword=PRIVATE\r\n"));
+        let report = f.report();
+        assert!(report.contains("12345 (Conviction.Sync.ini"));
+        assert!(report.contains("InvalidData") && !report.contains("PRIVATE"));
+    }
+
+    #[test]
+    fn disk_port_is_scoped_validated_and_private() {
+        let f = Fixture::new();
+        assert!(f.report().contains("9113 (default fallback"));
+        for (value, expected) in [("1023","9113 (default fallback"), ("65536","9113 (default fallback"),
+            ("oops","9113 (default fallback"), ("1024","1024 (Conviction.Sync.ini"), ("65535","65535 (Conviction.Sync.ini")] {
+            f.put("scripts/Conviction.Sync.ini", format!("[Other]\nPort=4567\n[sYnC]\npOrT={value}\nExtra=PRIVATE"));
+            let report = f.report();
+            assert!(report.contains(expected), "{value}");
+            assert!(!report.contains("PRIVATE"));
+        }
+    }
+
+    #[test]
+    fn expanded_redaction_and_large_header_leave_room_for_both_sessions() {
+        let f = Fixture::new();
+        let data = "token=x\n".repeat(LOG_LIMIT / 8);
+        for session in ["previous", "current"] {
+            for name in KEY_LOGS { f.put(&format!("scripts/.log/{name}"), &data); }
+            if session == "previous" { keep_previous_logs(&f.0); }
+        }
+        let report = collect(&f.0, Snapshot { coop_code: String::new(), status: "x\n".repeat(REPORT_LIMIT),
+            running: false, language: "en", mods: vec![], coop: vec![] });
+        assert!(report.len() <= REPORT_LIMIT && report.contains("Section truncated"));
+        for name in KEY_LOGS { assert_eq!(report.matches(name).count(), 2); }
+        assert!(!report.contains("token=x"));
+    }
 
     #[test]
     fn support_report_collects_logs_without_settings_saves_or_dumps() {
